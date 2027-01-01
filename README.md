@@ -25,10 +25,19 @@ npm run dev       # starts Vite on http://localhost:3001
 npm run build     # typecheck + production build into dist/
 npm run preview   # serve the production build
 npm run typecheck # TypeScript only
+npm run shots     # headless Chromium screenshots of the built game -> docs/shots/
 ```
 
 Open the URL, wait for the loading screen to fade, and the main menu appears. Click the page once
 if the keyboard does not respond.
+
+## Screenshot harness
+
+`npm run shots` renders the built app in headless Chromium with software WebGL (SwiftShader) and
+saves PNGs to `docs/shots/`: every car in the garage, every circuit (chase, close, cockpit, hood,
+orbit, parked civilians; Coast also shows highway traffic) and the three endless modes. Options:
+`--only=coast`, `--only=aurelia,sovereign`, `--only=garage,forest,endless`, `--no-build`. See
+[docs/SHOTS.md](docs/SHOTS.md) for details and requirements.
 
 ## Controls
 
@@ -677,6 +686,8 @@ src/
                 the bundle)
 docs/
   CHECKLIST.md  Spec status per brief section and test results
+  SHOTS.md      Screenshot harness (npm run shots) and what it captures
+  shots/        Curated screenshots from the harness
 ```
 
 ## Physics notes

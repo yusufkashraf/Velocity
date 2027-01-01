@@ -1,3 +1,55 @@
+# Velocity — Release notes (Stage 1 of the realism overhaul: wheels, car bodies, civilians)
+
+## Stage 1 changes
+
+- **Screenshot harness (`npm run shots`)**: renders the built game at 1280x720 in headless
+  Chromium with SwiftShader WebGL and writes PNGs to `docs/shots/`. Garage shots for all six
+  cars (front 3/4, side, rear 3/4, low front), every circuit (chase, close, cockpit, hood,
+  orbit, parked civilians; Coast adds highway traffic) and the three endless modes. The PNGs
+  were read and judged; see `docs/SHOTS.md`.
+- **Wheels (`src/vehicles/wheel.ts`)**: each wheel is a procedural mesh — lathed tyre with
+  rounded shoulders and grooves, sidewall, rim barrel and lip, 3D prism spokes, hub with centre
+  cap and lug nuts (or a centre-lock hex), brake disc and caliper behind the spokes. Six designs
+  by car: centre-lock (Aurelia), multi-spoke (Kestrel), turbine (Hikari), five-spoke (Vanguard),
+  mesh (Zephyr), dish (Sovereign), garage mesh/dish override kept. The brake disc and caliper are
+  a separate static instanced mesh, so they steer and camber with the wheel but do not spin.
+  Wheels are instanced per axle (front/rear widths), mirrored on the left (Y flip), cambered
+  (0.022 rad), and step with the physics. Front wheels steer; rear wheels spin only.
+- **Car bodies (`src/vehicles/carBody.ts`, `CarModel.ts`, `cars.ts`)**: the single loft was
+  replaced by a lower body shell (loft with wheel-arch cut-outs, shoulder crease, flared lips,
+  sills, rounded nose/tail caps, open top deck over the cockpit for player cars), a separate
+  greenhouse (roof panel, windscreen, side glass with B-pillars, rear glass, A/C pillars and
+  roof rails, cowl trim), and separate parts: bonnet top patch with scoop (detachable), engine
+  bay plate, splitter, diffuser, grille/intake meshes, headlights (lens + reflector + housing),
+  tail lights (lens + housing), bumpers, mirrors (housing + stalk + glass + indicator), wings
+  with end plates, exhaust tips, side intakes, shut lines, handles, fuel cap, wipers. Damage
+  dents, detachable parts and mirror/cockpit eye hooks were updated for the new part list.
+- **Cockpit**: dashboard with binnacle, two round dials with moving needles, centre screen,
+  steering wheel with rim, three spokes and hub that turns with the steering, centre console
+  with lever, seats with fitted headrests, door cards, headliner, A-pillar trims, rear-view
+  mirror, footwell strip. The shell has no painted lid over the cabin now, so the interior is
+  visible from the driver eye.
+- **Civilian vehicles**: hatchback, saloon, van, small lorry and bus are built from the new
+  body builder (lower shell with arches, pillars/roof, glass, bumpers, lights, mirrors, wheels
+  with rims, truck cargo box) and merged into one vertex-coloured mesh per scene.
+- **Civilian placement**: fixed the Coast side bug (sea is positive lateral) — traffic and
+  parked cars now use the land side. A real two-lane coastal highway is built on the flat land
+  shelf outside the barrier with edge lines and a dashed centre line; traffic drives on the
+  tarmac in the correct lanes and direction. Parked cars sit on the terrain height
+  (`Track.groundYAt`) outside the barrier/highway, rejected if over water or far from road
+  level; the land shelf is widened 5.5 m for the highway and parking strip, and the land-side
+  grandstand, marshal posts, street lamps and palms were moved off the carriageway. Other
+  circuits park civilians in two rows behind the barrier on the ground, never on the road.
+- **Regression harness**: solo Coast expert laps 54.15 / 54.43 s, 0 resets (unchanged);
+  difficulty spread 58.817 / 55.450 / 54.042 / 54.150 s (8.6 %, unchanged); qualifying order
+  ai1, ai2, player, ai3, ai4, ai5 (unchanged); `testPenalty('forest')` 2 penalties, +2 s, first
+  at 23.41 s; Coast 2-lap race: 6 finishers, 0 DNF, winner R. VEGA, player P6 (previously
+  recorded P5; solo pace, spread and grid are identical, the 2-lap pack race is chaotic).
+- **Known gaps**: bodies still read as low-poly kit cars (thin pillars/roof frame, pointed
+  nose, simple surfaces, flat paint); civilian shapes are crude; endless modes still have no
+  AmbientLife traffic; HUD text does not appear in headless screenshots. See
+  `docs/CHECKLIST.md` Stage 1.
+
 # Velocity — Release notes (Phase 17b, cost recovery and proportions)
 
 ## Phase 17b changes

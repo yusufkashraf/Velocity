@@ -2204,3 +2204,55 @@ ai5. Spread easy 58.817 / normal 55.450 / hard 54.042 / expert 54.150 (8.6 %). C
     `CarConfig.width`/`length` without re-running the harness.
 63. Phase 17b: frame ms in this VM is too noisy to compare single runs; compare draw calls and
     triangles, and measure on real hardware before claiming a frame-time win.
+
+---
+
+## Stage 1 of the realism overhaul — wheels, car bodies, civilians, screenshot harness
+
+Priority rule for this and later stages: realism first. Medium/High/Ultra aim for realistic detail;
+Low may be reduced. Frame cost is no longer kept flat at the cost of realism.
+
+| Item | Status | Where / result |
+|---|---|---|
+| Screenshot harness with WebGL | Done | `scripts/shots.mjs` + `npm run shots`; Playwright 1.49.1 Chromium + SwiftShader; renders the built app at 1280x720. `docs/SHOTS.md` |
+| Read the PNGs and judge them | Done | Reviewed garage (all six cars), circuits (coast, alpine, forest, desert, urban), coast traffic/civilians close-ups, endless. Findings below |
+| Wheels as real procedural meshes | Done | `src/vehicles/wheel.ts`: lathed tyre with rounded shoulders and grooves, sidewall, barrel/lip, 3D prism spokes, hub, cap + lug nuts or centre-lock hex, brake disc + caliper. Six designs: aurelia `centreLock`, kestrel `multi`, hikari `turbine`, vanguard `five`, zephyr `mesh`, sovereign `dish`; garage `mesh`/`dish` override kept. Disc and caliper are a static instanced mesh (steer + camber, do not spin) |
+| Wheel position / size / offset / camber / rotation | Done | Instanced per axle (front/rear widths), `CAMBER = 0.022`, left wheels Y-flipped (mirror-correct), front steer + spin, rear spin only; wheel centre at `wheelRadius`, wheels inside arches and on the ground in all garage and track shots |
+| Car bodies from separate procedural parts | Done (visual quality still low) | `carBody.ts`: lower shell loft with arch cut-outs, shoulder crease, flared lips, sills, rounded caps, open top deck over the cockpit; greenhouse roof, windscreen, side glass with B-pillars, rear glass, A/C pillars + rails, cowl trim; `CarModel.ts`: bonnet patch + scoop, engine bay, splitter, diffuser, grilles, headlights (lens/reflector/housing), tail lights, bumpers, mirrors, wings + end plates, exhaust tips, side intakes, shut lines, handles, fuel cap, wipers; damage, detach and mirror hooks updated for the `Mesh[]` parts list |
+| Proportions and six distinct cars | Partial | Proportions retuned per archetype (supercar low/wide wheels in corners, rear-engine coupe short tail, muscle long bonnet, GT long nose set-back cabin, small narrow car, saloon upright). In side view the shared loft language still makes them look too similar; see gaps |
+| Cockpit interior | Done | Dashboard, binnacle, two dials with moving needles, centre screen, steering wheel (rim/spokes/hub), console + lever, seats + headrests, door cards, headliner, A-pillar trims, rear-view mirror, footwell strip; verified in `coast_cockpit.png` and `alpine_cockpit.png` |
+| Civilian vehicles rebuilt (5 kinds) | Done (crude) | hatch, saloon, van, truck, bus built from the shape builder with arches, pillars/roof, glass, bumpers, lights, mirrors, rims and cargo box, merged into one vertex-coloured mesh per scene |
+| Civilian placement fixed | Done | Sea is positive lateral on Coast: traffic and parked cars moved to the land side. `Track.buildCoastHighway()` builds a two-lane highway (barrier +1.2 .. +8.6 m) with edge lines and centre dashes on the flat shelf; land shelf widened by 5.5 m for highway + parking strip; traffic lanes at barrier +3.2 / +6.6 m, y on the highway, yaw follows the road and direction; parked row at barrier +11.9 m seated on `Track.groundYAt`, rejected over water or off-shelf; land-side grandstand, marshal posts, lamps and palms moved off the carriageway. Other circuits: two rows behind the barrier seated on ground height |
+| Coast traffic on water | Fixed | `coast_traffic.png` shows a civilian on the tarmac in its lane beside the barrier; orbit shot shows the highway along the land side; no car on water |
+| `tsc --noEmit` / `npm run build` / PWA | Done | Both pass; `dist/` still contains manifest, service worker and icons |
+| Physics / race harness | Done | Solo Coast expert seed 777 Sovereign 54.15 / 54.43 s, 0 resets (unchanged). Spread 58.817 / 55.450 / 54.042 / 54.150 s = 8.6 % (unchanged). Qualifying ai1, ai2, player, ai3, ai4, ai5 (unchanged). `testPenalty('forest')`: 2 penalties, +2 s, first off-limit hit 23.41 s. Coast 2-lap race: 6 finishers, 0 DNF, winner R. VEGA, player P6 (previous record P5) |
+| Docs updated | Done | This section, `README.md`, `RELEASE_NOTES.md`, `docs/SHOTS.md` |
+
+### What still looks wrong (Stage 1 review)
+
+1. **Bodies still look like kit cars.** The lower shell is a simple loft with pointed nose/tail; the
+   greenhouse is a roof panel plus tube pillars and rails, so from the side it reads as a roll
+   cage with a thin roof. Surfaces are smooth but featureless apart from shut lines, side intakes
+   and box details. The six cars differ in size, wheelbase, roof and wing but share too much of
+   the same silhouette.
+2. **Bumper/splitter/grille boxes protrude** as visible slabs ahead of the nose in side view.
+3. **Civilian cars are crude and low-poly** (flat roof, thin pillars, visible slab boot on the
+   saloon, painted tube frames), and traffic instances tint the rims as well as the paint.
+4. **Wheels are the strongest part**; tyres are a little thin-walled and rims bright, but spokes,
+   centre locks and the static brake disc read correctly.
+5. **Endless modes have no AmbientLife traffic or parked civilians** (unchanged design: ambient
+   is detached for endless), so their shots show only the endless road and its own scenery.
+6. **HUD text is missing in headless screenshots** (DOM panels capture as empty cards); the 3D
+   scene is unaffected.
+7. **2-lap pack race** player finished P6 instead of the previously recorded P5 while solo laps,
+   spread, penalty and qualifying are identical; not investigated further in this stage.
+
+### Notes for the next stage
+
+64. The car body shell must move from "loft + tube frame" to shaped body panels: solid A/B/C
+    pillars and roof (no roll-cage look), proper nose/tail profiles per archetype, bumpers
+    integrated into the shell, and paint/shading with more surface breakup.
+65. Civilian geometry now costs much more than Phase 17b; it is merged per scene, but per-kind
+    caching and lower-detail LODs are needed before the Low preset can stay cheap.
+66. Keep `npm run shots` in every later stage and read the PNGs; the harness hides the UI for
+    garage shots and uses high preset, clear weather, 10.5 h.

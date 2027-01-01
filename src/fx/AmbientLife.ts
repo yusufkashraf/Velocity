@@ -21,6 +21,8 @@ export interface AmbientTrack {
   waterY: number;
   samples: CenterSample[];
   yAt(idx: number, lateral: number): number;
+  /** Ground height at a world position (terrain height field). */
+  groundYAt?(x: number, z: number): number;
 }
 
 const BIRD_N = 16;
@@ -93,6 +95,7 @@ export class AmbientLife {
   private civLowMesh: THREE.Mesh | null = null;
   private civFullN = 0;
   private civLowN = 0;
+  private civSlots: Array<{ kind: CivilianKind; x: number; y: number; z: number; yaw: number; col: number }> = [];
 
   constructor() {
     this.group.name = 'ambient';
@@ -199,13 +202,18 @@ export class AmbientLife {
       this.disposables.push(fg, fm, fmesh);
     }
 
-    // ---- Distant traffic on the highway beside the circuit (land side, positive lateral) ----
+    // ---- Traffic on the coastal highway beside the circuit (land side = negative lateral) ----
+    // The highway strip is built in Track.buildCoastHighway() from barrierOffset + 1.4 to
+    // barrierOffset + 9.8. Two lanes: near lane runs with the circuit, far lane against it.
+    const laneNear = -(t.barrierOffset + 3.2);
+    const laneFar = -(t.barrierOffset + 6.6);
     for (let k = 0; k < TRAFFIC_N; k++) {
+      const dir = k % 2 === 0 ? 1 : -1;
       this.traffic.push({
         s: (k / TRAFFIC_N) * N * sp + rnd() * 30,
         speed: 24 + rnd() * 10,
-        lat: t.halfWidth + 9 + (k % 2) * 3.4,
-        dir: k % 2 === 0 ? 1 : -1,
+        lat: dir > 0 ? laneNear : laneFar,
+        dir,
         yaw: 0,
       });
     }
@@ -231,29 +239,35 @@ export class AmbientLife {
     type Slot = { kind: CivilianKind; x: number; y: number; z: number; yaw: number; col: number; low: boolean };
     const slots: Slot[] = [];
     let k = 0;
+    const coast = t.theme === 'coast';
     for (const [kind, want] of plan) {
       let kept = 0;
       for (let i = 0; i < want; i++, k++) {
-        // Deterministic spread around the lap. Coast land side is positive lateral (the side
-        // away from the sea); other circuits use both verges. Set back from the barrier so
-        // they read as a paddock car park and can never sit on the racing surface.
         const idx = Math.floor(((k * 0.618 + 0.07) % 1) * N) % N;
         const s = t.samples[idx];
         const s2 = t.samples[(idx + 3) % N];
-        const side = t.theme === 'coast' ? 1 : k % 2 === 0 ? 1 : -1;
-        const lat = side * (t.halfWidth + t.barrierOffset + 5.2 + (k % 2) * 2.4);
-        const y0 = t.yAt(idx, lat);
-        if (!isFinite(y0) || Math.abs(y0 - s.y) > 5) continue;
-        if (Math.abs(lat) < t.halfWidth + t.barrierOffset + 1.5) continue;
+        // Pacific Coastal Highway: sea is on positive lateral, land is negative lateral.
+        // Park in a single row on the shelf outside the highway, never on the road or water.
+        // Other circuits: two rows behind the barrier, alternating sides.
+        const side = coast ? -1 : k % 2 === 0 ? 1 : -1;
+        const lat = coast
+          ? -(t.barrierOffset + 11.9)
+          : side * (t.barrierOffset + 2.9 + (k % 2) * 2.9);
         const x = s.x + s.rx * lat;
         const z = s.z + s.rz * lat;
-        const yaw = Math.atan2(s2.x - s.x, s2.z - s.z) + (side > 0 ? 0 : Math.PI);
+        const y0 = t.groundYAt ? t.groundYAt(x, z) : t.yAt(idx, lat);
+        // Reject anything on water, floating above the shelf or far from the road level
+        if (!isFinite(y0) || Math.abs(y0 - s.y) > 5.5) continue;
+        if (y0 <= t.waterY + 0.6) continue;
+        if (Math.abs(lat) < t.barrierOffset + 1.7) continue;
+        const yaw = Math.atan2(s2.x - s.x, s2.z - s.z) + (coast ? 0 : (side > 0 ? 0 : Math.PI));
         const low = kept < (lowPlan[kind] ?? 0);
         kept++;
-        slots.push({ kind, x, y: y0, z, yaw, col: CIVILIAN_COLOURS[k % CIVILIAN_COLOURS.length], low });
+        slots.push({ kind, x, y: y0 + 0.005, z, yaw, col: CIVILIAN_COLOURS[k % CIVILIAN_COLOURS.length], low });
       }
     }
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.18 });
+    this.civSlots = slots;
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.58, metalness: 0.25, side: THREE.DoubleSide });
     this.disposables.push(mat);
     const full = this.buildCivMesh(slots, mat);
     if (full) {
@@ -484,13 +498,10 @@ export class AmbientLife {
         const bz = b.z + b.rz * c.lat;
         const x = ax + (bx - ax) * f;
         const z = az + (bz - az) * f;
-        let y = a.y + c.lat * a.bank + 0.55;
-        if (t.yAt) {
-          const ty = t.yAt(i0, c.lat);
-          // Follow the ground if the lane is near the road height, else float at the road edge height
-          y = Math.abs(ty - a.y) < 3 ? ty + 0.55 : y;
-        }
-        c.yaw = Math.atan2(bx - ax, bz - az) + (c.dir < 0 ? Math.PI : 0);
+        // Highway sits on the flat shelf (terrain height = sample y - 0.35); wheels on tarmac
+        const y = a.y + (b.y - a.y) * f - 0.325;
+        // car models face local -z, so forward = -tangent for dir +1
+        c.yaw = Math.atan2(ax - bx, az - bz) + (c.dir < 0 ? Math.PI : 0);
         _p.set(x, y, z);
         _q.setFromAxisAngle(_up, c.yaw);
         _s.set(1, 1, 1);
@@ -499,6 +510,43 @@ export class AmbientLife {
       }
       this.trafficMesh.instanceMatrix.needsUpdate = true;
     }
+  }
+
+  /** Debug helper for the screenshot harness: pose of the first parked civilian of a kind. */
+  civPose(kind?: CivilianKind): { x: number; y: number; z: number; yaw: number } | null {
+    const s = (kind && this.civSlots.find((c) => c.kind === kind)) || this.civSlots[0];
+    return s ? { x: s.x, y: s.y, z: s.z, yaw: s.yaw } : null;
+  }
+
+  /** Debug helper for the screenshot harness: pose of the first highway traffic car and a camera spot on the verge. */
+  trafficPose(): { x: number; y: number; z: number; yaw: number; camX: number; camY: number; camZ: number } | null {
+    const t = this.track;
+    if (!t || !this.traffic.length) return null;
+    const N = t.sampleCount;
+    const len = N * t.spacing;
+    const c = this.traffic[0];
+    const fi = (((c.s % len) + len) % len / len) * N;
+    const i0 = Math.floor(fi) % N;
+    const i1 = (i0 + 1) % N;
+    const f = fi - Math.floor(fi);
+    const a = t.samples[i0];
+    const b = t.samples[i1];
+    const ax = a.x + a.rx * c.lat;
+    const az = a.z + a.rz * c.lat;
+    const bx = b.x + b.rx * c.lat;
+    const bz = b.z + b.rz * c.lat;
+    const idxC = (i0 + Math.round(5 / t.spacing)) % N;
+    const sc = t.samples[idxC];
+    const camLat = -(t.barrierOffset + 10.0);
+    return {
+      x: ax + (bx - ax) * f,
+      y: a.y + (b.y - a.y) * f - 0.325,
+      z: az + (bz - az) * f,
+      yaw: Math.atan2(ax - bx, az - bz) + (c.dir < 0 ? Math.PI : 0),
+      camX: sc.x + sc.rx * camLat,
+      camY: sc.y - 0.35 + 2.1,
+      camZ: sc.z + sc.rz * camLat,
+    };
   }
 
   stats() {

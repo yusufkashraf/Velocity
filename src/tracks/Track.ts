@@ -187,6 +187,7 @@ export class Track {
     };
 
     this.buildSurface();
+    if (this.def.theme === 'coast') this.buildCoastHighway();
     this.buildTerrain();
     this.buildColliders();
     this.trackside = new TracksideDetail(
@@ -227,10 +228,12 @@ export class Track {
 
   private profileHeight(s: CenterSample, idx: number, lat: number, x: number, z: number): number {
     const frac = idx / this.sampleCount;
-    const flatRadius = this.barrierOffset + this.barrierCell();
+    const theme = this.def.theme;
+    // Pacific Coast: the land side (inside the lap) has a wider flat shelf to hold the
+    // coastal highway and a parking strip outside the circuit barrier.
+    const flatRadius = this.barrierOffset + this.barrierCell() + (theme === 'coast' && lat < 0 ? 5.5 : 0);
     const d = Math.abs(lat) - flatRadius;
     const shelf = s.y - 0.35;
-    const theme = this.def.theme;
     if (d <= 0) return theme === 'urban' ? s.y - 0.02 : shelf;
     const blend = clamp01(d / 9);
     const n = vnoise(x * 0.045, z * 0.045) - 0.5;
@@ -270,10 +273,15 @@ export class Track {
     return this.profileHeight(s, idx, lat, x, z);
   }
 
-  /** Height of the ground (including the flat shelf) at lateral offset from a sample. */
+  /** Height of the road plane at lateral offset from a sample. */
   yAt(idx: number, lateral: number): number {
     const s = this.samples[((idx % this.sampleCount) + this.sampleCount) % this.sampleCount];
     return s.y + lateral * s.bank;
+  }
+
+  /** Ground height (terrain height field) at a world position; used to seat parked objects. */
+  groundYAt(x: number, z: number): number {
+    return this.terrainHeightAt(x, z);
   }
 
   /** Nearest sample by horizontal distance (full scan; used for terrain and scenery). */
@@ -557,6 +565,86 @@ export class Track {
   // =============================================================================================
   // Terrain
   // =============================================================================================
+
+  /**
+   * Pacific Coastal Highway: a real two-lane highway running along the land side of the
+   * circuit on the flat shelf outside the barrier, with edge lines and a dashed centre
+   * line. Ambient traffic drives on this strip instead of over the sea.
+   */
+  private buildCoastHighway(): void {
+    const N = this.sampleCount;
+    const latIn = -(this.barrierOffset + 1.2);
+    const latOut = -(this.barrierOffset + 8.6);
+    const yOff = -0.332;
+    const roadPos: number[] = [];
+    const roadUv: number[] = [];
+    const roadIdx: number[] = [];
+    for (let i = 0; i <= N; i++) {
+      const s = this.samples[i % N];
+      const d = i === N ? this.length : s.dist;
+      const y = s.y + yOff;
+      // Vertex order matches ribbonData: more-negative lateral first, so normals face up.
+      roadPos.push(s.x + s.rx * latOut, y, s.z + s.rz * latOut);
+      roadPos.push(s.x + s.rx * latIn, y, s.z + s.rz * latIn);
+      roadUv.push(d / 6, 0, d / 6, 1);
+      if (i < N) {
+        const a = i * 2;
+        roadIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+    const roadGeo = new THREE.BufferGeometry();
+    roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPos, 3));
+    roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUv, 2));
+    roadGeo.setIndex(roadIdx);
+    roadGeo.computeVertexNormals();
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0x34383e, roughness: 0.93 });
+    const road = new THREE.Mesh(roadGeo, roadMat);
+    road.receiveShadow = true;
+    road.name = 'coastHighway';
+    this.group.add(road);
+    this.disposables.push(roadGeo, roadMat);
+
+    // edge lines (continuous) and dashed centre line
+    const linePos: number[] = [];
+    const lineIdx: number[] = [];
+    const pushStrip = (lat: number, halfW: number, y: number, segments: number[]): void => {
+      for (let k = 0; k < segments.length - 1; k++) {
+        const i0 = segments[k];
+        const i1 = segments[k + 1];
+        const s0 = this.samples[((i0 % N) + N) % N];
+        const s1 = this.samples[((i1 % N) + N) % N];
+        const base = linePos.length / 3;
+        for (const si of [s0, s1]) {
+          for (const dl of [-halfW, halfW]) {
+            linePos.push(si.x + si.rx * (lat + dl), si.y + y, si.z + si.rz * (lat + dl));
+          }
+        }
+        lineIdx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+      }
+    };
+    const all: number[] = [];
+    for (let i = 0; i < N; i++) all.push(i);
+    all.push(N);
+    pushStrip(latIn + 0.18, 0.06, yOff + 0.012, all);
+    pushStrip(latOut - 0.18, 0.06, yOff + 0.012, all);
+    // centre dashes: 3 m long, 9 m gap, every fourth sample
+    const latMid = (latIn + latOut) * 0.5;
+    const step = Math.max(1, Math.round(4 / this.spacing));
+    for (let i = 0; i + step < N; i += step * 3) {
+      const seg: number[] = [];
+      for (let k = 0; k <= step; k++) seg.push(i + k);
+      pushStrip(latMid, 0.07, yOff + 0.012, seg);
+    }
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
+    lineGeo.setIndex(lineIdx);
+    lineGeo.computeVertexNormals();
+    const lineMat = new THREE.MeshStandardMaterial({ color: 0xe8e8e0, roughness: 0.7, side: THREE.DoubleSide });
+    const line = new THREE.Mesh(lineGeo, lineMat);
+    line.name = 'coastHighwayLines';
+    this.group.add(line);
+    this.disposables.push(lineGeo, lineMat);
+  }
 
   private buildTerrain(): void {
     const pal = this.def.palette;
@@ -1073,7 +1161,8 @@ export class Track {
 
   private sceneryCoast(rng: () => number): void {
     // Palms along the cliff side (left = -1)
-    const pts = this.scatter(rng, 150, { minClear: 0, maxSpread: 30, radius: 3, side: -1 });
+    const coastClear = this.barrierOffset + 12.5;
+    const pts = this.scatter(rng, 150, { minClear: coastClear, maxSpread: 30, radius: 3, side: -1 });
     const trunkGeo = new THREE.CylinderGeometry(0.14, 0.24, 5.6, 6);
     trunkGeo.translate(0, 2.8, 0);
     const crownGeo = new THREE.ConeGeometry(2.6, 1.9, 7);
@@ -1087,7 +1176,7 @@ export class Track {
     this.addInstanced(crownGeo, crownMat, items, true);
 
     // Scrub and rocks on the cliff side
-    const bushy = this.scatter(rng, 150, { minClear: 0, maxSpread: 60, radius: 2, side: -1 });
+    const bushy = this.scatter(rng, 150, { minClear: coastClear, maxSpread: 60, radius: 2, side: -1 });
     const bushGeo = new THREE.IcosahedronGeometry(1.4, 0);
     const bushMat = new THREE.MeshStandardMaterial({ color: 0x6f8a3e, roughness: 1, flatShading: true })
     bushMat.name = 'sway';
@@ -1362,10 +1451,13 @@ export class Track {
     for (const side of [-1, 1]) {
       for (let i = 0; i < N; i += lightStep) {
         const s = this.samples[i];
-        const lat = side * (this.barrierOffset + 1.1);
+        // Coastal highway on the land side (negative): lamps stand on the verge between
+        // the highway and the parking strip instead of in the carriageway.
+        const lampOff = side < 0 && this.def.theme === 'coast' ? 9.4 : 1.1;
+        const lat = side * (this.barrierOffset + lampOff);
         const x = s.x + s.rx * lat;
         const z = s.z + s.rz * lat;
-        const y = s.y + lat * s.bank - 0.05;
+        const y = side < 0 && this.def.theme === 'coast' ? s.y - 0.35 : s.y + lat * s.bank - 0.05;
         const yaw = Math.atan2(-s.rz, s.rx) + (side > 0 ? 0 : Math.PI);
         poles.push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
         const bx = x - s.rx * side * 1.6;

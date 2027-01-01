@@ -480,7 +480,7 @@ export class TracksideDetail {
     const flag = new THREE.PlaneGeometry(0.62, 0.4);
     for (let k = 0; k < count; k++) {
       const i = Math.round(((k + 0.5) / count) * N);
-      const side = k % 2 === 0 ? 1 : -1;
+      const side = this.t.theme === 'coast' ? 1 : k % 2 === 0 ? 1 : -1;
       const s = this.sampleAt(i);
       const lat = side * (this.t.barrierOffset + 1.0);
       const x = s.x + s.rx * lat;
@@ -516,9 +516,12 @@ export class TracksideDetail {
     const crowd: Part[] = [];
     const box = new THREE.BoxGeometry(1, 1, 1);
     const plane = new THREE.PlaneGeometry(1, 1);
+    const coast = this.t.theme === 'coast';
     const stands: Array<{ at: number; side: number }> = [
       { at: this.t.gridSample - Math.round(16 / sp), side: 1 },
-      { at: this.t.gridSample + Math.round(26 / sp), side: -1 },
+      // On the coastal circuit the land side carries the parallel highway, so both
+      // grandstands stand on the shore side of the start straight.
+      { at: this.t.gridSample + Math.round(26 / sp), side: coast ? 1 : -1 },
     ];
     const L = 30;
     for (const st of stands) {

@@ -7,6 +7,7 @@
 export type DrivetrainLayout = 'FWD' | 'RWD' | 'AWD';
 export type Compound = 'soft' | 'medium' | 'hard';
 export type RimStyle = 'star' | 'mesh' | 'dish';
+export type WheelDesign = 'five' | 'multi' | 'mesh' | 'dish' | 'centreLock' | 'turbine';
 
 export interface TorquePoint {
   /** Engine speed (rpm) */
@@ -26,6 +27,8 @@ export interface CarBodySpec {
     roofRear: [number, number];
     rearGlassBase: [number, number];
     side: { z: number; y: number; len: number; h: number };
+    /** Split the side glass with a B-pillar (four-seat cars). Default off (coupe). */
+    bPillar?: boolean;
   };
   /** Height above which the body narrows toward the roof, the height where it is fully narrowed, and how much. */
   taperStart: number;
@@ -189,6 +192,8 @@ export interface CarConfig {
     rim: number;
     /** Selectable paint colours in the garage */
     paintOptions: number[];
+    /** Default wheel design for this car (the garage 5-spoke / mesh / dish buttons override it) */
+    wheelDesign: WheelDesign;
   };
 
   body: CarBodySpec;
