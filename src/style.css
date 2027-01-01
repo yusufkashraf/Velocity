@@ -2128,3 +2128,267 @@ body.high-contrast .kicker {
   min-height: 16px;
   letter-spacing: 0.06em;
 }
+/* ============================================================================================
+   Phase 9.2: HUD polish (minimap, deltas, sector colours), results + championship polish
+   ============================================================================================ */
+
+body.minimap-off .map-panel {
+  display: none;
+}
+
+/* Keep the track status clear of the minimap in the top-right corner */
+.car-name {
+  right: 246px;
+  top: 28px;
+  max-width: calc(100vw - 620px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+.hud-conditions {
+  right: 246px;
+  top: 46px;
+  max-width: calc(100vw - 620px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1050px) {
+  .car-name,
+  .hud-conditions {
+    max-width: calc(100vw - 360px);
+  }
+}
+
+/* ---------- Lap sector colours + last-lap delta ---------- */
+.sector b.better {
+  color: var(--accent);
+  background: rgba(216, 255, 60, 0.1);
+}
+
+.sector b.slower {
+  color: #ffb020;
+  background: rgba(255, 176, 32, 0.08);
+}
+
+.lap-delta {
+  margin-left: 8px;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.lap-delta.better {
+  color: var(--accent);
+}
+
+.lap-delta.slower {
+  color: #ffb020;
+}
+
+.time-row.faster .t-value {
+  color: var(--accent);
+}
+
+.time-row.slower .t-value {
+  color: #ffdf9a;
+}
+
+/* ---------- Results polish ---------- */
+.results-table td:first-child {
+  width: 52px;
+}
+
+.pos-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.pos-badge.p1 {
+  color: #10140a;
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 16px rgba(216, 255, 60, 0.4);
+}
+
+.pos-badge.p2 {
+  background: rgba(220, 228, 236, 0.85);
+  color: #10140a;
+  border-color: rgba(255, 255, 255, 0.9);
+}
+
+.pos-badge.p3 {
+  background: rgba(196, 128, 64, 0.9);
+  color: #140c06;
+  border-color: rgba(230, 160, 90, 0.9);
+}
+
+.you-tag {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #10140a;
+  background: var(--accent);
+  vertical-align: 1px;
+}
+
+.results-table tr.podium td {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.results-table tr.podium td:first-child {
+  background: transparent;
+}
+
+.results-table tr.me td {
+  background: rgba(216, 255, 60, 0.08);
+}
+
+.results-table tr.me td:first-child {
+  background: transparent;
+}
+
+i.fl {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-style: normal;
+  font-family: var(--font);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #7b2cff;
+  background: rgba(123, 44, 255, 0.16);
+  border: 1px solid rgba(123, 44, 255, 0.45);
+  vertical-align: 1px;
+}
+
+.champ-table {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.champ-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.champ-row.head {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.champ-row.head span:last-child {
+  display: none;
+}
+
+.cr-pos {
+  display: inline-block;
+  min-width: 18px;
+  color: var(--muted);
+}
+
+.champ-row.me .cr-pos {
+  color: var(--accent);
+}
+
+.champ-pts {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.champ-gap {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.champ-history {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.champ-history .champ-row.head {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.champ-history .champ-row.head span:last-child {
+  display: inline;
+}
+
+.champ-round {
+  display: grid;
+  grid-template-columns: 28px 1fr 1fr 36px;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.cr-no {
+  font-family: var(--mono);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.cr-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cr-win {
+  color: rgba(242, 245, 248, 0.85);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cr-me {
+  text-align: right;
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.champ-round.won .cr-win,
+.champ-round.won .cr-me {
+  color: var(--accent);
+}
+
+.results-actions button.focused {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 20px rgba(216, 255, 60, 0.35);
+}

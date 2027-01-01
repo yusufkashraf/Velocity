@@ -634,6 +634,18 @@ export class RaceDirector {
       .map((r) => ({ position: r.position, name: r.name, isPlayer: r.isPlayer, gap: r.gapText, finished: r.finished, lap: Math.min(this.laps, r.lap) }));
   }
 
+  /** Live world positions of every car (player + AI) for the minimap. */
+  carPositions(): Array<{ x: number; z: number; isPlayer: boolean; position: number }> {
+    const out: Array<{ x: number; z: number; isPlayer: boolean; position: number }> = [];
+    for (const o of this.opponents) {
+      const t = o.car.body.translation();
+      out.push({ x: t.x, z: t.z, isPlayer: false, position: o.racer.position });
+    }
+    const p = this.playerCar.body.translation();
+    out.push({ x: p.x, z: p.z, isPlayer: true, position: this.player.position });
+    return out;
+  }
+
   /** Final results table (valid once state === 'finished'; before that, the live order projected). */
   results(): RaceResultRow[] {
     const order = [...this.racers].sort((a, b) => a.position - b.position);

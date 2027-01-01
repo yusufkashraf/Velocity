@@ -22,6 +22,10 @@ export interface HudTimer {
   best: number | null;
   sector1?: number | null;
   sector2?: number | null;
+  /** Personal best sector times (S1, S2, S3) for colouring the split cells */
+  sectorBest?: [number | null, number | null, number | null];
+  /** Last valid lap minus the previous best (negative = faster) */
+  lastDelta?: number | null;
   invalid?: boolean;
   invalidReason?: string;
 }
@@ -66,6 +70,11 @@ export interface HudRace {
   lap: number;
   position: number;
   total: number;
+  /** Gap to the car ahead (seconds) and to the leader (seconds / laps) */
+  gapAhead?: number;
+  gapLeader?: number;
+  lapsDown?: number;
+  gapText?: string;
   raceTime: number;
   currentLap: number;
   lastLap: number | null;
@@ -90,6 +99,8 @@ export class Hud {
   private timeCurrent = document.getElementById('time-current')!;
   private timeLast = document.getElementById('time-last')!;
   private timeBest = document.getElementById('time-best')!;
+  private timeLastRow = document.getElementById('time-last-row')!;
+  private lapDelta = document.getElementById('lap-delta')!;
   private sectorEls = [
     document.getElementById('sector-1')!,
     document.getElementById('sector-2')!,
@@ -140,6 +151,7 @@ export class Hud {
   private racePosEl = document.getElementById('race-pos')!;
   private raceTotalEl = document.getElementById('race-total')!;
   private raceTimeEl = document.getElementById('race-time')!;
+  private raceGapEl = document.getElementById('race-gap')!;
   private raceCurEl = document.getElementById('race-cur')!;
   private raceLastEl = document.getElementById('race-last')!;
   private raceBestEl = document.getElementById('race-best')!;
@@ -149,7 +161,10 @@ export class Hud {
   private lightDots = Array.from(document.querySelectorAll<HTMLElement>('#start-lights .lights-pod i'));
   private bannerEl = document.getElementById('race-banner')!;
   private lastRaceActive: boolean | null = null;
-  private lastRace = { name: '', lap: '', pos: '', total: '', time: '', cur: '', last: '', best: '', pen: '', standings: '', lights: '', on: 0, banner: '', bannerCls: '' };
+  private lastRace = { name: '', lap: '', pos: '', total: '', time: '', gap: '', cur: '', last: '', best: '', pen: '', standings: '', lights: '', on: 0, banner: '', bannerCls: '' };
+  private lastSectorCls = ['', '', ''];
+  private lastDeltaText = '';
+  private lastDeltaCls = '';
 
   update(t: HudTelemetry, timer: HudTimer, labels: HudLabels, endless?: HudEndless | null, race?: HudRace | null): void {
     const speed = Math.round(t.speedKmh);
@@ -241,12 +256,40 @@ export class Hud {
       s1 !== null && s2 !== null ? formatLapTime(s2 - s1) : '--:--.---',
       s2 !== null ? formatLapTime(Math.max(0, timer.current - s2)) : '--:--.---',
     ];
+    const secBest = timer.sectorBest ?? [null, null, null];
+    const splitVals: Array<number | null> = [
+      s1,
+      s1 !== null && s2 !== null ? s2 - s1 : null,
+      s2 !== null ? Math.max(0, timer.current - s2) : null,
+    ];
     for (let i = 0; i < 3; i++) {
-      if (splits[i] !== this.lastSectors[i]) {
+      const done = splits[i] !== '--:--.---';
+      // Colour finished sectors against the personal best for that sector; S3 only once the lap ends
+      const ref = secBest[i];
+      const isCompleteSector = i < 2 ? done : false;
+      let cls = done ? 'done' : '';
+      if (isCompleteSector && splitVals[i] !== null && ref !== null) {
+        cls += splitVals[i]! <= ref + 0.0005 ? ' better' : ' slower';
+      }
+      if (splits[i] !== this.lastSectors[i] || cls !== this.lastSectorCls[i]) {
         this.sectorEls[i].textContent = splits[i];
         this.lastSectors[i] = splits[i];
-        this.sectorEls[i].classList.toggle('done', splits[i] !== '--:--.---');
+        this.sectorEls[i].className = cls;
+        this.lastSectorCls[i] = cls;
       }
+    }
+
+    // Last-lap delta against the previous best (green when faster, amber when slower)
+    const d = timer.lastDelta ?? null;
+    const deltaText = d === null ? '' : `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(3)}`;
+    const deltaCls = d === null ? '' : d <= 0 ? 'better' : 'slower';
+    if (deltaText !== this.lastDeltaText || deltaCls !== this.lastDeltaCls) {
+      this.lapDelta.textContent = deltaText;
+      this.lapDelta.className = 'lap-delta mono ' + deltaCls;
+      this.timeLastRow.classList.toggle('faster', deltaCls === 'better');
+      this.timeLastRow.classList.toggle('slower', deltaCls === 'slower');
+      this.lastDeltaText = deltaText;
+      this.lastDeltaCls = deltaCls;
     }
 
     // Invalid lap flag
@@ -284,6 +327,11 @@ export class Hud {
     if (time !== L.time) {
       this.raceTimeEl.textContent = time;
       L.time = time;
+    }
+    const gap = r.gapText ? `${r.position === 1 ? 'LEADER' : r.gapText}${r.position === 1 && typeof r.gapLeader === 'number' && r.gapLeader > 0 ? '' : ''}` : '—';
+    if (gap !== L.gap) {
+      this.raceGapEl.textContent = gap;
+      L.gap = gap;
     }
     const cur = formatLapTime(r.currentLap);
     if (cur !== L.cur) {

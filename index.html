@@ -23,9 +23,9 @@
             <span class="t-label">CURRENT</span>
             <span class="t-value mono" id="time-current">0:00.000</span>
           </div>
-          <div class="time-row">
+          <div class="time-row" id="time-last-row">
             <span class="t-label">LAST</span>
-            <span class="t-value mono" id="time-last">--:--.---</span>
+            <span class="t-value mono"><span id="time-last">--:--.---</span><i class="lap-delta mono" id="lap-delta"></i></span>
           </div>
           <div class="time-row best">
             <span class="t-label">BEST</span>
@@ -84,6 +84,10 @@
               <span class="t-label">RACE TIME</span>
               <span class="t-value mono" id="race-time">0:00.000</span>
             </div>
+          </div>
+          <div class="time-row">
+            <span class="t-label">GAP</span>
+            <span class="t-value mono" id="race-gap">—</span>
           </div>
           <div class="time-row">
             <span class="t-label">CURRENT LAP</span>

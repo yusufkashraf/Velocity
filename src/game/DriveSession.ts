@@ -266,6 +266,10 @@ export class DriveSession {
   private rumblePulseW = 0;
   private rumblePulseMs = 0;
   private kerbLevel = 0;
+  private mapTrackId = '';
+  private mapPts: number[][] = [];
+  private mapBounds = { minX: -1, maxX: 1, minZ: -1, maxZ: 1 };
+  private readonly _mapF = new THREE.Vector3();
   private sampleIdx = 0;
   private lateral = 0;
   private simTime = 0;
@@ -851,6 +855,33 @@ export class DriveSession {
     return gridFromQualifying(this.cfg.id, playerTime, aiTimes);
   }
 
+  /** Minimap data: circuit outline (cached), sector-independent car dots and player heading. */
+  minimapData(): {
+    pts: number[][];
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+    cars: Array<{ x: number; z: number; isPlayer: boolean; position: number }>;
+    heading: number;
+    circuitId: string;
+  } | null {
+    if (this.road) return null;
+    const tr = this.track;
+    if (this.mapTrackId !== tr.id) {
+      this.mapTrackId = tr.id;
+      const n = tr.samples.length;
+      const stride = Math.max(1, Math.floor(n / 220));
+      const pts: number[][] = [];
+      for (let i = 0; i < n; i += stride) pts.push([tr.samples[i].x, tr.samples[i].z]);
+      this.mapPts = pts;
+      this.mapBounds = { minX: tr.bounds.minX, maxX: tr.bounds.maxX, minZ: tr.bounds.minZ, maxZ: tr.bounds.maxZ };
+    }
+    const f = this._mapF.set(0, 0, -1).applyQuaternion(this.carQuat);
+    const heading = Math.atan2(-f.x, -f.z);
+    const cars: Array<{ x: number; z: number; isPlayer: boolean; position: number }> = this.race
+      ? this.race.carPositions()
+      : [{ x: this.carPos.x, z: this.carPos.z, isPlayer: true, position: 0 }];
+    return { pts: this.mapPts, bounds: this.mapBounds, cars, heading, circuitId: tr.id };
+  }
+
   /** Race telemetry for the HUD, the results screen and tests (null outside a race). */
   raceTelemetry() {
     const r = this.race;
@@ -871,6 +902,10 @@ export class DriveSession {
       raceTime: r.raceTime,
       position: p.position,
       total: r.racers.length,
+      gapAhead: p.gapAhead,
+      gapLeader: p.gapLeader,
+      lapsDown: p.lapsDown,
+      gapText: p.gapText,
       lap: Math.min(r.laps, p.lapsDone + 1),
       lapsDone: p.lapsDone,
       currentLap: racing && !p.finished ? Math.max(0, r.raceTime - p.lapStart) : 0,

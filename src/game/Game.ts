@@ -16,6 +16,7 @@ import { GarageUI, type GarageUIHandlers } from '../ui/GarageUI';
 import { GRAPHICS_DEFS, graphicsDef, isGraphicsPreset } from '../systems/Graphics';
 import { Hud } from '../ui/Hud';
 import { MenuUI, type MenuScreen, type MenuValues } from '../ui/MenuUI';
+import { Minimap } from '../ui/Minimap';
 import {
   DEFAULT_CONTROLS,
   DEFAULT_CAMERA,
@@ -58,6 +59,11 @@ export class Game {
   private store!: GarageStore;
   private garageUI!: GarageUI;
   private hud!: Hud;
+  private minimap: Minimap | null = null;
+  private mapPanel: HTMLElement | null = null;
+  private mapMs = 0;
+  private hudMs = 0;
+  private resultsIdx = 0;
   private loop!: FixedLoop;
   private garageRoot!: HTMLElement;
   private hudRoot!: HTMLElement;
@@ -103,6 +109,9 @@ export class Game {
 
     this.input = new Input(window);
     this.hud = new Hud();
+    const mapCanvas = document.getElementById('minimap') as HTMLCanvasElement | null;
+    if (mapCanvas) this.minimap = new Minimap(mapCanvas);
+    this.mapPanel = document.getElementById('map-panel');
     this.store = new GarageStore();
     this.garageRoot = document.getElementById('garage')!;
     this.hudRoot = document.getElementById('hud')!;
@@ -796,9 +805,24 @@ export class Game {
       }
       const roundNo = this.champ.done ? CIRCUITS.length : this.champ.round;
       const sorted = Object.entries(this.champ.points).sort((a, b) => b[1] - a[1]);
+      const leaderPts = sorted[0]?.[1] ?? 0;
+      const history = this.champ.history
+        .map((h, i) => {
+          const circ = getCircuitDef(h.circuitId);
+          const winner = this.driverName(h.order[0] ?? '');
+          const myPos = h.order.indexOf(PLAYER_ID) + 1;
+          return `<div class="champ-round${myPos === 1 ? ' won' : ''}"><span class="cr-no">R${i + 1}</span><span class="cr-name">${circ.name}</span><span class="cr-win">${winner}</span><span class="cr-me">${myPos > 0 ? `P${myPos}` : '—'}</span></div>`;
+        })
+        .join('');
       champHtml =
-        `<div class="champ-row"><span>CHAMPIONSHIP AFTER ROUND ${Math.min(CIRCUITS.length, roundNo)}/${CIRCUITS.length}</span><span></span></div>` +
-        sorted.map(([id, pts], i) => `<div class="champ-row${id === PLAYER_ID ? ' me' : ''}"><span>${i + 1}. ${this.driverName(id)}</span><b>${pts} pts</b></div>`).join('');
+        `<div class="champ-row head"><span>CHAMPIONSHIP AFTER ROUND ${Math.min(CIRCUITS.length, roundNo)}/${CIRCUITS.length}</span><span></span></div>` +
+        sorted
+          .map(([id, pts], i) => {
+            const gap = i === 0 ? 'LEADER' : `−${leaderPts - pts}`;
+            return `<div class="champ-row${id === PLAYER_ID ? ' me' : ''}"><span><b class="cr-pos">${i + 1}</b>${this.driverName(id)}</span><span class="champ-pts"><i class="champ-gap">${gap}</i><b>${pts} pts</b></span></div>`;
+          })
+          .join('') +
+        (history ? `<div class="champ-history"><div class="champ-row head"><span>ROUND BY ROUND</span><span>WINNER · YOU</span></div>${history}</div>` : '');
       kicker = `ROUND ${Math.min(CIRCUITS.length, roundNo)}/${CIRCUITS.length} · ${circuitName.toUpperCase()} · ${diffLabel}`;
       if (this.champ.done) {
         const champion = sorted[0]?.[0];
@@ -812,18 +836,23 @@ export class Game {
     } else {
       actions = `<button type="button" class="primary" data-action="again">RACE AGAIN</button><button type="button" data-action="garage">GARAGE</button>`;
     }
+    let fastest: number | null = null;
+    for (const r of rows) if (r.bestLap !== null && (fastest === null || r.bestLap < fastest)) fastest = r.bestLap;
     kickerEl.textContent = kicker;
     titleEl.textContent = title;
     subEl.textContent = sub;
     bodyEl.innerHTML = rows
       .map((r) => {
         const pen = r.penalties > 0 ? `+${r.penaltyTime.toFixed(0)} s (${r.penalties})` : '—';
-        return `<tr class="${r.isPlayer ? 'me' : ''}${r.position === 1 ? ' winner' : ''}"><td>${r.position}</td><td>${r.name}</td><td>${r.carName}</td><td>${r.totalTime === null ? 'DNF' : r.position === 1 ? formatLapTime(r.totalTime) : r.gap}</td><td>${formatLapTime(r.bestLap)}</td><td>${pen}</td><td>${isChamp ? r.points : '—'}</td></tr>`;
+        const fl = fastest !== null && r.bestLap !== null && r.bestLap <= fastest + 0.0005 ? ' <i class="fl" title="Fastest lap">● FL</i>' : '';
+        return `<tr class="${r.isPlayer ? 'me' : ''}${r.position === 1 ? ' winner' : ''}${r.position <= 3 ? ' podium' : ''}"><td><span class="pos-badge p${r.position}">${r.position}</span></td><td>${r.name}</td><td>${r.carName}</td><td>${r.totalTime === null ? 'DNF' : r.position === 1 ? formatLapTime(r.totalTime) : r.gap}</td><td>${formatLapTime(r.bestLap)}${fl}</td><td>${pen}</td><td>${isChamp ? `<b>${r.points}</b>` : '—'}</td></tr>`;
       })
       .join('');
+    this.resultsIdx = 0;
     champEl.classList.toggle('hidden', !isChamp);
     champEl.innerHTML = champHtml;
     actionsEl.innerHTML = actions;
+    this.markResultsFocus();
     this.resultsEl.classList.remove('hidden');
   }
 
@@ -989,8 +1018,6 @@ export class Game {
     body.classList.toggle('hints-off', !a.hints);
     body.classList.toggle('minimap-off', !a.minimap);
     if (this.hudRoot) this.hudRoot.style.setProperty('--hud-scale', String(a.hudScale));
-    const map = document.getElementById('map-panel');
-    if (map) map.classList.toggle('hidden', !a.minimap);
   }
 
   /** Gamepad dead zone, sensitivity, keyboard smoothing and vibration strength (saved). */
@@ -1179,8 +1206,13 @@ export class Game {
       return;
     }
     if (this.mode === 'drive') {
+      if (this.resultsShown) {
+        this.resultsKeys();
+        this.drive.fixedUpdate(dt, this.input);
+        return;
+      }
       // Start / P / Esc pauses (the results screen handles its own buttons)
-      if (!this.resultsShown && (this.input.consumePress('Escape') || this.input.consumePress('KeyP') || this.input.consumePress('PadStart'))) {
+      if (this.input.consumePress('Escape') || this.input.consumePress('KeyP') || this.input.consumePress('PadStart')) {
         this.pause();
         return;
       }
@@ -1235,6 +1267,9 @@ export class Game {
             lap: rt.lap,
             position: rt.position,
             total: rt.total,
+            gapAhead: rt.gapAhead,
+            gapLeader: rt.gapLeader,
+            gapText: rt.gapText,
             raceTime: rt.raceTime,
             currentLap: rt.currentLap,
             lastLap: rt.lastLap,
@@ -1248,6 +1283,7 @@ export class Game {
             qualifying: rt.qualifying,
           }
         : null;
+      const hudT0 = performance.now();
       this.hud.update(
         {
           speedKmh: t.speedKmh,
@@ -1269,6 +1305,8 @@ export class Game {
           best: t.bestLap,
           sector1: t.sector1,
           sector2: t.sector2,
+          sectorBest: t.sectorBest,
+          lastDelta: t.lastDelta,
           invalid: t.invalid,
           invalidReason: t.invalidReason,
         },
@@ -1280,7 +1318,41 @@ export class Game {
         t.endless,
         raceHud,
       );
+      this.hudMs = this.hudMs * 0.95 + (performance.now() - hudT0) * 0.05;
+      if (this.minimap) {
+        const mapData = t.playMode === 'circuit' ? this.drive.minimapData() : null;
+        const mapT0 = performance.now();
+        this.minimap.update(mapData);
+        this.mapMs = this.mapMs * 0.95 + (performance.now() - mapT0) * 0.05;
+        this.mapPanel?.classList.toggle('hidden', !mapData);
+      }
     }
+  }
+
+  /** Keyboard / gamepad navigation of the results screen buttons. */
+  private resultsKeys(): void {
+    const btns = Array.from(document.querySelectorAll<HTMLButtonElement>('#results-actions button[data-action]'));
+    if (btns.length === 0) return;
+    const i = this.input;
+    const left = i.consumePress('ArrowLeft') || i.consumePress('KeyA') || i.consumePress('PadLeft');
+    const right = i.consumePress('ArrowRight') || i.consumePress('KeyD') || i.consumePress('PadRight');
+    const ok = i.consumePress('Enter') || i.consumePress('NumpadEnter') || i.consumePress('Space') || i.consumePress('PadA');
+    const back = i.consumePress('Escape') || i.consumePress('PadB');
+    if (this.resultsIdx >= btns.length) this.resultsIdx = 0;
+    if (left || right) {
+      const dir = right ? 1 : -1;
+      this.resultsIdx = (this.resultsIdx + dir + btns.length) % btns.length;
+      this.markResultsFocus();
+    } else if (ok) {
+      btns[this.resultsIdx].click();
+    } else if (back) {
+      this.toMenu();
+    }
+  }
+
+  private markResultsFocus(): void {
+    const btns = Array.from(document.querySelectorAll<HTMLButtonElement>('#results-actions button[data-action]'));
+    btns.forEach((b, idx) => b.classList.toggle('focused', idx === this.resultsIdx));
   }
 
   /** Feed continuous rumble and impact pulses from the drive session to the gamepad. */
@@ -1306,6 +1378,7 @@ export class Game {
       audio: this.drive.getAudioState(),
       graphics: { ...this.drive.getGraphicsState(), presets: Object.keys(GRAPHICS_DEFS) },
       input: { ...this.input.getState(), rumbleState: this.input.getRumbleState() },
+      perf: { hudMs: +this.hudMs.toFixed(3), mapMs: +this.mapMs.toFixed(3), minimap: this.minimap?.stats ?? null },
       mode: this.mode,
       garage: this.getGarageState(),
     };
