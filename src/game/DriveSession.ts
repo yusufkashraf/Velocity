@@ -25,6 +25,7 @@ import {
 import { WeatherFx } from '../fx/WeatherFx';
 import { Effects, type WheelFx } from '../fx/Effects';
 import { GameAudio } from '../systems/Audio';
+import { VehicleCondition } from '../systems/Damage';
 import { CYCLE_HOURS_PER_SECOND, sunAt } from '../systems/TimeOfDay';
 
 export const FIXED_DT = 1 / 120;
@@ -164,6 +165,7 @@ export class DriveSession {
   private audio!: GameAudio;
   private lastThrottle = 0;
   private impactAcc = 0;
+  private readonly condition = new VehicleCondition();
   private wallCooldown = 0;
   private shadowExtent = 55;
   private readonly _shR = new THREE.Vector3();
@@ -598,6 +600,7 @@ export class DriveSession {
 
   /** Switch to a circuit race: dispose any endless road, rebuild the track, timer and sky, then place the car on the grid. */
   setCircuit(circuitId: string): void {
+    this.condition.reset();
     const id = getCircuitDef(circuitId).id;
     if (this.road) {
       this.run?.flush();
@@ -626,6 +629,7 @@ export class DriveSession {
 
   /** Switch to an endless mode: dispose the circuit, start the road stream and a new run. */
   setEndless(modeId: EndlessModeId | string): void {
+    this.condition.reset();
     const def = getEndlessDef(modeId);
     if (this.road && this.road.id === def.id) {
       // Same mode: start a fresh run from the start of the road
@@ -674,6 +678,7 @@ export class DriveSession {
 
   /** Swap the active car (or rebuild it with new paint / wheels / setup) and put it on the grid / start. */
   setCar(cfg: CarConfig, options: CarModelOptions, setup: CarSetup, place = true): void {
+    this.condition.reset();
     this.cfg = cfg;
     if (this.car) {
       this.car.dispose(this.world);
@@ -798,8 +803,21 @@ export class DriveSession {
     if (dv > 0.15) this.impactAcc += dv;
     this.impactAcc *= 0.9;
     if (this.impactAcc > 2.5) {
-      this.audio.impact(Math.min(1, this.impactAcc / 22));
+      const strength = Math.min(1, this.impactAcc / 22);
+      this.condition.addImpact(strength);
+      this.audio.impact(strength);
       this.impactAcc = 0;
+    }
+    // Tyre wear builds with distance and sliding; both damage and wear trim grip slightly.
+    {
+      let slip = 0;
+      for (const w of this.car.wheels) {
+        if (!w.contact) continue;
+        slip = Math.max(slip, Math.abs(w.slipAngle), Math.abs(w.slipRatio) * 0.6);
+      }
+      this.condition.update(dt, this.car.speedAbs, slip, this.car.wheels[0].surface.id);
+      this.car.wearGrip = this.condition.gripMul;
+      this.car.drivetrain.powerMul = this.condition.powerMul;
     }
     this.car.saveSnapshot();
     this.physicsMs += (performance.now() - t0 - this.physicsMs) * 0.05;
@@ -901,6 +919,7 @@ export class DriveSession {
     this.car.interpolatePose(alpha, this.carPos, this.carQuat);
     const speedKmh = this.car.speedAbs * 3.6;
     this.model.update(alpha, this.car, braking, speedKmh);
+    this.model.setDamage(this.condition.damage);
     this.carFx.update(frameDt, this.car.wheels as unknown as WheelFx[], Math.abs(this.car.speed), braking);
 
     // Audio: engine, tyre squeal, wind, ambient bed, gear shifts and impacts
@@ -1165,6 +1184,7 @@ export class DriveSession {
       angvel: { x: a.x, y: a.y, z: a.z },
       physicsMs: this.physicsMs,
       fx: this.carFx ? this.carFx.stats() : { smoke: 0, sparks: 0, skidQuads: 0 },
+      damage: this.condition.telemetry(),
       time: {
         hours: this.timeHours,
         cycle: this.timeCycle,

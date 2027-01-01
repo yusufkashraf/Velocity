@@ -141,3 +141,54 @@ export function makeTerrainDetailTexture(seed = 21): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+/** Cracked-glass overlay for the windscreen (transparent background, pale crack lines). */
+export function makeCrackTexture(seed = 11): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const rng = rng32(seed);
+  ctx.clearRect(0, 0, 256, 256);
+  const cx = 108 + rng() * 30;
+  const cy = 118 + rng() * 24;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const ray = (x: number, y: number, ang: number, len: number, w: number, depth: number): void => {
+    let px = x;
+    let py = y;
+    let a = ang;
+    ctx.strokeStyle = `rgba(232,240,248,${0.55 + rng() * 0.35})`;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    const steps = 5 + Math.floor(len / 22);
+    for (let i = 0; i < steps; i++) {
+      a += (rng() - 0.5) * 0.55;
+      const seg = len / steps;
+      px += Math.cos(a) * seg;
+      py += Math.sin(a) * seg;
+      ctx.lineTo(px, py);
+      if (depth > 0 && rng() < 0.3) {
+        const before = { a, px, py };
+        ray(px, py, a + (rng() < 0.5 ? 0.7 : -0.7) + (rng() - 0.5) * 0.3, len * 0.45, Math.max(0.7, w * 0.7), depth - 1);
+        px = before.px;
+        py = before.py;
+        a = before.a;
+      }
+    }
+    ctx.stroke();
+  };
+  for (let i = 0; i < 11; i++) {
+    const ang = (i / 11) * Math.PI * 2 + rng() * 0.5;
+    ray(cx, cy, ang, 50 + rng() * 120, 1.6 + rng() * 1.3, 2);
+  }
+  // Impact point: small bright star
+  ctx.fillStyle = 'rgba(240,246,252,0.85)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

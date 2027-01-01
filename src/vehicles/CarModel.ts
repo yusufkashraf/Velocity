@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { makeContactShadowTexture } from '../fx/Textures';
+import { makeContactShadowTexture, makeCrackTexture } from '../fx/Textures';
 import type { Car } from './Car';
 import type { CarConfig, RimStyle } from './CarConfig';
 
@@ -34,6 +34,13 @@ export class CarModel {
   private wheelParts: WheelParts[] = [];
   private brakeMat!: THREE.MeshStandardMaterial;
   private shadowMesh: THREE.Mesh | null = null;
+  // Damage visuals
+  private headMat: THREE.MeshStandardMaterial | null = null;
+  private shellMesh: THREE.Mesh | null = null;
+  private shellOrig: Float32Array | null = null;
+  private crackMesh: THREE.Mesh | null = null;
+  private crackMat: THREE.MeshBasicMaterial | null = null;
+  private damageApplied = -1;
   private tachNeedle?: THREE.Group;
   private speedNeedle?: THREE.Group;
   private steeringWheel?: THREE.Group;
@@ -100,6 +107,7 @@ export class CarModel {
     });
     const carbon = new THREE.MeshStandardMaterial({ color: 0x15171b, metalness: 0.45, roughness: 0.5 });
     const headMat = new THREE.MeshStandardMaterial({ color: 0xf6f1df, emissive: 0xfff4d6, emissiveIntensity: 1.5, roughness: 0.3 });
+    this.headMat = headMat;
     this.brakeMat = new THREE.MeshStandardMaterial({ color: 0x3a0505, emissive: 0xff1a10, emissiveIntensity: 0.6, roughness: 0.35 });
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x121316, roughness: 0.92, side: THREE.DoubleSide });
     const rimMat = new THREE.MeshStandardMaterial({ color: opt.wheelColor, metalness: 0.92, roughness: 0.24, envMapIntensity: 1.2, side: THREE.DoubleSide });
@@ -168,6 +176,8 @@ export class CarModel {
     shell.castShadow = true;
     shell.receiveShadow = true;
     this.bodyGroup.add(shell);
+    this.shellMesh = shell;
+    this.shellOrig = (bodyGeo.attributes.position.array as Float32Array).slice();
     D.push(bodyGeo);
 
     // Extents for placing details
@@ -265,6 +275,36 @@ export class CarModel {
     const sideX = halfWidthAt(side.y) + 0.004;
     addBox(glass, 0.02, side.h, side.len, sideX, side.y, side.z);
     addBox(glass, 0.02, side.h, side.len, -sideX, side.y, side.z);
+
+    // ---------- Cracked windscreen overlay (hidden until the car takes damage) ----------
+    {
+      const a = body.cabin.windshieldBase;
+      const b = body.cabin.roofFront;
+      const dz = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const len = Math.hypot(dz, dy);
+      const zc = (a[0] + b[0]) * 0.5;
+      const yc = (a[1] + b[1]) * 0.5;
+      const ang = -Math.atan2(dy, dz);
+      const t = clamp((yc - body.taperStart) / (body.taperTop - body.taperStart), 0, 1);
+      const width = bodyDepth * (1 - body.taperAmount * t) * 0.8;
+      const ny = dz / len;
+      const nz = -dy / len;
+      const crackTex = makeCrackTexture();
+      const crackMat = new THREE.MeshBasicMaterial({
+        map: crackTex,
+        color: 0xe6eef7,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const crack = addBox(crackMat, width * 0.94, 0.02, len * 0.9, 0, yc + ny * 0.03, zc + nz * 0.03, ang);
+      crack.visible = false;
+      crack.renderOrder = 2;
+      this.crackMesh = crack;
+      this.crackMat = crackMat;
+      D.push(crackTex, crackMat);
+    }
 
     // ---------- Front end ----------
     // Grille / lower intake
@@ -585,6 +625,81 @@ export class CarModel {
 
 
   // ---------------------------------------------------------------------------------------------
+  // Damage visuals
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Show body damage (0..1): dents in the shell at three spots, cracked windscreen from 30 %,
+   * headlights fading out from 65 %. Cheap to call every frame (only reacts to changes > 0.8 %).
+   */
+  setDamage(damage: number): void {
+    const d = Math.max(0, Math.min(1, damage));
+    if (Math.abs(d - this.damageApplied) < 0.008) return;
+    this.damageApplied = d;
+
+    // ---- Shell dents (vertices pulled inward around a few corner / door spots) ----
+    if (this.shellMesh && this.shellOrig) {
+      const cfg = this.cfg;
+      const cog = cfg.cogHeight;
+      const pos = this.shellMesh.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = pos.array as Float32Array;
+      arr.set(this.shellOrig);
+      if (d > 0.1) {
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const [z] of cfg.body.profile) {
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+        }
+        const hw = cfg.width * 0.5 - 0.07;
+        const amount = Math.min(1, (d - 0.1) / 0.75);
+        // [cx, cy, cz, radius, dirX, dirY, dirZ] in body-local space (y relative to CoG)
+        const dents: Array<[number, number, number, number, number, number, number]> = [
+          [-hw, cfg.height * 0.42 - cog, minZ + 0.45, 0.6, 0.85, -0.35, 0.1],
+          [hw, cfg.height * 0.5 - cog, maxZ - 0.4, 0.55, -0.9, -0.25, -0.1],
+          [hw, cfg.height * 0.6 - cog, (minZ + maxZ) * 0.42, 0.5, -0.95, -0.2, 0],
+        ];
+        for (let i = 0; i < arr.length; i += 3) {
+          const x = arr[i];
+          const y = arr[i + 1];
+          const z = arr[i + 2];
+          let dx = 0;
+          let dy = 0;
+          let dz = 0;
+          for (const [cx, cy, cz, r, vx, vy, vz] of dents) {
+            const q = ((x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz)) / (r * r);
+            if (q < 1) {
+              const w = (1 - q) * (1 - q) * amount * 0.085;
+              dx += vx * w;
+              dy += vy * w;
+              dz += vz * w;
+            }
+          }
+          arr[i] = x + dx;
+          arr[i + 1] = y + dy;
+          arr[i + 2] = z + dz;
+        }
+      }
+      pos.needsUpdate = true;
+      this.shellMesh.geometry.computeVertexNormals();
+    }
+
+    // ---- Cracked windscreen ----
+    if (this.crackMat && this.crackMesh) {
+      const k = Math.max(0, Math.min(1, (d - 0.3) / 0.55));
+      this.crackMesh.visible = k > 0.01;
+      this.crackMat.opacity = k * 0.9;
+    }
+
+    // ---- Broken headlights ----
+    if (this.headMat) {
+      const k = Math.max(0, Math.min(1, (d - 0.65) / 0.3));
+      this.headMat.emissiveIntensity = 1.5 * (1 - k * 0.92);
+      if (k > 0.5) this.headMat.color.setHex(0x35352f);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
   // Update
   // ---------------------------------------------------------------------------------------------
 
@@ -666,6 +781,12 @@ export class CarModel {
       this.scene.remove(this.shadowMesh);
       this.shadowMesh = null;
     }
+    this.headMat = null;
+    this.shellMesh = null;
+    this.shellOrig = null;
+    this.crackMesh = null;
+    this.crackMat = null;
+    this.damageApplied = -1;
     this.tachNeedle = undefined;
     this.speedNeedle = undefined;
     this.steeringWheel = undefined;

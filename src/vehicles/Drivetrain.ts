@@ -42,6 +42,8 @@ export class Drivetrain {
   gear = 1;
   auto = true;
   shiftTimer = 0;
+  /** Engine output multiplier (damage trims this slightly; 1 = healthy). */
+  powerMul = 1;
   /** Smoothed throttle actually delivered to the engine (0..1) */
   throttle = 0;
   /** True while the rev limiter cuts fuel */
@@ -156,6 +158,7 @@ export class Drivetrain {
       engineTorque = this.throttle * curveTorque - (1 - this.throttle) * friction;
       // Idle governor keeps the engine running at idle speed.
       if (this.rpm <= eng.idleRpm + 60 && engineTorque < 0) engineTorque = 0;
+      if (engineTorque > 0) engineTorque *= this.powerMul;
     }
     this.engineTorque = engineTorque;
 

@@ -392,7 +392,7 @@ export class Game {
         {
           circuit: t.circuitName,
           label: `${t.carName} · ${t.circuitName} · ${CAMERA_NAMES[this.drive.cameraMode]} camera`.toUpperCase(),
-          conditions: `${formatClock(t.time.hours)}${t.time.cycle ? ' ↻' : ''} · ${t.weather.label.toUpperCase()}${t.time.headlights > 0.05 ? ' · LIGHTS' : ''}`,
+          conditions: `${formatClock(t.time.hours)}${t.time.cycle ? ' ↻' : ''} · ${t.weather.label.toUpperCase()}${t.time.headlights > 0.05 ? ' · LIGHTS' : ''}${t.damage.damagePct > 0 ? ` · DMG ${t.damage.damagePct}%` : ''}${t.damage.tyrePct > 0 ? ` · TYRE ${t.damage.tyrePct}%` : ''}`,
         },
         t.endless,
       );
