@@ -57,6 +57,7 @@ Velocity is a PWA. After the first full visit in a browser that supports service
 | R | Reset the car onto the nearest track point (counts as a reset in an endless run) |
 | G | Open / close the garage |
 | V | Toggle the telemetry overlay |
+| F3 | Toggle the live performance profiler overlay (frame time, draw calls, per-system breakdown) |
 | Esc (or P / pad Start) | Pause menu: Resume, Restart, Options, Quit to menu |
 
 In menus: arrows or `W` / `S` move, `Enter` / `Space` select, `Esc` / `Backspace` go back. Mouse

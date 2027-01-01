@@ -1641,3 +1641,157 @@ every case and finishes the lap; full damage on all systems is deliberately hars
     the human feel of the 6.3° pull and of a flat tyre (front-left: +2.5 % lap, top 219.9 → 217.5
     km/h) was not tested by a person. Engine loss (power −42 %: +29.8 % lap) and full damage (+56.2 %)
     are deliberately harsh; the car stays drivable and finishes.
+
+
+## Deep optimization (Phase 14)
+
+- **Profiling mode** – press **F3** while driving for a live overlay (frame time, draw calls,
+  triangles, material / shader / texture switches, shadow draws and ms, per-category draws /
+  triangles / material switches, top phases) or call `window.__velocity.profileScene({ circuit,
+  preset, cars, frames, warmup })` from the console. `profileScene` builds a fixed scene (Coast or
+  Forest, Low / Medium / High / Ultra, 2 or 6 cars, clear 11:00, chase camera, autopilot on the
+  grid, 2 physics steps per rendered frame like the benchmark), runs `warmup` + `frames` frames and
+  returns `{ scene, frames, phases, counters, categories, renderer, heapMb }`. `getProfile()` and
+  `getLoadProfile()` expose the last profile and boot / load numbers. Instrumentation lives in
+  `src/systems/Profiler.ts` and hooks the renderer once (`renderBufferDirect`, `useProgram`,
+  `bindTexture`, `shadowMap.render`), `DriveSession` (`fixed.raceStep`, `physics.playerStep`,
+  `physics.worldStep`, `physics.aiStep`, `ai.control`, `weather.update`, `track.update`,
+  `render.carModels`, `render.fx`, `render.debris`, `render.audio`, `render.look`, `render.camera`,
+  `render.sunSky`, `render.weatherFx`, `render.env`, `render.ghost`, `render.mirrors`,
+  `render.sceneSubmit`, `render.post`, `render.overlay`), `RaceSession` (`ai.damage`,
+  `race.postStep`), `Game` (`frame.total`, UI phases `ui.telemetrySnapshot`, `ui.hud`,
+  `ui.telemetryOverlay`, `ui.minimap`) and `CarModel` (`profilingRoots()`).
+- **Profile matrix (before)** – Coast and Forest, 2-car and 6-car, each preset, 30 frames after 8
+  warm-up frames. Frame time came from the shared cloud test VM and moves by ±20–35 % between runs;
+  draw calls, triangles and switches are deterministic. "physics" = `fixed.raceStep` (player step +
+  5 AI steps + AI control + Rapier world step + race post-step); "scene" = `render.sceneSubmit`;
+  "ui" = telemetry snapshot + HUD + minimap + telemetry overlay; "other render" = car models +
+  particles + audio + look + camera + environment + sky + post.
+
+  | Scene | Frame ms | Physics ms | Scene ms | UI ms | Draw calls | Triangles | Material sw. | Shader sw. | Shadow draws |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Coast Low 2 | 1.67 | 0.46 | 0.98 | 0.14 | 102.7 | 60,711 | 54 | 45 | 0 |
+  | Coast Low 6 | 2.88 | 0.79 | 1.82 | 0.15 | 234 | 72,121 | 68 | 90 | 0 |
+  | Coast Medium 2 | 2.80 | 0.45 | 2.12 | 0.15 | 124.8 | 80,533 | 61 | 55 | 16 |
+  | Coast Medium 6 | 5.27 | 0.81 | 3.91 | 0.14 | 261 | 92,611 | 75 | 100 | 21 |
+  | Coast High 2 | 2.97 | 0.64 | 1.43 | 0.17 | 129.7 | 80,554 | 66 | 58 | 16 |
+  | Coast High 6 | 6.26 | 1.95 | 3.84 | 0.19 | 266 | 92,633 | 79 | 102 | 21 |
+  | Coast Ultra 2 | 1.79 | 0.47 | 1.04 | 0.13 | 129.7 | 80,686 | 66 | 58 | 16 |
+  | Coast Ultra 6 | 6.09 | 1.04 | 4.40 | 0.21 | 266 | 92,759 | 79 | 102 | 21 |
+  | Forest Low 2 | 1.73 | 0.51 | 0.95 | 0.15 | 104.3 | 83,565 | 54 | 44 | 0 |
+  | Forest Low 6 | 2.85 | 0.74 | 1.81 | 0.16 | 234.9 | 94,950 | 68 | 88 | 0 |
+  | Forest Medium 2 | 2.15 | 0.47 | 1.37 | 0.15 | 122.3 | 128,982 | 57 | 51 | 16 |
+  | Forest Medium 6 | 3.98 | 0.93 | 2.56 | 0.35 | 257.9 | 141,036 | 71 | 93 | 21 |
+  | Forest High 2 | 1.97 | 0.54 | 1.03 | 0.12 | 126.1 | 128,968 | 60 | 52 | 16 |
+  | Forest High 6 | 4.44 | 1.28 | 2.76 | 0.19 | 261.9 | 141,044 | 74 | 96 | 21 |
+  | Forest Ultra 2 | 1.84 | 0.62 | 0.94 | 0.11 | 130.1 | 129,192 | 60 | 52 | 20 |
+  | Forest Ultra 6 | 3.39 | 0.74 | 2.30 | 0.18 | 281.9 | 142,164 | 74 | 96 | 41 |
+
+  Where the 6-car time went (Coast High): physics/AI 1.95 ms (player 0.10, 5 AI steps 0.55, AI
+  control 0.58, world step 0.57, other 0.09, +0.06 race post-step not summed above), scene submit
+  3.84 ms for 266 draw calls, UI 0.19 ms, everything else under 0.25 ms. Cars dominated the draw
+  calls: player car 49 meshes (24 body + 24 wheel + contact shadow), each AI car the same. Scenery
+  was 41 calls / 66k triangles on Coast High (42 / 116k on Forest High), already merged per material.
+- **Cut 1: async Rapier wasm instead of base64** – `@dimforge/rapier3d` 0.21.0 (same engine and
+  version as `rapier3d-compat`, non-compat build) with `vite-plugin-wasm`. Physics behaviour is
+  identical: Coast solo expert, 2 laps, seed 777, Sovereign best 54.15 s (same as Phase 12/13),
+  Coast 2-lap race finishes with all 6 cars, 0 DNFs. Startup work drops by the 114 ms base64
+  decode/instantiate step. The 3.08 MB wasm is now a separate asset served next to the JS bundle.
+- **Cut 2: instanced car wheels** – each car draws its four wheels with one `InstancedMesh` per
+  wheel material (tyre tread, tyre walls, brake disc, rim barrel, rim face/spokes, caliper = 6 calls
+  per car instead of 24, plus shadow flags kept per bucket). Geometry, materials, per-wheel spin /
+  steer matrices, caliper placement and the contact shadow are unchanged; the original per-wheel
+  meshes stay in the scene hidden for the ghost look (the ghost still draws shell + four tyre
+  tubes). Player car draws 58 → 37 on Coast High (incl. shadow pass), total 266 → 245.
+- **Cut 3: lazy garage** – the garage scene (`GarageScene`), its studio environment and the garage
+  panel are built on the first `G` / garage open instead of during boot (`Game.ensureGarage()`).
+  The menu and race never used them.
+- **Profile matrix (after)**
+
+  | Scene | Frame ms | Physics ms | Scene ms | UI ms | Draw calls | Triangles | Material sw. | Shader sw. | Shadow draws |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Coast Low 2 | 1.23 | 0.36 | 0.66 | 0.12 | 85.7 | 60,753 | 56 | 50 | 0 |
+  | Coast Low 6 | 2.97 | 0.84 | 1.83 | 0.18 | 217 | 72,177 | 69 | 94 | 0 |
+  | Coast Medium 2 | 2.64 | 0.34 | 1.91 | 0.16 | 104.7 | 80,602 | 63 | 62 | 13 |
+  | Coast Medium 6 | 2.87 | 0.81 | 1.74 | 0.15 | 241 | 92,779 | 76 | 104 | 18 |
+  | Coast High 2 | 2.22 | 0.62 | 1.23 | 0.19 | 108.5 | 80,683 | 66 | 63 | 13 |
+  | Coast High 6 | 2.95 | 0.80 | 1.73 | 0.13 | 245 | 92,664 | 79 | 107 | 18 |
+  | Coast Ultra 2 | 2.06 | 0.48 | 1.16 | 0.17 | 108.7 | 80,706 | 66 | 63 | 13 |
+  | Coast Ultra 6 | 4.00 | 0.59 | 2.95 | 0.19 | 245 | 92,661 | 79 | 107 | 18 |
+  | Forest Low 2 | 1.39 | 0.36 | 0.80 | 0.13 | 86.1 | 83,543 | 55 | 47 | 0 |
+  | Forest Low 6 | 3.84 | 0.98 | 2.47 | 0.19 | 216.9 | 94,950 | 68 | 91 | 0 |
+  | Forest Medium 2 | 2.04 | 0.31 | 1.44 | 0.15 | 101.3 | 128,982 | 58 | 56 | 13 |
+  | Forest Medium 6 | 3.00 | 0.59 | 2.11 | 0.16 | 236.9 | 141,036 | 71 | 100 | 18 |
+  | Forest High 2 | 3.41 | 0.62 | 1.94 | 0.25 | 105.1 | 128,983 | 61 | 57 | 13 |
+  | Forest High 6 | 2.82 | 0.52 | 1.84 | 0.16 | 241.3 | 141,118 | 74 | 102 | 18 |
+  | Forest Ultra 2 | 2.31 | 0.45 | 1.44 | 0.17 | 106.3 | 129,214 | 61 | 58 | 14 |
+  | Forest Ultra 6 | 3.74 | 0.80 | 2.51 | 0.16 | 245.9 | 142,164 | 74 | 110 | 23 |
+
+  Draw calls fell in every scene: 2-car −15 to −17 % (player car 58 → 37, AI car about 2 less),
+  6-car −5 to −8 % (245 vs 266 Coast High; 241 vs 262 Forest High). Triangles are unchanged within
+  frustum-culling granularity (±0.1 %). Frame ms are single 30-frame runs on the shared VM and noisy:
+  some scenes measure faster (Coast High 6 6.26 → 2.95, Coast Medium 6 5.27 → 2.87), a few measure
+  slower (Forest Low 6 2.85 → 3.84, Forest High 2 1.97 → 3.41) with the same calls and tris; the
+  average frame time over the 16 runs moved from 3.30 to 2.77 ms, but real-GPU frame time was not
+  measured with a profiler outside this browser.
+- **Load and memory (before → after)** – production build, dev-server boot on the same test tab:
+
+  | Metric | Before | After |
+  | --- | --- | --- |
+  | JS bundle | 5,341.27 kB (gzip 1,946.78 kB) | 1,313.06 kB (gzip 332.09 kB) + wasm 3,082.10 kB (gzip 1,187.63 kB) |
+  | CSS / HTML | 33.23 / 11.44 kB | 33.57 / 11.51 kB |
+  | Total script + wasm transfer | 5.34 MB raw, 1.95 MB gzip | 4.40 MB raw, 1.52 MB gzip |
+  | Boot to menu (`bootMs`) | 449.5 ms | 240–269 ms |
+  | — Rapier init | 113.8 ms | 0 ms (wasm module compiles before `init` runs) |
+  | — renderer + input | 21.4 ms | 19.8–24.6 ms |
+  | — drive scene build | 279.9 ms | ~215–239 ms |
+  | — garage scene | 23.3 ms | 0 ms (lazy, built on first garage open) |
+  | — menu ready | 10.9 ms | 5 ms |
+  | Same-circuit drive load (`lastDriveLoadMs`) | 10.5 ms | 0–11 ms (`sceneBuildMs` 10.1 → 11.3 ms) |
+  | JS heap at boot (`heapMb` / `heapTotalMb`) | 39.6 / 40.5 MB | 68–74 / 77–88 MB |
+  | Renderer resources at boot | 83 programs / 74 geometries / 19 textures | 39–41 programs / 72–79 geometries / 18 textures |
+
+  Note on the heap: the non-compat build exposes its linear wasm memory to Chrome, so
+  `performance.memory.usedJSHeapSize` now counts about 34 MB of wasm memory that the base64 build
+  kept out of the JS heap number; actual RSS was not measured. Boot `bootMs` starts when the JS
+  module begins running, so the new separate wasm download and streaming compile happen before it
+  and are not included in that number; total bytes downloaded are lower (table above).
+- **Behaviour and visual checks after each pass** – solo Coast expert, 2 laps, seed 777, Sovereign:
+  best 54.15 s, 0 resets (identical to Phase 12/13). Coast 2-lap race (default grid, `runRace`)
+  finishes with all 6 cars, 0 DNFs, winner 111.94 s, last 117.72 s. `npx tsc --noEmit` and
+  `npm run build` pass. No physics, AI, damage, ghost, delta, telemetry, mirror, weather, camera or
+  wheel-motion code changed in the later passes; the wheel change keeps the same meshes hidden
+  under the same transforms for the ghost. Pixel-by-pixel screenshots were not possible in this
+  test browser (no screenshot tool), so the instanced wheel look was checked by geometry /
+  triangle / transform identity, not by eye.
+- **Refused to cut** – no scenery LOD or draw-distance cut, no fewer scenery instances, no lower
+  shadow resolution or cascade range, no smaller mirror or weather render targets, no merging of
+  different materials (would change shaders / clearcoat / metal look), no wheel spoke or tread
+  simplification, no skipping physics or AI updates for far cars (would change race results), no
+  lower physics rate or solver iterations, no smaller debris / particle caps, no turning off
+  reflections / shadows on High and Ultra, and no change to the benchmark scene, frames or
+  thresholds. The only cuts are the three above, all of which leave geometry, materials, physics
+  and game logic unchanged.
+- **Benchmark** – benchmark code and thresholds are unchanged. It runs without car models, so
+  wheel instancing does not change its draw calls; it does run Rapier, so the first benchmark
+  frame no longer pays the base64 init. Results stay comparable with Phase 12/13 runs; any
+  difference between runs on the test VM is normal ±20–35 % noise. The live profiler (F3) adds a
+  small wrapper cost per draw call while it is on; turn it off for normal play.
+
+52. Phase 14 profiling: phase times use `performance.now()` (0.1 ms steps in the test browser) and
+    are averaged over 30 frames; per-phase max values include single-frame GC / shader-compile
+    spikes. `profileScene` leaves the game loop stopped and the profile breakdown is for one fixed
+    11:00 clear chase-camera run per scene, not for every weather / time / camera combination.
+53. Phase 14 load numbers: the heap at boot reads higher than before (about +34 MB) because the
+    non-compat Rapier wasm memory is counted in `usedJSHeapSize`; RSS and GPU memory were not
+    measured. `bootMs` excludes the new separate wasm download and compile time before the JS
+    module runs, so wall-clock time-to-menu on a slow network was not measured.
+54. Phase 14 wheel instancing: each wheel material is one `InstancedMesh` with 4 instances and a
+    bounding sphere covering the car's four wheels, so wheels are culled per car (not per wheel) at
+    the screen edge; triangles can differ by a few dozen when a car is partly off screen. Wheels
+    remain 3D models (spin, steer, calipers); only the draw batching changed. The hidden per-wheel
+    meshes stay in memory for the ghost look.
+55. The garage is now built on first open (first open costs the ~20–40 ms garage scene build);
+    `openGarage()` from the menu shows its loading-free panel after that build in one frame. The
+    profiler overlay (F3) and the `profileScene` / `getProfile` / `getLoadProfile` helpers are
+    developer tools and are not shown in the normal HUD.

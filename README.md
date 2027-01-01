@@ -564,6 +564,33 @@ spreads, difficulty spread, penalty, qualifying) gives the same numbers as Phase
   cars finished; difficulty spread 8.6 %; penalty +1 s at 23.4 s; qualifying order ai1, ai2, player,
   ai3, ai4, ai5. Typecheck and production build pass.
 
+## Deep optimization (Phase 14)
+
+- **Profiling mode** – press **F3** while driving for a live profiler overlay (frame time, draw
+  calls, triangles, material / shader / texture switches, shadow draws and ms, per-category draws /
+  triangles / material switches and top phases). `window.__velocity.profileScene({ circuit, preset,
+  cars, frames, warmup })` runs a fixed profiling scene and returns the per-system breakdown;
+  `getProfile()` and `getLoadProfile()` expose the last profile and boot / load numbers. Details in
+  [docs/CHECKLIST.md](docs/CHECKLIST.md).
+- **What was cut (zero look or behaviour change)** – Rapier now loads as a separate 3.08 MB wasm
+  file instead of base64 inside the JS bundle; car wheels are drawn with one instanced draw per
+  wheel material instead of 24 meshes per car; the garage scene and panel are built on first open
+  instead of at boot. Nothing else was touched: same geometry, materials, shadows, physics, AI,
+  damage, ghost, mirrors, weather, camera and UI behaviour. Scenery LOD, shadow and mirror
+  resolution, far-car AI/physics skipping and material merging were refused because they could
+  change the look or the race results.
+- **Load, memory and frame cost** – production JS 5,341 kB → 1,313 kB (gzip 1,947 → 332 kB) plus a
+  separate 3,082 kB wasm (gzip 1,188 kB); total script + wasm 5.34 → 4.40 MB raw and
+  1.95 → 1.52 MB gzip. Boot to menu 450 → 240–269 ms; renderer resources at boot 83 programs / 74
+  geometries → 39–41 / 72–79. Draw calls fall by 15–17 % with 2 cars (player car 58 → 37) and 5–8 %
+  with 6 cars (Coast High 266 → 245, Forest High 262 → 241). Triangles are unchanged. The JS heap
+  number now includes the wasm linear memory (about +34 MB in `usedJSHeapSize`); see the note in
+  [docs/CHECKLIST.md](docs/CHECKLIST.md). Frame times on the shared test VM move by ±20–35 %
+  between runs.
+- **Checks** – solo Coast expert laps identical (Sovereign 54.15 s, 0 resets), Coast 2-lap race
+  all 6 cars finish, 0 DNFs, typecheck and production build pass. Benchmark code and thresholds
+  are unchanged, so runs stay comparable with Phase 12/13.
+
 ## Garage
 
 Press `G` (or select **DRIVE →** in the garage to go back to the circuit). The garage has:
