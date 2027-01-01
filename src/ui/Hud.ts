@@ -1,4 +1,4 @@
-import { formatLapTime, type LapTimer } from '../systems/LapTimer';
+import { formatLapTime } from '../systems/LapTimer';
 
 export interface HudTelemetry {
   speedKmh: number;
@@ -9,10 +9,19 @@ export interface HudTelemetry {
   auto: boolean;
   abs: boolean;
   tc: boolean;
+  esc: boolean;
   limiter: boolean;
+  camera: string;
 }
 
-/** DOM overlay HUD: speed, RPM, gear, lap timing, assists. */
+export interface HudTimer {
+  lap: number;
+  current: number;
+  last: number | null;
+  best: number | null;
+}
+
+/** DOM overlay HUD: speed, RPM, gear, lap timing, assists, camera mode. */
 export class Hud {
   private speedEl = document.getElementById('speed-value')!;
   private gearEl = document.getElementById('gear-value')!;
@@ -23,7 +32,10 @@ export class Hud {
   private timeBest = document.getElementById('time-best')!;
   private indAbs = document.getElementById('ind-abs')!;
   private indTc = document.getElementById('ind-tc')!;
+  private indEsc = document.getElementById('ind-esc')!;
   private indTrans = document.getElementById('ind-trans')!;
+  private indCam = document.getElementById('ind-cam')!;
+  private carName = document.getElementById('hud-car-name')!;
 
   private lastSpeed = -1;
   private lastGear = '';
@@ -32,8 +44,10 @@ export class Hud {
   private lastCurrent = '';
   private lastLast = '';
   private lastBest = '';
+  private lastCam = '';
+  private lastCar = '';
 
-  update(t: HudTelemetry, timer: LapTimer): void {
+  update(t: HudTelemetry, timer: HudTimer, carLabel = ''): void {
     const speed = Math.round(t.speedKmh);
     if (speed !== this.lastSpeed) {
       this.speedEl.textContent = String(speed);
@@ -76,7 +90,17 @@ export class Hud {
 
     this.indAbs.classList.toggle('active', t.abs);
     this.indTc.classList.toggle('active', t.tc);
+    this.indEsc.classList.toggle('active', t.esc);
     this.indTrans.textContent = t.auto ? 'AUTO' : 'MANUAL';
     this.indTrans.classList.toggle('manual', !t.auto);
+
+    if (t.camera !== this.lastCam) {
+      this.indCam.textContent = t.camera.toUpperCase();
+      this.lastCam = t.camera;
+    }
+    if (carLabel !== this.lastCar) {
+      this.carName.textContent = carLabel;
+      this.lastCar = carLabel;
+    }
   }
 }

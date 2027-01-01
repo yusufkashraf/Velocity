@@ -1,0 +1,368 @@
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { Input } from '../engine/Input';
+import type { SurfaceDef } from '../engine/Surface';
+import { Car, type CarInput } from '../vehicles/Car';
+import { CarModel, type CarModelOptions } from '../vehicles/CarModel';
+import type { CarConfig, CarSetup } from '../vehicles/CarConfig';
+import { TestCircuit } from '../tracks/TestCircuit';
+import { ChaseCamera } from '../cameras/ChaseCamera';
+import { LapTimer } from '../systems/LapTimer';
+
+export const FIXED_DT = 1 / 120;
+
+/** 0 = far chase, 1 = close chase, 2 = cockpit, 3 = hood */
+export type CameraMode = 0 | 1 | 2 | 3;
+export const CAMERA_NAMES = ['Chase', 'Close chase', 'Cockpit', 'Hood'];
+
+const SKY_VERT = /* glsl */ `
+  varying vec3 vDir;
+  void main() {
+    vDir = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const SKY_FRAG = /* glsl */ `
+  varying vec3 vDir;
+  uniform vec3 topColor;
+  uniform vec3 horizonColor;
+  uniform vec3 bottomColor;
+  uniform vec3 sunDir;
+  void main() {
+    vec3 d = normalize(vDir);
+    float h = d.y;
+    vec3 col = mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55));
+    col = mix(col, bottomColor, smoothstep(0.0, -0.22, h));
+    float s = max(dot(d, normalize(sunDir)), 0.0);
+    col += vec3(1.0, 0.86, 0.62) * (pow(s, 420.0) * 2.4 + pow(s, 10.0) * 0.2);
+    gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+/**
+ * Driving scene: physics world, test circuit, active car and camera.
+ * Owns its own THREE.Scene; the Game owns the renderer and the loop.
+ */
+export class DriveSession {
+  readonly scene = new THREE.Scene();
+  private world!: RAPIER.World;
+  private track!: TestCircuit;
+  private car!: Car;
+  private model!: CarModel;
+  private readonly chase = new ChaseCamera(1);
+  private timer!: LapTimer;
+  private sun!: THREE.DirectionalLight;
+  private sky!: THREE.Mesh;
+  private skyMat!: THREE.ShaderMaterial;
+  private cockpitLight!: THREE.PointLight;
+  private readonly sunDir = new THREE.Vector3(0.52, 0.62, 0.38).normalize();
+  private readonly skyPos = new THREE.Vector3();
+
+  private cfg!: CarConfig;
+  private cameraFov = 58;
+  private sampleIdx = 0;
+  private simTime = 0;
+  private physicsMs = 0;
+  private readonly carPos = new THREE.Vector3();
+  private readonly carQuat = new THREE.Quaternion();
+  private readonly surfaceOfBound = (handle: number): SurfaceDef => this.track.surfaceOf(handle);
+  private readonly onResize = () => this.resize();
+  private readonly _fwd = new THREE.Vector3();
+  private readonly _look = new THREE.Vector3();
+  cameraMode: CameraMode = 0;
+
+  constructor(private readonly renderer: THREE.WebGLRenderer) {}
+
+  init(cfg: CarConfig, options: CarModelOptions, setup: CarSetup): void {
+    // ---- Scene ----
+    this.scene.fog = new THREE.Fog(0xbcd4e8, 200, 1250);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = envTex;
+    this.scene.environmentIntensity = 0.55;
+    pmrem.dispose();
+
+    this.skyMat = new THREE.ShaderMaterial({
+      vertexShader: SKY_VERT,
+      fragmentShader: SKY_FRAG,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        topColor: { value: new THREE.Color(0x1a4ea6) },
+        horizonColor: { value: new THREE.Color(0xbcd8f0) },
+        bottomColor: { value: new THREE.Color(0x8fa3b5) },
+        sunDir: { value: this.sunDir.clone() },
+      },
+    });
+    const skyGeo = new THREE.SphereGeometry(2600, 32, 16);
+    this.sky = new THREE.Mesh(skyGeo, this.skyMat);
+    this.sky.frustumCulled = false;
+    this.scene.add(this.sky);
+
+    this.scene.add(new THREE.HemisphereLight(0xaecbff, 0x51603f, 0.85));
+
+    this.sun = new THREE.DirectionalLight(0xfff0d8, 3.1);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const sc = this.sun.shadow.camera;
+    sc.left = -50;
+    sc.right = 50;
+    sc.top = 50;
+    sc.bottom = -50;
+    sc.near = 1;
+    sc.far = 320;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.04;
+    this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
+
+    // Soft fill light for the cockpit camera
+    this.cockpitLight = new THREE.PointLight(0xfff1dd, 0, 3.5, 2);
+    this.scene.add(this.cockpitLight);
+
+    // ---- Physics world + track ----
+    this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    this.world.timestep = FIXED_DT;
+    this.track = new TestCircuit(this.world);
+    this.scene.add(this.track.group);
+
+    this.timer = new LapTimer(this.track.sampleCount, this.track.gridSample);
+    this.setCar(cfg, options, setup);
+
+    window.addEventListener('resize', this.onResize);
+    this.resize();
+  }
+
+  /** Swap the active car (or rebuild it with new paint / wheels / setup) and put it on the grid. */
+  setCar(cfg: CarConfig, options: CarModelOptions, setup: CarSetup, place = true): void {
+    this.cfg = cfg;
+    if (this.car) {
+      this.car.dispose(this.world);
+      this.model.dispose();
+    }
+    this.car = new Car(cfg, this.world);
+    this.car.setSetup(setup);
+    this.model = new CarModel(cfg, this.scene, options);
+    if (place) {
+      this.timer.resetSession(this.track.gridSample);
+      this.placeCarAt(this.track.gridSample, true);
+    }
+  }
+
+  dispose(): void {
+    window.removeEventListener('resize', this.onResize);
+    this.car?.dispose(this.world);
+    this.track?.dispose(this.scene);
+    this.model?.dispose();
+    this.world?.free();
+    this.sky.geometry.dispose();
+    this.skyMat?.dispose();
+    this.scene.environment?.dispose();
+  }
+
+  resize(): void {
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    this.chase.resize(aspect);
+  }
+
+  private placeCarAt(idx: number, isInitial: boolean): void {
+    const pose = this.track.poseAt(idx, this.cfg.cogHeight);
+    this.carPos.set(pose.x, pose.y, pose.z);
+    this.carQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), pose.yaw);
+    this.car.resetPose(this.carPos, this.carQuat);
+    this.sampleIdx = idx;
+    if (isInitial) {
+      this.timer.setSampleIndex(idx);
+    } else {
+      this.timer.resetCurrentLap(idx);
+    }
+    this.chase.reset(this.carPos, this.carQuat);
+    if (this.cameraMode >= 2) this.cameraMode = 0;
+  }
+
+  private resetToTrack(): void {
+    const t = this.car.body.translation();
+    const nearest = this.track.nearestSample(t.x, t.z, this.sampleIdx);
+    this.placeCarAt(nearest, false);
+  }
+
+  fixedUpdate(dt: number, input: Input): void {
+    if (input.consumePress('KeyR')) {
+      this.resetToTrack();
+      return;
+    }
+    if (input.consumePress('KeyC')) {
+      this.cameraMode = ((this.cameraMode + 1) % 4) as CameraMode;
+    }
+
+    const carInput: CarInput = {
+      throttle: input.throttle,
+      brake: input.brake,
+      steer: input.steer,
+      handbrake: input.handbrake,
+      shiftUp: input.consumePress('KeyE'),
+      shiftDown: input.consumePress('KeyQ'),
+      toggleAuto: input.consumePress('KeyM'),
+    };
+
+    const t0 = performance.now();
+    this.car.step(dt, carInput, this.world, this.surfaceOfBound);
+    this.world.step();
+    this.car.saveSnapshot();
+    this.physicsMs += (performance.now() - t0 - this.physicsMs) * 0.05;
+
+    this.simTime += dt;
+
+    const t = this.car.body.translation();
+    const idx = this.track.nearestSample(t.x, t.z, this.sampleIdx);
+    this.sampleIdx = idx;
+    this.timer.update(dt, idx);
+  }
+
+  render(alpha: number, frameDt: number): void {
+    const braking = this.car.brakePedal > 0.1 || this.car.handbrakeOn;
+    this.car.interpolatePose(alpha, this.carPos, this.carQuat);
+    const speedKmh = this.car.speedAbs * 3.6;
+    this.model.update(alpha, this.car, braking, speedKmh);
+
+    const camera = this.chase.camera;
+    const mode = this.cameraMode;
+
+    if (mode <= 1) {
+      this.chase.mode = mode;
+      this.chase.setFov(this.cameraFov);
+      this.chase.update(frameDt, this.carPos, this.carQuat, this.car.speed, braking);
+      this.cameraFov = camera.fov;
+    } else {
+      // Cockpit / hood: rigidly attached to the body
+      const eye = this.cfg.body.cockpit.eye;
+      const cog = this.cfg.cogHeight;
+      let lx: number;
+      let ly: number;
+      let lz: number;
+      let lookZ: number;
+      let targetFov: number;
+      if (mode === 2) {
+        lx = eye[0];
+        ly = eye[1] - cog;
+        lz = eye[2];
+        lookZ = lz - 10;
+        targetFov = 66;
+      } else {
+        // Hood camera: just above the bonnet, in front of the windscreen and mirrors
+        lx = 0;
+        lz = this.cfg.body.cabin.windshieldBase[0] - 0.55;
+        ly = this.hoodTopAt(lz) + 0.07 - cog;
+        lookZ = lz - 10;
+        targetFov = 68;
+      }
+      this._fwd.set(lx, ly, lz).applyQuaternion(this.carQuat).add(this.carPos);
+      camera.position.copy(this._fwd);
+      this._look.set(lx, ly - 0.12, lookZ).applyQuaternion(this.carQuat).add(this.carPos);
+      camera.lookAt(this._look);
+      this.cameraFov += (targetFov - this.cameraFov) * (1 - Math.exp(-frameDt * 8));
+      if (Math.abs(camera.fov - this.cameraFov) > 0.02 || mode === 2 || mode === 3) {
+        camera.fov = this.cameraFov;
+        camera.updateProjectionMatrix();
+      }
+    }
+    // Sun and shadow frustum follow the car so shadows stay sharp
+    this.sun.position.copy(this.carPos).addScaledVector(this.sunDir, 110);
+    this.sun.target.position.copy(this.carPos);
+    this.sun.target.updateMatrixWorld();
+
+    // Sky dome stays centred on the camera
+    this.skyPos.copy(camera.position);
+    this.sky.position.copy(this.skyPos);
+
+    // Cockpit fill light
+    if (mode === 2) {
+      this.cockpitLight.intensity = 1.6;
+      this.cockpitLight.position.copy(camera.position);
+      this.cockpitLight.position.y -= 0.05;
+    } else {
+      this.cockpitLight.intensity = 0;
+    }
+
+    this.renderer.render(this.scene, camera);
+  }
+
+  /** Upper body height (m above ground) at a body-local z position. */
+  private hoodTopAt(z: number): number {
+    const pts = this.cfg.body.profile;
+    let best = 0.5;
+    for (let i = 0; i < pts.length; i++) {
+      const [z0, y0] = pts[i];
+      const [z1, y1] = pts[(i + 1) % pts.length];
+      if (z0 === z1) continue;
+      if (z >= Math.min(z0, z1) && z <= Math.max(z0, z1)) {
+        const y = y0 + ((y1 - y0) * (z - z0)) / (z1 - z0);
+        if (y > best) best = y;
+      }
+    }
+    return best;
+  }
+
+  isShifting(): boolean {
+    return this.car.drivetrain.shiftTimer > 0;
+  }
+
+  isLimiting(): boolean {
+    return this.car.drivetrain.limiter;
+  }
+
+  /** Telemetry snapshot for the HUD, debugging and automated tests. */
+  getTelemetry() {
+    const t = this.car.body.translation();
+    const r = this.car.body.rotation();
+    const v = this.car.body.linvel();
+    const a = this.car.body.angvel();
+    return {
+      carId: this.cfg.id,
+      carName: this.cfg.name,
+      simTime: this.simTime,
+      speedKmh: this.car.speedAbs * 3.6,
+      forwardSpeed: this.car.speed,
+      rpm: this.car.drivetrain.rpm,
+      gear: this.car.drivetrain.gear,
+      auto: this.car.drivetrain.auto,
+      engineTorque: this.car.drivetrain.engineTorque,
+      steerAngle: this.car.steerAngle,
+      abs: this.car.absActive,
+      tc: this.car.tcActive,
+      esc: this.car.escActive,
+      setup: { ...this.car.setup },
+      cameraMode: this.cameraMode,
+      lap: this.timer.lap,
+      currentLap: this.timer.current,
+      lastLap: this.timer.last,
+      bestLap: this.timer.best,
+      sampleIdx: this.sampleIdx,
+      trackLength: this.track.length,
+      pos: { x: t.x, y: t.y, z: t.z },
+      quat: { x: r.x, y: r.y, z: r.z, w: r.w },
+      vel: { x: v.x, y: v.y, z: v.z },
+      angvel: { x: a.x, y: a.y, z: a.z },
+      physicsMs: this.physicsMs,
+      wheels: this.car.wheels.map((w, i) => ({
+        contact: w.contact,
+        surface: w.surface.id,
+        fz: w.fz,
+        fx: w.fx,
+        fy: w.fy,
+        slipRatio: w.slipRatio,
+        slipAngle: w.slipAngle,
+        omega: w.omega,
+        brakeT: w.brakeT,
+        driveT: this.car.drivetrain.wheelTorque[i],
+        compression: w.compression,
+      })),
+    };
+  }
+}

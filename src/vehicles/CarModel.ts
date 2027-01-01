@@ -1,0 +1,636 @@
+import * as THREE from 'three';
+import type { Car } from './Car';
+import type { CarConfig, RimStyle } from './CarConfig';
+
+/**
+ * Parametric 3D car builder.
+ * Builds an original body from the car's side profile, adds lights, aero parts, wheels with
+ * rims / brake discs / calipers, and a cockpit interior (seats, dashboard, gauges, steering wheel).
+ * The shell uses front faces only, so the cockpit camera can look out from inside the car.
+ */
+
+export interface CarModelOptions {
+  paint: number;
+  wheelStyle: RimStyle;
+  wheelColor: number;
+  caliperColor: number;
+}
+
+const _qYaw = new THREE.Quaternion();
+const _angles = { steer: 0, spin: 0 };
+const UP = new THREE.Vector3(0, 1, 0);
+
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+
+interface WheelParts {
+  steer: THREE.Group;
+  spinner: THREE.Group;
+}
+
+export class CarModel {
+  readonly bodyGroup = new THREE.Group();
+  private wheelParts: WheelParts[] = [];
+  private brakeMat!: THREE.MeshStandardMaterial;
+  private tachNeedle?: THREE.Group;
+  private speedNeedle?: THREE.Group;
+  private steeringWheel?: THREE.Group;
+  private cfg: CarConfig;
+  private scene: THREE.Object3D;
+  private options: CarModelOptions;
+  private disposables: Array<{ dispose(): void }> = [];
+
+  private readonly _pos = new THREE.Vector3();
+  private readonly _wheelQ = new THREE.Quaternion();
+
+  constructor(cfg: CarConfig, scene: THREE.Object3D, options: CarModelOptions) {
+    this.cfg = cfg;
+    this.scene = scene;
+    this.options = { ...options };
+    this.build();
+  }
+
+  /** Rebuild the model with new paint / wheel options (e.g. from the garage). */
+  setOptions(options: CarModelOptions): void {
+    if (
+      options.paint === this.options.paint &&
+      options.wheelStyle === this.options.wheelStyle &&
+      options.wheelColor === this.options.wheelColor &&
+      options.caliperColor === this.options.caliperColor
+    ) {
+      return;
+    }
+    this.options = { ...options };
+    this.clear();
+    this.build();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Build
+  // ---------------------------------------------------------------------------------------------
+
+  private build(): void {
+    const cfg = this.cfg;
+    const body = cfg.body;
+    const cog = cfg.cogHeight;
+    const opt = this.options;
+    const D = this.disposables;
+
+    // ---------- Materials ----------
+    const paint = new THREE.MeshPhysicalMaterial({
+      color: opt.paint,
+      metalness: 0.6,
+      roughness: 0.28,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 1.15,
+    });
+    const glass = new THREE.MeshPhysicalMaterial({
+      color: 0x05080d,
+      metalness: 0.25,
+      roughness: 0.05,
+      clearcoat: 1,
+      envMapIntensity: 1.0,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const carbon = new THREE.MeshStandardMaterial({ color: 0x15171b, metalness: 0.45, roughness: 0.5 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xf6f1df, emissive: 0xfff4d6, emissiveIntensity: 1.5, roughness: 0.3 });
+    this.brakeMat = new THREE.MeshStandardMaterial({ color: 0x3a0505, emissive: 0xff1a10, emissiveIntensity: 0.6, roughness: 0.35 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x121316, roughness: 0.92, side: THREE.DoubleSide });
+    const rimMat = new THREE.MeshStandardMaterial({ color: opt.wheelColor, metalness: 0.92, roughness: 0.24, envMapIntensity: 1.2, side: THREE.DoubleSide });
+    const rimDarkMat = new THREE.MeshStandardMaterial({ color: 0x1b1d21, metalness: 0.7, roughness: 0.4, side: THREE.DoubleSide });
+    const discMat = new THREE.MeshStandardMaterial({ color: 0x8d9196, metalness: 0.9, roughness: 0.32, side: THREE.DoubleSide });
+    const caliperMat = new THREE.MeshStandardMaterial({ color: opt.caliperColor, metalness: 0.35, roughness: 0.4 });
+    const interiorMat = new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.85 });
+    const seatMat = new THREE.MeshStandardMaterial({ color: 0x2a2c31, roughness: 0.9 });
+    const accentMat = new THREE.MeshStandardMaterial({ color: cfg.visuals.accent, metalness: 0.4, roughness: 0.5 });
+    const dialMat = new THREE.MeshStandardMaterial({ color: 0x0b0e13, roughness: 0.4, metalness: 0.3 });
+    const needleMat = new THREE.MeshStandardMaterial({ color: 0xff6a2a, emissive: 0xff5a1a, emissiveIntensity: 1.2, roughness: 0.4 });
+    const stripMat = new THREE.MeshStandardMaterial({ color: 0x111318, emissive: 0x66e0ff, emissiveIntensity: 0.6, roughness: 0.5 });
+    D.push(
+      paint,
+      glass,
+      carbon,
+      headMat,
+      this.brakeMat,
+      tireMat,
+      rimMat,
+      rimDarkMat,
+      discMat,
+      caliperMat,
+      interiorMat,
+      seatMat,
+      accentMat,
+      dialMat,
+      needleMat,
+      stripMat,
+    );
+
+    // ---------- Body shell ----------
+    const shape = new THREE.Shape();
+    body.profile.forEach(([z, y], i) => {
+      const sx = -z;
+      const sy = y - cog;
+      if (i === 0) shape.moveTo(sx, sy);
+      else shape.lineTo(sx, sy);
+    });
+    shape.closePath();
+
+    const bodyDepth = cfg.width - 0.14;
+    const bodyGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: bodyDepth,
+      bevelEnabled: true,
+      bevelThickness: 0.035,
+      bevelSize: 0.035,
+      bevelSegments: 2,
+      curveSegments: 4,
+    });
+    bodyGeo.translate(0, 0, -bodyDepth / 2);
+    bodyGeo.rotateY(Math.PI / 2);
+
+    // Taper the greenhouse toward the roof (tumblehome)
+    const pos = bodyGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const yAbove = pos.getY(i) + cog;
+      if (yAbove > body.taperStart) {
+        const t = clamp((yAbove - body.taperStart) / (body.taperTop - body.taperStart), 0, 1);
+        pos.setX(i, pos.getX(i) * (1 - body.taperAmount * t));
+      }
+    }
+    pos.needsUpdate = true;
+    bodyGeo.computeVertexNormals();
+    const shell = new THREE.Mesh(bodyGeo, paint);
+    shell.castShadow = true;
+    shell.receiveShadow = true;
+    this.bodyGroup.add(shell);
+    D.push(bodyGeo);
+
+    // Extents for placing details
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let maxY = 0;
+    for (const [z, y] of body.profile) {
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+      if (y > maxY) maxY = y;
+    }
+    const bevel = 0.035;
+    const frontZ = minZ - bevel;
+    const rearZ = maxZ + bevel;
+    const topY = maxY + bevel;
+    const halfWidthAt = (yAbove: number): number => {
+      const t = clamp((yAbove - body.taperStart) / (body.taperTop - body.taperStart), 0, 1);
+      return bodyDepth * 0.5 * (1 - body.taperAmount * t) + bevel;
+    };
+    /** Height of the upper body surface at a given z (m above ground). */
+    const profileTopAt = (z: number): number => {
+      let best = 0;
+      const pts = body.profile;
+      for (let i = 0; i < pts.length; i++) {
+        const [z0, y0] = pts[i];
+        const [z1, y1] = pts[(i + 1) % pts.length];
+        if (z0 === z1) continue;
+        if (z >= Math.min(z0, z1) && z <= Math.max(z0, z1)) {
+          const y = y0 + ((y1 - y0) * (z - z0)) / (z1 - z0);
+          if (y > best) best = y;
+        }
+      }
+      return best;
+    };
+
+    const addBox = (
+      mat: THREE.Material,
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      yGround: number,
+      z: number,
+      rx = 0,
+      cast = false,
+    ): THREE.Mesh => {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, yGround - cog, z);
+      m.rotation.x = rx;
+      m.castShadow = cast;
+      this.bodyGroup.add(m);
+      D.push(geo);
+      return m;
+    };
+
+    const addCylinder = (
+      mat: THREE.Material,
+      radius: number,
+      length: number,
+      x: number,
+      yGround: number,
+      z: number,
+      axis: 'x' | 'y' | 'z',
+      cast = false,
+    ): THREE.Mesh => {
+      const geo = new THREE.CylinderGeometry(radius, radius, length, 14);
+      if (axis === 'z') geo.rotateX(Math.PI / 2);
+      else if (axis === 'x') geo.rotateZ(Math.PI / 2);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, yGround - cog, z);
+      m.castShadow = cast;
+      this.bodyGroup.add(m);
+      D.push(geo);
+      return m;
+    };
+
+    // ---------- Glass ----------
+    const placeGlass = (a: [number, number], b: [number, number]): void => {
+      const dz = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const len = Math.hypot(dz, dy);
+      const zc = (a[0] + b[0]) * 0.5;
+      const yc = (a[1] + b[1]) * 0.5;
+      const ang = -Math.atan2(dy, dz);
+      const t = clamp((yc - body.taperStart) / (body.taperTop - body.taperStart), 0, 1);
+      const width = bodyDepth * (1 - body.taperAmount * t) * 0.8;
+      const ny = dz / len;
+      const nz = -dy / len;
+      addBox(glass, width, 0.02, len * 0.96, 0, yc + ny * 0.014, zc + nz * 0.014, ang);
+    };
+    placeGlass(body.cabin.windshieldBase, body.cabin.roofFront);
+    placeGlass(body.cabin.roofRear, body.cabin.rearGlassBase);
+    const side = body.cabin.side;
+    const sideX = halfWidthAt(side.y) + 0.004;
+    addBox(glass, 0.02, side.h, side.len, sideX, side.y, side.z);
+    addBox(glass, 0.02, side.h, side.len, -sideX, side.y, side.z);
+
+    // ---------- Front end ----------
+    // Grille / lower intake
+    addBox(carbon, cfg.width * 0.52, 0.16, 0.09, 0, cfg.height * 0.26, frontZ - 0.015);
+    // Splitter
+    addBox(carbon, cfg.width * 0.94, 0.04, 0.32, 0, 0.2, frontZ + 0.24);
+
+    // Headlights: sit just below the top of the nose
+    void topY;
+    const hlY = Math.max(0.35, profileTopAt(minZ + 0.32) - 0.13);
+    const hlZ = frontZ - 0.01;
+    if (body.headlights === 'slim') {
+      addBox(headMat, 0.36, 0.065, 0.08, cfg.width * 0.3, hlY, hlZ);
+      addBox(headMat, 0.36, 0.065, 0.08, -cfg.width * 0.3, hlY, hlZ);
+    } else if (body.headlights === 'bar') {
+      addBox(headMat, cfg.width * 0.62, 0.06, 0.08, 0, hlY, hlZ);
+    } else if (body.headlights === 'round') {
+      addCylinder(headMat, 0.11, 0.1, cfg.width * 0.31, hlY, hlZ, 'z');
+      addCylinder(headMat, 0.11, 0.1, -cfg.width * 0.31, hlY, hlZ, 'z');
+    } else {
+      // quad: two round lamps per side
+      for (const sx of [-1, 1]) {
+        addCylinder(headMat, 0.085, 0.09, sx * cfg.width * 0.25, hlY, hlZ, 'z');
+        addCylinder(headMat, 0.085, 0.09, sx * cfg.width * 0.39, hlY, hlZ, 'z');
+      }
+    }
+
+    // ---------- Rear end ----------
+    const tlY = Math.max(0.4, profileTopAt(maxZ - 0.3) - 0.14);
+    const tlZ = rearZ + 0.01;
+    if (body.taillights === 'strip') {
+      addBox(this.brakeMat, cfg.width * 0.72, 0.055, 0.08, 0, tlY, tlZ);
+    } else if (body.taillights === 'bar') {
+      addBox(this.brakeMat, 0.46, 0.08, 0.08, cfg.width * 0.29, tlY, tlZ);
+      addBox(this.brakeMat, 0.46, 0.08, 0.08, -cfg.width * 0.29, tlY, tlZ);
+    } else if (body.taillights === 'round') {
+      for (const sx of [-1, 1]) {
+        addCylinder(this.brakeMat, 0.085, 0.09, sx * cfg.width * 0.25, tlY, tlZ, 'z');
+        addCylinder(this.brakeMat, 0.085, 0.09, sx * cfg.width * 0.37, tlY, tlZ, 'z');
+      }
+    } else {
+      // triple: three slim bars per side
+      for (const sx of [-1, 1]) {
+        for (let k = 0; k < 3; k++) {
+          addBox(this.brakeMat, 0.09, 0.07, 0.08, sx * (cfg.width * 0.24 + k * 0.11), tlY + 0.1, tlZ - 0.01);
+        }
+      }
+    }
+    // Diffuser
+    addBox(carbon, cfg.width * 0.76, 0.13, 0.2, 0, cfg.height * 0.23, rearZ - 0.02);
+    // Exhaust
+    const exY = cfg.height * 0.21;
+    if (body.exhaust.side) {
+      addCylinder(carbon, 0.05, 0.16, cfg.width * 0.5 + 0.02, 0.28, 0.3, 'x');
+    } else {
+      const n = body.exhaust.pipes;
+      const xs = n === 1 ? [cfg.width * 0.3] : n === 2 ? [-cfg.width * 0.24, cfg.width * 0.24] : [-cfg.width * 0.32, -cfg.width * 0.22, cfg.width * 0.22, cfg.width * 0.32];
+      for (const x of xs) addCylinder(discMat, 0.045, 0.16, x, exY, rearZ + 0.02, 'z');
+    }
+
+    // ---------- Wing / spoiler ----------
+    const deckY = body.cabin.rearGlassBase[1];
+    if (body.wing === 'lip') {
+      addBox(paint, cfg.width * 0.7, 0.04, 0.16, 0, deckY + 0.04, body.cabin.rearGlassBase[0] + 0.36, 0.1, true);
+    } else if (body.wing === 'wing') {
+      const wy = deckY + 0.2;
+      const wz = rearZ - 0.3;
+      addBox(carbon, cfg.width * 0.82, 0.035, 0.26, 0, wy, wz, 0.1, true);
+      addBox(carbon, 0.04, 0.2, 0.12, cfg.width * 0.28, wy - 0.1, wz);
+      addBox(carbon, 0.04, 0.2, 0.12, -cfg.width * 0.28, wy - 0.1, wz);
+    } else if (body.wing === 'bigWing') {
+      const wy = body.cabin.roofRear[1] + 0.1;
+      const wz = rearZ - 0.22;
+      addBox(carbon, cfg.width * 0.92, 0.04, 0.36, 0, wy, wz, 0.12, true);
+      addBox(carbon, 0.035, wy - deckY - 0.05, 0.14, cfg.width * 0.3, (wy + deckY) * 0.5, wz);
+      addBox(carbon, 0.035, wy - deckY - 0.05, 0.14, -cfg.width * 0.3, (wy + deckY) * 0.5, wz);
+      addBox(carbon, 0.025, 0.17, 0.42, cfg.width * 0.47, wy, wz);
+      addBox(carbon, 0.025, 0.17, 0.42, -cfg.width * 0.47, wy, wz);
+    }
+
+    // ---------- Details ----------
+    // Side skirts
+    addBox(carbon, 0.05, 0.1, cfg.wheelbase * 0.78, cfg.width * 0.5 - 0.01, 0.19, 0);
+    addBox(carbon, 0.05, 0.1, cfg.wheelbase * 0.78, -(cfg.width * 0.5 - 0.01), 0.19, 0);
+    // Side intakes (ahead of the rear wheels)
+    const toFront = cfg.wheelbase * (1 - cfg.frontWeight);
+    const toRear = cfg.wheelbase * cfg.frontWeight;
+    addBox(carbon, 0.04, 0.16, 0.36, cfg.width * 0.5 - 0.01, 0.52, toRear - 0.95);
+    addBox(carbon, 0.04, 0.16, 0.36, -(cfg.width * 0.5 - 0.01), 0.52, toRear - 0.95);
+    // Mirrors
+    const mirrorX = halfWidthAt(body.cabin.windshieldBase[1]) + 0.06;
+    addBox(accentMat, 0.14, 0.06, 0.1, mirrorX, body.cabin.windshieldBase[1] + 0.04, body.cabin.windshieldBase[0] - 0.16);
+    addBox(accentMat, 0.14, 0.06, 0.1, -mirrorX, body.cabin.windshieldBase[1] + 0.04, body.cabin.windshieldBase[0] - 0.16);
+    // Hood scoop (muscle car)
+    if (body.scoop) {
+      const hoodZ = (minZ + body.cabin.windshieldBase[0]) * 0.5;
+      const hoodY = profileTopAt(hoodZ + 0.1);
+      addBox(carbon, cfg.width * 0.32, 0.09, 0.56, 0, hoodY + 0.035, hoodZ + 0.1, -0.05, true);
+      addBox(carbon, cfg.width * 0.26, 0.06, 0.08, 0, hoodY + 0.078, hoodZ - 0.12);
+    }
+
+    // ---------- Wheel arches ----------
+    const archGeo = new THREE.TorusGeometry(cfg.wheelRadius * 1.16, 0.03, 6, 18, Math.PI);
+    archGeo.rotateY(Math.PI / 2);
+    D.push(archGeo);
+    for (const sx of [-1, 1]) {
+      for (const z of [-toFront, toRear]) {
+        const arch = new THREE.Mesh(archGeo, carbon);
+        arch.position.set(sx * (cfg.width * 0.5 - 0.03), cfg.wheelRadius - cog, z);
+        this.bodyGroup.add(arch);
+      }
+    }
+
+    // ---------- Cockpit interior ----------
+    const cabZMid = (body.cabin.windshieldBase[0] + body.cabin.roofRear[0]) * 0.5;
+    const dashY = body.cabin.windshieldBase[1] - 0.15;
+    const dashZ = body.cabin.windshieldBase[0] + 0.17;
+    const driverX = -cfg.width * 0.17;
+
+    // Floor and door sills
+    addBox(interiorMat, cfg.width * 0.62, 0.04, 1.7, 0, 0.3, cabZMid + 0.15);
+    // Dashboard
+    addBox(interiorMat, cfg.width * 0.62, 0.14, 0.32, 0, dashY, dashZ);
+    // Accent strip across the dash
+    addBox(accentMat, cfg.width * 0.5, 0.014, 0.02, 0, dashY + 0.04, dashZ + 0.16);
+    // Binnacle visor above the dials
+    addBox(interiorMat, 0.38, 0.03, 0.16, driverX + 0.02, dashY + 0.16, dashZ + 0.04);
+
+    // Gauges: two dials with needles (tachometer left, speedometer right), facing the driver
+    const dialGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.014, 20);
+    dialGeo.rotateX(Math.PI / 2);
+    D.push(dialGeo);
+    const needleGeo = new THREE.BoxGeometry(0.006, 0.054, 0.005);
+    needleGeo.translate(0, 0.023, 0);
+    D.push(needleGeo);
+    const dialY = dashY + 0.075;
+    const dialZ = dashZ + 0.085;
+    const makeDial = (x: number): THREE.Group => {
+      const face = new THREE.Mesh(dialGeo, dialMat);
+      face.position.set(x, dialY - cog, dialZ);
+      this.bodyGroup.add(face);
+      const pivot = new THREE.Group();
+      pivot.position.set(x, dialY - cog, dialZ + 0.009);
+      const needle = new THREE.Mesh(needleGeo, needleMat);
+      pivot.add(needle);
+      this.bodyGroup.add(pivot);
+      return pivot;
+    };
+    this.tachNeedle = makeDial(driverX - 0.075);
+    this.speedNeedle = makeDial(driverX + 0.075);
+
+    // Centre console, gear lever
+    addBox(interiorMat, 0.22, 0.24, 1.05, 0, 0.44, dashZ + 0.55);
+    addCylinder(accentMat, 0.014, 0.16, 0, 0.62, dashZ + 0.28, 'y');
+    const knobGeo = new THREE.SphereGeometry(0.028, 12, 8);
+    D.push(knobGeo);
+    const knob = new THREE.Mesh(knobGeo, accentMat);
+    knob.position.set(0, 0.71 - cog, dashZ + 0.28);
+    this.bodyGroup.add(knob);
+
+    // Seats
+    for (const sx of [-1, 1]) {
+      const seatX = sx * cfg.width * 0.18;
+      const seatZ = cabZMid + 0.42;
+      addBox(seatMat, 0.44, 0.1, 0.5, seatX, 0.42, seatZ);
+      addBox(seatMat, 0.44, 0.6, 0.1, seatX, 0.7, seatZ + 0.26, 0.18);
+      addBox(seatMat, 0.24, 0.15, 0.09, seatX, 1.03, seatZ + 0.32, 0.18);
+    }
+
+    // Steering wheel (tilted column; the inner group turns with the steering angle)
+    const wheelY = dashY - 0.08;
+    const wheelZ = dashZ + 0.26;
+    const tilt = new THREE.Group();
+    tilt.position.set(driverX, wheelY - cog, wheelZ);
+    tilt.rotation.x = 0.28;
+    const sw = new THREE.Group();
+    tilt.add(sw);
+    const rimGeo = new THREE.TorusGeometry(0.165, 0.022, 8, 22);
+    D.push(rimGeo);
+    sw.add(new THREE.Mesh(rimGeo, interiorMat));
+    const hubGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.035, 12);
+    hubGeo.rotateX(Math.PI / 2);
+    D.push(hubGeo);
+    sw.add(new THREE.Mesh(hubGeo, accentMat));
+    const spokeH = new THREE.BoxGeometry(0.3, 0.028, 0.02);
+    const spokeV = new THREE.BoxGeometry(0.028, 0.15, 0.02);
+    D.push(spokeH, spokeV);
+    const sh1 = new THREE.Mesh(spokeH, interiorMat);
+    const sv = new THREE.Mesh(spokeV, interiorMat);
+    sv.position.y = -0.085;
+    sw.add(sh1, sv);
+    this.bodyGroup.add(tilt);
+    this.steeringWheel = sw;
+
+    // Small instrument glow for the footwell
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.012, 0.012), stripMat);
+    strip.position.set(0, dashY - 0.06 - cog, dashZ - 0.12);
+    this.bodyGroup.add(strip);
+    D.push(strip.geometry);
+
+    this.scene.add(this.bodyGroup);
+
+    // ---------- Wheels ----------
+    const r = cfg.wheelRadius;
+    const widths = [cfg.wheelWidthFront, cfg.wheelWidthFront, cfg.wheelWidthRear, cfg.wheelWidthRear];
+    const hx = cfg.trackWidth * 0.5;
+    const xs = [-hx, hx, -hx, hx];
+    for (let i = 0; i < 4; i++) {
+      const width = widths[i];
+      const w2 = width * 0.5;
+      const steer = new THREE.Group();
+      const spinner = new THREE.Group();
+      steer.add(spinner);
+      // Local +X is the outside face of the wheel (flipped for the left side)
+      const outer = new THREE.Group();
+      if (xs[i] < 0) outer.rotation.y = Math.PI;
+      spinner.add(outer);
+      const push = (geo: THREE.BufferGeometry): THREE.BufferGeometry => {
+        D.push(geo);
+        return geo;
+      };
+
+      // Tyre: open tread tube plus two sidewall rings, so the rim stays visible
+      const tread = push(new THREE.CylinderGeometry(r, r, width, 28, 1, true));
+      tread.rotateZ(Math.PI / 2);
+      const treadMesh = new THREE.Mesh(tread, tireMat);
+      treadMesh.castShadow = true;
+      outer.add(treadMesh);
+      for (const s of [1, -1]) {
+        const wall = push(new THREE.RingGeometry(r * 0.68, r, 28));
+        wall.rotateY((s * Math.PI) / 2);
+        const m = new THREE.Mesh(wall, tireMat);
+        m.position.x = s * w2;
+        outer.add(m);
+      }
+
+      // Brake disc spins with the wheel
+      const discGeo = push(new THREE.CylinderGeometry(r * 0.56, r * 0.56, 0.035, 20));
+      discGeo.rotateZ(Math.PI / 2);
+      outer.add(new THREE.Mesh(discGeo, discMat));
+
+      // Rim barrel (thin open tube) and lips
+      const barrelGeo = push(new THREE.CylinderGeometry(r * 0.7, r * 0.7, width * 0.9, 24, 1, true));
+      barrelGeo.rotateZ(Math.PI / 2);
+      outer.add(new THREE.Mesh(barrelGeo, rimDarkMat));
+      for (const s of [1, -1]) {
+        const lipGeo = push(new THREE.TorusGeometry(r * 0.69, 0.02, 6, 24));
+        lipGeo.rotateY(Math.PI / 2);
+        const lip = new THREE.Mesh(lipGeo, rimMat);
+        lip.position.x = s * w2 * 0.9;
+        outer.add(lip);
+      }
+
+      if (opt.wheelStyle === 'dish') {
+        const faceGeo = push(new THREE.CylinderGeometry(r * 0.67, r * 0.67, width * 0.4, 24));
+        faceGeo.rotateZ(Math.PI / 2);
+        const face = new THREE.Mesh(faceGeo, rimMat);
+        face.position.x = w2 * 0.32;
+        outer.add(face);
+        const capGeo = push(new THREE.CylinderGeometry(r * 0.24, r * 0.24, width * 0.46, 16));
+        capGeo.rotateZ(Math.PI / 2);
+        const cap = new THREE.Mesh(capGeo, rimDarkMat);
+        cap.position.x = w2 * 0.34;
+        outer.add(cap);
+      } else {
+        // Open spoke design: hub and spokes in the wheel plane
+        const hubGeo = push(new THREE.CylinderGeometry(r * 0.19, r * 0.19, width * 0.5, 14));
+        hubGeo.rotateZ(Math.PI / 2);
+        const hub = new THREE.Mesh(hubGeo, rimMat);
+        hub.position.x = w2 * 0.28;
+        outer.add(hub);
+        const count = opt.wheelStyle === 'star' ? 5 : 10;
+        const spokeGeo = push(new THREE.BoxGeometry(width * 0.32, r * 0.52, count === 5 ? 0.075 : 0.04));
+        spokeGeo.translate(0, r * 0.36, 0);
+        for (let k = 0; k < count; k++) {
+          const holder = new THREE.Group();
+          holder.rotation.x = (k / count) * Math.PI * 2;
+          const spoke = new THREE.Mesh(spokeGeo, rimMat);
+          spoke.position.x = w2 * 0.26;
+          holder.add(spoke);
+          outer.add(holder);
+        }
+      }
+
+      // Caliper stays upright on the steering group (does not spin)
+      const calGeo = push(new THREE.BoxGeometry(Math.min(width * 0.42, 0.08), r * 0.34, r * 0.36));
+      const caliper = new THREE.Mesh(calGeo, caliperMat);
+      caliper.position.set(Math.sign(xs[i]) * w2 * 0.5, r * 0.34, 0);
+      steer.add(caliper);
+
+      this.scene.add(steer);
+      this.wheelParts.push({ steer, spinner });
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Update
+  // ---------------------------------------------------------------------------------------------
+
+  /** Place the model at rest on flat ground (used by the garage studio where there is no physics). */
+  showStatic(): void {
+    const cfg = this.cfg;
+    const toFront = cfg.wheelbase * (1 - cfg.frontWeight);
+    const toRear = cfg.wheelbase * cfg.frontWeight;
+    const hx = cfg.trackWidth * 0.5;
+    const xs = [-hx, hx, -hx, hx];
+    const zs = [-toFront, -toFront, toRear, toRear];
+    this.bodyGroup.position.set(0, cfg.cogHeight, 0);
+    this.bodyGroup.quaternion.identity();
+    for (let i = 0; i < 4; i++) {
+      const wp = this.wheelParts[i];
+      wp.steer.position.set(xs[i], cfg.wheelRadius, zs[i]);
+      wp.steer.quaternion.identity();
+      wp.spinner.rotation.x = 0;
+    }
+    if (this.tachNeedle) this.tachNeedle.rotation.z = -0.65;
+    if (this.speedNeedle) this.speedNeedle.rotation.z = -0.65;
+    if (this.steeringWheel) this.steeringWheel.rotation.z = 0;
+  }
+
+  /** Sync the 3D model with the interpolated physics state. */
+  update(alpha: number, car: Car, braking: boolean, speedKmh: number): void {
+    car.interpolatePose(alpha, this._pos, this._wheelQ);
+    this.bodyGroup.position.copy(this._pos);
+    this.bodyGroup.quaternion.copy(this._wheelQ);
+
+    for (let i = 0; i < 4; i++) {
+      const wp = this.wheelParts[i];
+      car.interpolateWheelCenter(i, alpha, wp.steer.position);
+      car.interpolateWheelAngles(i, alpha, _angles);
+      _qYaw.setFromAxisAngle(UP, -_angles.steer);
+      wp.steer.quaternion.copy(_qYaw);
+      wp.spinner.rotation.x = -_angles.spin;
+    }
+
+    const target = braking ? 3.2 : 0.6;
+    this.brakeMat.emissiveIntensity += (target - this.brakeMat.emissiveIntensity) * 0.35;
+
+    // Cockpit gauges and steering wheel
+    const rpm = car.drivetrain.rpm;
+    const redline = this.cfg.engine.redlineRpm;
+    if (this.tachNeedle) {
+      this.tachNeedle.rotation.z = -(0.65 + clamp(rpm / redline, 0, 1.05) * 4.3);
+    }
+    if (this.speedNeedle) {
+      this.speedNeedle.rotation.z = -(0.65 + clamp(speedKmh / 320, 0, 1.05) * 4.3);
+    }
+    if (this.steeringWheel) {
+      this.steeringWheel.rotation.z = -car.steerAngle * 5.2;
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Teardown
+  // ---------------------------------------------------------------------------------------------
+
+  private clear(): void {
+    this.scene.remove(this.bodyGroup);
+    for (const d of this.disposables) d.dispose();
+    this.disposables = [];
+    this.bodyGroup.clear();
+    for (const wp of this.wheelParts) this.scene.remove(wp.steer);
+    this.wheelParts = [];
+    this.tachNeedle = undefined;
+    this.speedNeedle = undefined;
+    this.steeringWheel = undefined;
+  }
+
+  dispose(): void {
+    this.clear();
+  }
+}

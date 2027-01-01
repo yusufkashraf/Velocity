@@ -1,9 +1,12 @@
 /**
  * Vehicle configuration. Units: SI (m, kg, s, N, N·m, rad, rpm).
- * All values are real physics inputs used by the simulation — the HUD reads them from here.
+ * All values are real physics inputs used by the simulation — the garage, the HUD and the
+ * performance estimates read the same numbers.
  */
 
 export type DrivetrainLayout = 'FWD' | 'RWD' | 'AWD';
+export type Compound = 'soft' | 'medium' | 'hard';
+export type RimStyle = 'star' | 'mesh' | 'dish';
 
 export interface TorquePoint {
   /** Engine speed (rpm) */
@@ -12,9 +15,37 @@ export interface TorquePoint {
   torque: number;
 }
 
+/** Visual body description used by the parametric 3D car builder (all in metres). */
+export interface CarBodySpec {
+  /** Side silhouette points (z, height above ground), relative to the car origin (CoG). */
+  profile: Array<[number, number]>;
+  /** Cabin reference points for the glass and interior. */
+  cabin: {
+    windshieldBase: [number, number];
+    roofFront: [number, number];
+    roofRear: [number, number];
+    rearGlassBase: [number, number];
+    side: { z: number; y: number; len: number; h: number };
+  };
+  /** Height above which the body narrows toward the roof, the height where it is fully narrowed, and how much. */
+  taperStart: number;
+  taperTop: number;
+  taperAmount: number;
+  wing: 'none' | 'lip' | 'wing' | 'bigWing';
+  headlights: 'slim' | 'round' | 'bar' | 'quad';
+  taillights: 'strip' | 'round' | 'bar' | 'triple';
+  exhaust: { pipes: number; side: boolean };
+  scoop: boolean;
+  /** Driver eye position in body-local space (x, height above ground, z). */
+  cockpit: { eye: [number, number, number] };
+}
+
 export interface CarConfig {
   id: string;
   name: string;
+  /** Short class label shown in the garage, e.g. "Mid-engine supercar". */
+  carClass: string;
+  description: string;
   /** Total mass including fluids and driver (kg) */
   mass: number;
   /** Fraction of static weight on the front axle (0..1) */
@@ -30,10 +61,15 @@ export interface CarConfig {
   height: number;
   /** Wheel radius (m) */
   wheelRadius: number;
+  /** Visual tyre widths (m) */
+  wheelWidthFront: number;
+  wheelWidthRear: number;
   /** Rotational inertia of one wheel + tyre (kg·m²) */
   wheelInertia: number;
   /** Height of the suspension strut top (raycast origin) relative to the centre of gravity (m) */
   strutTopY: number;
+  /** Human-readable gearbox label and number of gears (derived from drivetrain.gears) */
+  gearboxName: string;
 
   suspension: {
     /** Strut length at full droop, strut top to wheel centre (m) */
@@ -53,8 +89,10 @@ export interface CarConfig {
   };
 
   tires: {
-    /** Base friction coefficient on dry asphalt (≈1.15 for a semi-slick road tyre) */
+    /** Base friction coefficient on dry asphalt with the default compound */
     baseGrip: number;
+    /** Default tyre compound fitted to this car */
+    compound: Compound;
     /** How much grip drops per unit of normalised vertical load (load sensitivity) */
     loadSensitivity: number;
     /** Pacejka-lite lateral shape: B stiffness, C shape, E curvature */
@@ -113,10 +151,11 @@ export interface CarConfig {
   brakes: {
     /** Total brake torque available across all four wheels at full pedal (N·m) */
     maxTorqueTotal: number;
-    /** Front axle share of brake torque (0..1) */
+    /** Default front axle share of brake torque (0..1) */
     frontBias: number;
     /** Rear wheel lock torque from the handbrake (N·m per wheel) */
     handbrakeTorque: number;
+    /** Default ABS setting */
     absEnabled: boolean;
     /** Slip ratio below which ABS starts releasing brake torque */
     absSlipThreshold: number;
@@ -132,118 +171,64 @@ export interface CarConfig {
   };
 
   assists: {
+    /** Default traction control setting */
     tcEnabled: boolean;
     /** Driven-wheel slip ratio above which traction control cuts engine torque */
     tcSlipThreshold: number;
+    /** Default electronic stability control setting */
+    escEnabled: boolean;
   };
 
   /** Paint and lighting colours for the 3D model */
   visuals: {
     paint: number;
     accent: number;
+    caliper: number;
+    rim: number;
+    /** Selectable paint colours in the garage */
+    paintOptions: number[];
   };
+
+  body: CarBodySpec;
 }
 
-export const DEFAULT_CAR: CarConfig = {
-  id: 'stratos-r',
-  name: 'Stratos R',
-  mass: 1350,
-  frontWeight: 0.53,
-  cogHeight: 0.55,
-  wheelbase: 2.65,
-  trackWidth: 1.62,
-  length: 4.4,
-  width: 1.88,
-  height: 1.16,
-  wheelRadius: 0.34,
-  wheelInertia: 1.0,
-  strutTopY: 0.08,
+export interface CarSetup {
+  /** Front brake share (0.45..0.82) */
+  brakeBias: number;
+  suspension: 'soft' | 'standard' | 'stiff';
+  compound: Compound;
+  abs: boolean;
+  tc: boolean;
+  esc: boolean;
+  transmission: 'auto' | 'manual';
+}
 
-  suspension: {
-    restLength: 0.38,
-    travel: 0.15,
-    bumpStopRate: 300000,
-    springFront: 42000,
-    springRear: 36000,
-    damperCompFront: 2800,
-    damperCompRear: 2500,
-    damperRebFront: 4200,
-    damperRebRear: 3600,
-    arbFront: 16000,
-    arbRear: 10000,
-  },
-
-  tires: {
-    baseGrip: 1.15,
-    loadSensitivity: 0.12,
-    latB: 9.0,
-    latC: 1.5,
-    latE: 0.97,
-    longB: 12.0,
-    longC: 1.5,
-    longE: 0.97,
-  },
-
-  engine: {
-    torqueCurve: [
-      { rpm: 900, torque: 250 },
-      { rpm: 2000, torque: 340 },
-      { rpm: 3000, torque: 420 },
-      { rpm: 4500, torque: 470 },
-      { rpm: 5500, torque: 480 },
-      { rpm: 6500, torque: 445 },
-      { rpm: 7000, torque: 410 },
-      { rpm: 7500, torque: 330 },
-    ],
-    idleRpm: 900,
-    redlineRpm: 7200,
-    upshiftRpm: 7000,
-    downshiftRpm: 3100,
-    shiftDelay: 0.22,
-    frictionBase: 18,
-    frictionPerRpm: 0.011,
-  },
-
-  drivetrain: {
-    layout: 'RWD',
-    gears: [3.6, 2.2, 1.55, 1.18, 0.95, 0.78],
-    reverseRatio: 3.3,
-    finalDrive: 3.7,
-    efficiency: 0.9,
-    awdFrontBias: 0.4,
-    diff: { type: 'lsd', lsdRate: 60, lsdMax: 450 },
-  },
-
-  aero: {
-    cdA: 0.67,
-    clFrontA: 0.55,
-    clRearA: 0.85,
-  },
-
-  brakes: {
-    maxTorqueTotal: 9000,
-    frontBias: 0.62,
-    handbrakeTorque: 6000,
-    absEnabled: true,
-    absSlipThreshold: 0.14,
-  },
-
-  steering: {
-    maxAngle: 0.56, // ~32 degrees
-    speedReduction: 0.55,
-    speedLimit: 65,
-  },
-
-  assists: {
-    tcEnabled: true,
-    tcSlipThreshold: 0.12,
-  },
-
-  visuals: {
-    paint: 0xb5121b,
-    accent: 0x15181d,
-  },
+/** Grip multiplier per tyre compound (dry asphalt). */
+export const COMPOUND_GRIP: Record<Compound, number> = {
+  soft: 1.08,
+  medium: 1.0,
+  hard: 0.92,
 };
+
+/** Suspension preset multipliers: [spring, damper, anti-roll bar] */
+export const SUSPENSION_SCALE: Record<CarSetup['suspension'], [number, number, number]> = {
+  soft: [0.8, 0.8, 0.62],
+  standard: [1, 1, 1],
+  stiff: [1.35, 1.35, 1.55],
+};
+
+/** Default setup derived from a car config. */
+export function defaultSetup(cfg: CarConfig): CarSetup {
+  return {
+    brakeBias: cfg.brakes.frontBias,
+    suspension: 'standard',
+    compound: cfg.tires.compound,
+    abs: cfg.brakes.absEnabled,
+    tc: cfg.assists.tcEnabled,
+    esc: cfg.assists.escEnabled,
+    transmission: 'auto',
+  };
+}
 
 /** Typed helper: derived quantities used by the HUD and the physics. */
 export function carDerived(cfg: CarConfig) {

@@ -1,0 +1,129 @@
+import { CARS, DEFAULT_CAR_ID, getCarConfig } from '../vehicles/cars';
+import { defaultSetup, type CarConfig, type CarSetup, type Compound, type RimStyle } from '../vehicles/CarConfig';
+
+/** Player customisation of one car. */
+export interface CarCustomization {
+  paint: number;
+  wheelStyle: RimStyle;
+  wheelColor: number;
+  caliperColor: number;
+  setup: CarSetup;
+}
+
+export interface GarageState {
+  selectedCarId: string;
+  cameraAngle: number;
+  autoRotate: boolean;
+  cars: Record<string, CarCustomization>;
+}
+
+export const RIM_STYLES: Array<{ id: RimStyle; name: string }> = [
+  { id: 'star', name: '5-spoke' },
+  { id: 'mesh', name: 'Mesh' },
+  { id: 'dish', name: 'Dish' },
+];
+
+export const RIM_COLORS: Array<{ name: string; value: number }> = [
+  { name: 'Silver', value: 0x9aa0a8 },
+  { name: 'Graphite', value: 0x3a3f47 },
+  { name: 'Black', value: 0x15171b },
+  { name: 'Gold', value: 0xc9a227 },
+  { name: 'White', value: 0xe9ecef },
+];
+
+const STORAGE_KEY = 'velocity.garage.v1';
+
+export function defaultCustomization(cfg: CarConfig): CarCustomization {
+  return {
+    paint: cfg.visuals.paint,
+    wheelStyle: 'star',
+    wheelColor: cfg.visuals.rim,
+    caliperColor: cfg.visuals.caliper,
+    setup: defaultSetup(cfg),
+  };
+}
+
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+
+function sanitizeCustomization(cfg: CarConfig, raw: unknown): CarCustomization {
+  const def = defaultCustomization(cfg);
+  if (!raw || typeof raw !== 'object') return def;
+  const r = raw as Partial<CarCustomization>;
+  const out = def;
+  if (typeof r.paint === 'number' && isFinite(r.paint)) out.paint = r.paint;
+  if (r.wheelStyle === 'star' || r.wheelStyle === 'mesh' || r.wheelStyle === 'dish') out.wheelStyle = r.wheelStyle;
+  if (typeof r.wheelColor === 'number' && isFinite(r.wheelColor)) out.wheelColor = r.wheelColor;
+  if (typeof r.caliperColor === 'number' && isFinite(r.caliperColor)) out.caliperColor = r.caliperColor;
+  const s = r.setup as Partial<CarSetup> | undefined;
+  if (s && typeof s === 'object') {
+    if (typeof s.brakeBias === 'number' && isFinite(s.brakeBias)) out.setup.brakeBias = clamp(s.brakeBias, 0.45, 0.82);
+    if (s.suspension === 'soft' || s.suspension === 'standard' || s.suspension === 'stiff') out.setup.suspension = s.suspension;
+    if (s.compound === 'soft' || s.compound === 'medium' || s.compound === 'hard') out.setup.compound = s.compound as Compound;
+    if (typeof s.abs === 'boolean') out.setup.abs = s.abs;
+    if (typeof s.tc === 'boolean') out.setup.tc = s.tc;
+    if (typeof s.esc === 'boolean') out.setup.esc = s.esc;
+    if (s.transmission === 'auto' || s.transmission === 'manual') out.setup.transmission = s.transmission;
+  }
+  return out;
+}
+
+/** Loads and saves the garage state in localStorage. */
+export class GarageStore {
+  state: GarageState;
+
+  constructor() {
+    this.state = this.load();
+  }
+
+  private defaults(): GarageState {
+    const cars: Record<string, CarCustomization> = {};
+    for (const cfg of CARS) cars[cfg.id] = defaultCustomization(cfg);
+    return { selectedCarId: DEFAULT_CAR_ID, cameraAngle: 0, autoRotate: true, cars };
+  }
+
+  private load(): GarageState {
+    const base = this.defaults();
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw) as Partial<GarageState>;
+      if (typeof parsed.selectedCarId === 'string' && CARS.some((c) => c.id === parsed.selectedCarId)) {
+        base.selectedCarId = parsed.selectedCarId;
+      }
+      if (typeof parsed.cameraAngle === 'number' && parsed.cameraAngle >= 0 && parsed.cameraAngle < 4) {
+        base.cameraAngle = Math.floor(parsed.cameraAngle);
+      }
+      if (typeof parsed.autoRotate === 'boolean') base.autoRotate = parsed.autoRotate;
+      if (parsed.cars && typeof parsed.cars === 'object') {
+        for (const cfg of CARS) {
+          base.cars[cfg.id] = sanitizeCustomization(cfg, (parsed.cars as Record<string, unknown>)[cfg.id]);
+        }
+      }
+    } catch {
+      // Corrupt or unavailable storage: fall back to defaults.
+    }
+    return base;
+  }
+
+  save(): void {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+    } catch {
+      // Storage full or unavailable: the garage still works for this session.
+    }
+  }
+
+  get(carId: string): CarCustomization {
+    if (!this.state.cars[carId]) {
+      this.state.cars[carId] = defaultCustomization(getCarConfig(carId));
+    }
+    return this.state.cars[carId];
+  }
+
+  resetSetup(carId: string): void {
+    const cfg = getCarConfig(carId);
+    const c = this.get(carId);
+    c.setup = defaultSetup(cfg);
+    this.save();
+  }
+}

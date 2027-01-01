@@ -30,6 +30,11 @@ export class ChaseCamera {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Adopt an external field of view (used when returning from cockpit or hood view). */
+  setFov(fov: number): void {
+    this.fov = fov;
+  }
+
   reset(carPos: THREE.Vector3, carQuat: THREE.Quaternion): void {
     this.computeDesired(carPos, carQuat, 0);
     this.pos.copy(this.desired);

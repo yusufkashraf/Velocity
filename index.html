@@ -38,7 +38,9 @@
           <div class="assists">
             <span class="pill" id="ind-abs">ABS</span>
             <span class="pill" id="ind-tc">TC</span>
+            <span class="pill" id="ind-esc">ESC</span>
             <span class="pill" id="ind-trans">AUTO</span>
+            <span class="pill cam" id="ind-cam">CHASE</span>
           </div>
           <div class="keys glass">
             <span><kbd>W</kbd><kbd>S</kbd> throttle / brake</span>
@@ -48,6 +50,7 @@
             <span><kbd>M</kbd> auto / manual</span>
             <span><kbd>C</kbd> camera</span>
             <span><kbd>R</kbd> reset</span>
+            <span><kbd>G</kbd> garage</span>
           </div>
         </section>
 
@@ -69,7 +72,12 @@
             </div>
           </div>
         </section>
+
+        <div class="car-name" id="hud-car-name"></div>
       </div>
+
+      <!-- Garage overlay (shown in garage mode) -->
+      <div id="garage" class="garage hidden"></div>
 
       <div id="loading" class="loading">
         <div class="loading-inner">

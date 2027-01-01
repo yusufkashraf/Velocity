@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
-import { carDerived, type CarConfig } from './CarConfig';
+import { carDerived, COMPOUND_GRIP, defaultSetup, SUSPENSION_SCALE, type CarConfig, type CarSetup } from './CarConfig';
 import { Drivetrain } from './Drivetrain';
 import { SURFACES, type SurfaceDef } from '../engine/Surface';
 
@@ -114,6 +114,14 @@ export class Car {
   collider: RAPIER.Collider;
   wheels: WheelState[];
   drivetrain = new Drivetrain();
+  /** Live setup: brake bias, suspension preset, tyre compound, assists and gearbox mode */
+  setup: CarSetup;
+
+  // Setup-derived factors, refreshed by applySetup()
+  private springScale = 1;
+  private damperScale = 1;
+  private arbScale = 1;
+  private gripMul = 1;
 
   /** Distance from strut top to ground when the wheel just touches (restLength + radius) */
   private readonly maxRay: number;
@@ -128,6 +136,12 @@ export class Car {
   steerAngle = 0;
   absActive = false;
   tcActive = false;
+  escActive = false;
+  /** Pedal brake input applied in the last step (0..1) — drives the brake lights */
+  brakePedal = 0;
+  handbrakeOn = false;
+  /** Extra brake torque fraction per wheel from stability control (0..1) */
+  escBrake: [number, number, number, number] = [0, 0, 0, 0];
 
   private readonly _pos = new Vector3();
   private readonly _quat = new Quaternion();
@@ -225,6 +239,26 @@ export class Car {
     // Aero force application points in body space (at axle height)
     this.aeroPointFront.set(0, 0, -toFront);
     this.aeroPointRear.set(0, 0, toRear);
+
+    this.setup = defaultSetup(cfg);
+    this.applySetup();
+  }
+
+  /** Change one or more setup values; they take effect on the next physics step. */
+  setSetup(partial: Partial<CarSetup>): void {
+    this.setup = { ...this.setup, ...partial };
+    this.applySetup();
+  }
+
+  private applySetup(): void {
+    const [s, d, a] = SUSPENSION_SCALE[this.setup.suspension];
+    this.springScale = s;
+    this.damperScale = d;
+    this.arbScale = a;
+    this.gripMul = COMPOUND_GRIP[this.setup.compound];
+    this.setup.brakeBias = clamp(this.setup.brakeBias, 0.45, 0.82);
+    // The gearbox mode lives in the drivetrain; keep setup.transmission in sync here.
+    this.drivetrain.auto = this.setup.transmission === 'auto';
   }
 
   /** Teleport the car to a pose and clear all motion. */
@@ -378,8 +412,10 @@ export class Car {
         _v.crossVectors(this._angvel, _rel).add(this._linvel);
         const vn = _v.y; // + = moving up (rebound), - = moving down (compression)
 
-        const springK = w.isFront ? susp.springFront : susp.springRear;
-        const damper = vn < 0 ? (w.isFront ? susp.damperCompFront : susp.damperCompRear) : w.isFront ? susp.damperRebFront : susp.damperRebRear;
+        const springK = (w.isFront ? susp.springFront : susp.springRear) * this.springScale;
+        const damper =
+          (vn < 0 ? (w.isFront ? susp.damperCompFront : susp.damperCompRear) : w.isFront ? susp.damperRebFront : susp.damperRebRear) *
+          this.damperScale;
         let force = springK * comp + bump - damper * vn;
         if (force < 0) force = 0; // a strut cannot pull the wheel off the ground
         w.springForce = force;
@@ -395,7 +431,7 @@ export class Car {
     for (let axle = 0; axle < 2; axle++) {
       const left = wheels[axle * 2];
       const rightW = wheels[axle * 2 + 1];
-      const kArb = left.isFront ? susp.arbFront : susp.arbRear;
+      const kArb = (left.isFront ? susp.arbFront : susp.arbRear) * this.arbScale;
       const arbForce = kArb * (left.compression - rightW.compression);
       left.springForce += arbForce;
       rightW.springForce -= arbForce;
@@ -454,7 +490,7 @@ export class Car {
       const surface = w.surface;
       const staticLoad = w.isFront ? this.staticFrontLoad : this.staticRearLoad;
       const loadNorm = w.fz / staticLoad;
-      let mu = tires.baseGrip * surface.grip * (1 - tires.loadSensitivity * (loadNorm - 1));
+      let mu = tires.baseGrip * this.gripMul * surface.grip * (1 - tires.loadSensitivity * (loadNorm - 1));
       mu = clamp(mu, 0.15, 2.4);
       w.peak = mu * w.fz;
 
@@ -471,11 +507,13 @@ export class Car {
     const inReverse = this.drivetrain.auto && this.drivetrain.gear === -1;
     const pedalThrottle = inReverse ? input.brake : input.throttle;
     const pedalBrake = inReverse ? input.throttle : input.brake;
+    this.brakePedal = pedalBrake;
+    this.handbrakeOn = input.handbrake;
 
     // ---- 6. Traction control (based on driven wheel slip, forward or reverse) ----
     let tcFactor = 1;
     let tcActive = false;
-    if (cfg.assists.tcEnabled && pedalThrottle > 0.05) {
+    if (this.setup.tc && pedalThrottle > 0.05) {
       for (let i = 0; i < 4; i++) {
         const w = wheels[i];
         if (!w.isDriven || !w.contact) continue;
@@ -488,11 +526,49 @@ export class Car {
     }
     this.tcActive = tcActive;
 
+    // ---- 6b. Electronic stability control (yaw-rate based) ----
+    // Desired yaw rate from the bicycle model: r_des = v · tan(δ) / wheelbase.
+    // Turning right (δ > 0) means negative yaw about the up axis. Actual yaw is angvel.y.
+    const escBrake = this.escBrake;
+    escBrake[0] = escBrake[1] = escBrake[2] = escBrake[3] = 0;
+    let escCut = 1;
+    let escActive = false;
+    if (this.setup.esc && this.speedAbs > 4) {
+      const maxYaw = (9.81 * 0.95) / Math.max(this.speedAbs, 5);
+      const desiredYaw = clamp((-speedFwd * Math.tan(this.steerAngle)) / cfg.wheelbase, -maxYaw, maxYaw);
+      const actualYaw = this._angvel.y;
+      const err = actualYaw - desiredYaw;
+      const thr = 0.09;
+      if (err < -thr) {
+        // Yawing right more than asked (oversteer): brake the front-left wheel, cut a little power
+        const amt = clamp((-err - thr) * 5, 0, 1);
+        escBrake[0] = amt;
+        escBrake[2] = amt * 0.45;
+        escCut = 1 - 0.55 * amt;
+        escActive = true;
+      } else if (err > thr) {
+        // Yawing left more than asked: brake the front-right wheel
+        const amt = clamp((err - thr) * 5, 0, 1);
+        escBrake[1] = amt;
+        escBrake[3] = amt * 0.45;
+        escCut = 1 - 0.55 * amt;
+        escActive = true;
+      }
+      // Understeer: steering asks for more yaw than the car delivers -> brake the inner rear wheel
+      if (Math.abs(this.steerAngle) > 0.08 && Math.abs(actualYaw) < Math.abs(desiredYaw) - 0.18) {
+        const amt = clamp((Math.abs(desiredYaw) - Math.abs(actualYaw) - 0.18) * 2.5, 0, 0.8);
+        const inner = desiredYaw < 0 ? 3 : 2;
+        if (escBrake[inner] < amt) escBrake[inner] = amt;
+        escActive = true;
+      }
+    }
+    this.escActive = escActive;
+
     this.drivetrain.update(
       dt,
       cfg,
       {
-        throttle: pedalThrottle * tcFactor,
+        throttle: pedalThrottle * tcFactor * escCut,
         brake: pedalBrake,
         rawThrottle: input.throttle,
         rawBrake: input.brake,
@@ -503,6 +579,8 @@ export class Car {
       },
       [wheels[0].omega, wheels[1].omega, wheels[2].omega, wheels[3].omega],
     );
+    // Keep the setup in sync when the driver toggles the gearbox mode with the M key
+    this.setup.transmission = this.drivetrain.auto ? 'auto' : 'manual';
 
     // ---- 7. Wheel spin solve, brakes, ABS, and tyre force application ----
     const brakes = cfg.brakes;
@@ -511,14 +589,16 @@ export class Car {
     for (let i = 0; i < 4; i++) {
       const w = wheels[i];
       const drive = this.drivetrain.wheelTorque[i];
-      const axleBrake = i < 2 ? brakes.maxTorqueTotal * brakes.frontBias * 0.5 : brakes.maxTorqueTotal * (1 - brakes.frontBias) * 0.5;
-      let brakeT = axleBrake * pedalBrake;
+      const bias = this.setup.brakeBias;
+      const axleBrake = i < 2 ? brakes.maxTorqueTotal * bias * 0.5 : brakes.maxTorqueTotal * (1 - bias) * 0.5;
+      // Service brake plus any ESC wheel brake, both reduced by ABS when the wheel starts to lock
+      let brakeT = axleBrake * (pedalBrake + escBrake[i]);
 
       let omega: number;
       if (w.contact && w.fz > 0) {
         // ABS: release brake torque when the wheel is sliding under braking
-        if (brakes.absEnabled && pedalBrake > 0.05 && w.slipRatio < -brakes.absSlipThreshold) {
-          const factor = clamp(1 - (-w.slipRatio - brakes.absSlipThreshold) * 6, 0.15, 1);
+        if (this.setup.abs && brakeT > 0 && w.slipRatio < -brakes.absSlipThreshold) {
+          const factor = clamp(1 - (-w.slipRatio - brakes.absSlipThreshold) * 14, 0.1, 1);
           brakeT *= factor;
           absActive = true;
         }
@@ -605,6 +685,19 @@ export class Car {
   interpolatePose(alpha: number, outPos: Vector3, outQuat: Quaternion): void {
     outPos.lerpVectors(this.prevSnap.pos, this.curSnap.pos, alpha);
     outQuat.slerpQuaternions(this.prevSnap.quat, this.curSnap.quat, alpha);
+  }
+
+  /** Interpolated wheel contact centre (world space). */
+  interpolateWheelCenter(i: number, alpha: number, outCenter: Vector3): void {
+    outCenter.lerpVectors(this.prevSnap.wheels[i].center, this.curSnap.wheels[i].center, alpha);
+  }
+
+  /** Interpolated steering angle and spin angle (rad) of one wheel. */
+  interpolateWheelAngles(i: number, alpha: number, out: { steer: number; spin: number }): void {
+    const p = this.prevSnap.wheels[i];
+    const c = this.curSnap.wheels[i];
+    out.steer = p.steer + (c.steer - p.steer) * alpha;
+    out.spin = p.spinAngle + (c.spinAngle - p.spinAngle) * alpha;
   }
 
   interpolateWheel(i: number, alpha: number, outCenter: Vector3, outQuat: Quaternion): void {

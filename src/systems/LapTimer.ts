@@ -60,6 +60,16 @@ export class LapTimer {
     this.lapStart = this.elapsed;
   }
 
+  /** Start a fresh session (new car from the garage): lap 1, no last lap, best time kept. */
+  resetSession(idx: number): void {
+    this.lap = 1;
+    this.current = 0;
+    this.last = null;
+    this.elapsed = 0;
+    this.lapStart = 0;
+    this.prevIdx = idx;
+  }
+
   /** Call once per physics step. Returns true when a lap was completed this step. */
   update(dt: number, sampleIdx: number): boolean {
     this.elapsed += dt;

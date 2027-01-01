@@ -1,0 +1,255 @@
+import type { CarConfig, CarSetup, RimStyle } from '../vehicles/CarConfig';
+import { CARS, getCarConfig } from '../vehicles/cars';
+import { getCarSpecs, peakPowerTorque, type CarSpecs } from '../garage/performance';
+import { GARAGE_CAMERAS } from '../garage/GarageScene';
+import { RIM_COLORS, RIM_STYLES, type GarageStore } from '../garage/GarageStore';
+
+export interface GarageUIHandlers {
+  selectCar(id: string): void;
+  setPaint(color: number): void;
+  setWheelStyle(style: RimStyle): void;
+  setWheelColor(color: number): void;
+  setSetup(partial: Partial<CarSetup>): void;
+  resetSetup(): void;
+  setCamera(index: number): void;
+  setAutoRotate(on: boolean): void;
+  drive(): void;
+}
+
+const hex = (c: number): string => '#' + c.toString(16).padStart(6, '0');
+
+/** DOM overlay for the garage: car selection, real specs, paint, wheels and setup. */
+export class GarageUI {
+  private readonly carsEl: HTMLElement;
+  private readonly panelEl: HTMLElement;
+  private readonly camsEl: HTMLElement;
+  private readonly autoBtn: HTMLButtonElement;
+  private readonly driveBtn: HTMLButtonElement;
+
+  constructor(
+    root: HTMLElement,
+    private readonly store: GarageStore,
+    private readonly handlers: GarageUIHandlers,
+  ) {
+    root.innerHTML = `
+      <div class="garage-top">
+        <div class="garage-brand"><span class="brand-mark">VELOCITY</span><span class="garage-tag">GARAGE</span></div>
+        <div class="garage-cams" id="garage-cams"></div>
+        <div class="garage-actions">
+          <button class="btn ghost" id="garage-auto" type="button">Auto-rotate</button>
+          <button class="btn primary" id="garage-drive" type="button">DRIVE <span class="arrow">→</span></button>
+        </div>
+      </div>
+      <aside class="garage-left">
+        <div class="section-label">SELECT CAR</div>
+        <div class="car-list" id="garage-cars"></div>
+      </aside>
+      <aside class="garage-right glass" id="garage-panel"></aside>
+      <div class="garage-hint">Drag the car to rotate it</div>
+    `;
+    this.carsEl = root.querySelector('#garage-cars') as HTMLElement;
+    this.panelEl = root.querySelector('#garage-panel') as HTMLElement;
+    this.camsEl = root.querySelector('#garage-cams') as HTMLElement;
+    this.autoBtn = root.querySelector('#garage-auto') as HTMLButtonElement;
+    this.driveBtn = root.querySelector('#garage-drive') as HTMLButtonElement;
+
+    this.autoBtn.addEventListener('click', () => this.handlers.setAutoRotate(!this.store.state.autoRotate));
+    this.driveBtn.addEventListener('click', () => this.handlers.drive());
+  }
+
+  dispose(): void {
+    // Listeners live on elements inside the overlay; removing the markup releases them.
+  }
+
+  /** Rebuild all dynamic content from the store. */
+  refresh(): void {
+    const s = this.store.state;
+    const cfg = getCarConfig(s.selectedCarId);
+    const custom = this.store.get(cfg.id);
+
+    // Camera presets
+    this.camsEl.innerHTML = GARAGE_CAMERAS.map(
+      (c, i) => `<button type="button" class="seg-btn ${i === s.cameraAngle ? 'on' : ''}" data-cam="${i}">${c.name}</button>`,
+    ).join('');
+    this.camsEl.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+      b.addEventListener('click', () => this.handlers.setCamera(Number(b.dataset.cam)));
+    });
+    this.autoBtn.classList.toggle('on', s.autoRotate);
+    this.autoBtn.textContent = s.autoRotate ? 'Auto-rotate: on' : 'Auto-rotate: off';
+
+    // Car list
+    this.carsEl.innerHTML = CARS.map((c) => {
+      const pt = peakPowerTorque(c);
+      const hp = Math.round((pt.powerKw * 1.34102) / 5) * 5;
+      const active = c.id === cfg.id;
+      return `
+        <button type="button" class="car-card ${active ? 'active' : ''}" data-car="${c.id}">
+          <span class="car-swatch" style="background:${hex(this.store.get(c.id).paint)}"></span>
+          <span class="car-info">
+            <span class="car-name">${c.name}</span>
+            <span class="car-class">${c.carClass}</span>
+            <span class="car-meta"><b>${c.drivetrain.layout}</b> · ${hp} hp · ${c.mass} kg</span>
+          </span>
+        </button>`;
+    }).join('');
+    this.carsEl.querySelectorAll<HTMLButtonElement>('.car-card').forEach((b) => {
+      b.addEventListener('click', () => this.handlers.selectCar(b.dataset.car as string));
+    });
+
+    this.renderPanel(cfg, custom.paint, custom.wheelStyle, custom.wheelColor, custom.setup);
+  }
+
+  private renderPanel(cfg: CarConfig, paint: number, wheelStyle: RimStyle, wheelColor: number, setup: CarSetup): void {
+    let specs: CarSpecs;
+    try {
+      specs = getCarSpecs(cfg, setup.compound);
+    } catch {
+      specs = getCarSpecs(cfg, setup.compound);
+    }
+
+    const specRow = (label: string, value: string): string => `
+      <div class="spec-row"><span class="spec-label">${label}</span><span class="spec-value">${value}</span></div>`;
+
+    const segButtons = (group: string, options: Array<{ value: string; label: string }>, current: string): string =>
+      options
+        .map((o) => `<button type="button" class="seg-btn ${o.value === current ? 'on' : ''}" data-${group}="${o.value}">${o.label}</button>`)
+        .join('');
+
+    this.panelEl.innerHTML = `
+      <div class="panel-head">
+        <div class="panel-class">${cfg.carClass}</div>
+        <h2 class="panel-name">${cfg.name}</h2>
+        <p class="panel-desc">${cfg.description}</p>
+      </div>
+
+      <div class="section-label">SPECIFICATIONS</div>
+      <div class="spec-grid">
+        ${specRow('Power', `<b>${specs.powerHp} hp</b> <small>${specs.powerKw} kW @ ${specs.powerRpm.toLocaleString('en-US')} rpm</small>`)}
+        ${specRow('Torque', `<b>${specs.torqueNm} N·m</b> <small>@ ${specs.torqueRpm.toLocaleString('en-US')} rpm</small>`)}
+        ${specRow('Weight', `<b>${specs.massKg} kg</b>`)}
+        ${specRow('Distribution', `<b>${specs.distribution}</b> <small>front / rear</small>`)}
+        ${specRow('Drivetrain', `<b>${specs.layout}</b> <small>${specs.diff} differential</small>`)}
+        ${specRow('Gearbox', `<b>${specs.gearbox}</b>`)}
+        ${specRow('Top speed', `<b>${specs.topSpeedKmh} km/h</b>`)}
+        ${specRow('0–100 km/h', `<b>${isFinite(specs.accel0to100) ? specs.accel0to100.toFixed(2) + ' s' : '—'}</b>`)}
+        ${specRow('Tyres', `<b>${specs.compound}</b>`)}
+        ${specRow('Redline', `<b>${specs.redlineRpm.toLocaleString('en-US')} rpm</b>`)}
+      </div>
+
+      <div class="section-label">PAINT</div>
+      <div class="swatches">
+        ${cfg.visuals.paintOptions
+          .map(
+            (c) =>
+              `<button type="button" class="swatch ${c === paint ? 'on' : ''}" data-paint="${c}" style="background:${hex(c)}" aria-label="Paint ${hex(c)}" title="${hex(c)}"></button>`,
+          )
+          .join('')}
+      </div>
+
+      <div class="section-label">WHEELS</div>
+      <div class="seg wide">
+        ${segButtons('wheelstyle', RIM_STYLES.map((r) => ({ value: r.id, label: r.name })), wheelStyle)}
+      </div>
+      <div class="swatches small">
+        ${RIM_COLORS.map(
+          (c) =>
+            `<button type="button" class="swatch ${c.value === wheelColor ? 'on' : ''}" data-rim="${c.value}" style="background:${hex(c.value)}" aria-label="Rim ${c.name}" title="${c.name}"></button>`,
+        ).join('')}
+      </div>
+
+      <div class="section-label">SETUP</div>
+      <div class="setup-row">
+        <div class="setup-head"><span>Brake bias</span><span class="setup-val" id="bias-val">${Math.round(setup.brakeBias * 100)}% front</span></div>
+        <input class="slider" id="bias-slider" type="range" min="45" max="82" step="1" value="${Math.round(setup.brakeBias * 100)}" />
+      </div>
+      <div class="setup-row">
+        <div class="setup-head"><span>Suspension</span></div>
+        <div class="seg wide">${segButtons(
+          'suspension',
+          [
+            { value: 'soft', label: 'Soft' },
+            { value: 'standard', label: 'Standard' },
+            { value: 'stiff', label: 'Stiff' },
+          ],
+          setup.suspension,
+        )}</div>
+      </div>
+      <div class="setup-row">
+        <div class="setup-head"><span>Tyres</span></div>
+        <div class="seg wide">${segButtons(
+          'compound',
+          [
+            { value: 'soft', label: 'Soft' },
+            { value: 'medium', label: 'Medium' },
+            { value: 'hard', label: 'Hard' },
+          ],
+          setup.compound,
+        )}</div>
+      </div>
+      <div class="setup-row">
+        <div class="setup-head"><span>Gearbox</span></div>
+        <div class="seg wide">${segButtons(
+          'transmission',
+          [
+            { value: 'auto', label: 'Auto' },
+            { value: 'manual', label: 'Manual' },
+          ],
+          setup.transmission,
+        )}</div>
+      </div>
+      <div class="setup-row">
+        <div class="setup-head"><span>Assists</span></div>
+        <div class="seg wide">
+          <button type="button" class="seg-btn ${setup.abs ? 'on' : ''}" data-toggle="abs">ABS ${setup.abs ? 'on' : 'off'}</button>
+          <button type="button" class="seg-btn ${setup.tc ? 'on' : ''}" data-toggle="tc">TC ${setup.tc ? 'on' : 'off'}</button>
+          <button type="button" class="seg-btn ${setup.esc ? 'on' : ''}" data-toggle="esc">ESC ${setup.esc ? 'on' : 'off'}</button>
+        </div>
+      </div>
+      <div class="setup-foot">
+        <button type="button" class="btn ghost small" id="reset-setup">Reset setup</button>
+      </div>
+    `;
+
+    const qa = <T extends HTMLElement>(sel: string): NodeListOf<T> => this.panelEl.querySelectorAll<T>(sel);
+    qa<HTMLButtonElement>('[data-paint]').forEach((b) =>
+      b.addEventListener('click', () => this.handlers.setPaint(Number(b.dataset.paint))),
+    );
+    qa<HTMLButtonElement>('[data-wheelstyle]').forEach((b) =>
+      b.addEventListener('click', () => this.handlers.setWheelStyle(b.dataset.wheelstyle as RimStyle)),
+    );
+    qa<HTMLButtonElement>('[data-rim]').forEach((b) =>
+      b.addEventListener('click', () => this.handlers.setWheelColor(Number(b.dataset.rim))),
+    );
+    qa<HTMLButtonElement>('[data-suspension]').forEach((b) =>
+      b.addEventListener('click', () => this.handlers.setSetup({ suspension: b.dataset.suspension as CarSetup['suspension'] })),
+    );
+    qa<HTMLButtonElement>('[data-compound]').forEach((b) =>
+      b.addEventListener('click', () => this.handlers.setSetup({ compound: b.dataset.compound as CarSetup['compound'] })),
+    );
+    qa<HTMLButtonElement>('[data-transmission]').forEach((b) =>
+      b.addEventListener('click', () => this.handlers.setSetup({ transmission: b.dataset.transmission as CarSetup['transmission'] })),
+    );
+    qa<HTMLButtonElement>('[data-toggle]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const key = b.dataset.toggle as 'abs' | 'tc' | 'esc';
+        if (key === 'abs') this.handlers.setSetup({ abs: !setup.abs });
+        else if (key === 'tc') this.handlers.setSetup({ tc: !setup.tc });
+        else this.handlers.setSetup({ esc: !setup.esc });
+      }),
+    );
+
+    const slider = this.panelEl.querySelector<HTMLInputElement>('#bias-slider');
+    const biasVal = this.panelEl.querySelector<HTMLElement>('#bias-val');
+    if (slider && biasVal) {
+      slider.addEventListener('input', () => {
+        biasVal.textContent = `${slider.value}% front`;
+      });
+      slider.addEventListener('change', () => {
+        this.handlers.setSetup({ brakeBias: Number(slider.value) / 100 });
+      });
+    }
+
+    const reset = this.panelEl.querySelector<HTMLButtonElement>('#reset-setup');
+    reset?.addEventListener('click', () => this.handlers.resetSetup());
+  }
+}
