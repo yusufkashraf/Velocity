@@ -26,11 +26,18 @@ export interface CarCustomization {
 export type PlayMode = 'circuit' | 'endless';
 
 /** Controls, camera and accessibility settings (saved with the garage state). */
+/** Steering profile: auto switches with the device in use, or lock a profile. */
+export type SteerProfile = 'auto' | 'keyboard' | 'gamepad';
+
 export interface ControlsSettings {
+  /** Steering profile: auto (keyboard or gamepad by active device) or a fixed profile */
+  steerProfile: SteerProfile;
   /** Gamepad stick dead zone 0..0.4 */
   steerDeadZone: number;
   /** Gamepad stick sensitivity 0.5..1.5 */
   steerSensitivity: number;
+  /** Keyboard steering ramp speed multiplier 0.5..1.5 */
+  keyboardSensitivity: number;
   /** Keyboard steering ramps in and out instead of snapping */
   keyboardSmoothing: boolean;
   /** Rumble strength 0..1 */
@@ -47,8 +54,10 @@ export interface CameraSettings {
 }
 
 export const DEFAULT_CONTROLS: ControlsSettings = {
-  steerDeadZone: 0.12,
+  steerProfile: 'auto',
+  steerDeadZone: 0.08,
   steerSensitivity: 1,
+  keyboardSensitivity: 1,
   keyboardSmoothing: true,
   vibration: 0.7,
 };
@@ -297,8 +306,10 @@ export class GarageStore {
       if (typeof parsed.qualifying === 'boolean') base.qualifying = parsed.qualifying;
       const pc = parsed.controls as Partial<ControlsSettings> | undefined;
       if (pc && typeof pc === 'object') {
+        if (pc.steerProfile === 'auto' || pc.steerProfile === 'keyboard' || pc.steerProfile === 'gamepad') base.controls.steerProfile = pc.steerProfile;
         if (typeof pc.steerDeadZone === 'number' && isFinite(pc.steerDeadZone)) base.controls.steerDeadZone = clamp(pc.steerDeadZone, 0, 0.4);
         if (typeof pc.steerSensitivity === 'number' && isFinite(pc.steerSensitivity)) base.controls.steerSensitivity = clamp(pc.steerSensitivity, 0.5, 1.5);
+        if (typeof pc.keyboardSensitivity === 'number' && isFinite(pc.keyboardSensitivity)) base.controls.keyboardSensitivity = clamp(pc.keyboardSensitivity, 0.5, 1.5);
         if (typeof pc.keyboardSmoothing === 'boolean') base.controls.keyboardSmoothing = pc.keyboardSmoothing;
         if (typeof pc.vibration === 'number' && isFinite(pc.vibration)) base.controls.vibration = clamp(pc.vibration, 0, 1);
       }

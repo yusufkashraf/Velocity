@@ -53,6 +53,7 @@ const _mSteer = new THREE.Matrix4();
 const _mSpin = new THREE.Matrix4();
 const _mInst = new THREE.Matrix4();
 const _mCali = new THREE.Matrix4();
+const _mFlipY = new THREE.Matrix4().makeRotationY(Math.PI);
 const ONE_SCALE = new THREE.Vector3(1, 1, 1);
 
 export class CarModel {
@@ -280,6 +281,18 @@ export class CarModel {
       depthWrite: false,
       side: THREE.DoubleSide,
     }));
+    // Windscreen: much clearer than the side glass so the cockpit view is not tinted dark
+    const glassClear = sharedMat('glassClear', () => new THREE.MeshPhysicalMaterial({
+      color: 0xc8d8e6,
+      metalness: 0.0,
+      roughness: 0.04,
+      clearcoat: 1,
+      envMapIntensity: 0.8,
+      transparent: true,
+      opacity: 0.13,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }));
     const carbon = sharedMat('carbon', () => new THREE.MeshStandardMaterial({ color: 0x15171b, metalness: 0.45, roughness: 0.5 }));
     const headMat = new THREE.MeshStandardMaterial({ color: 0xf6f1df, emissive: 0xfff4d6, emissiveIntensity: 1.5, roughness: 0.3 });
     this.headMat = headMat;
@@ -444,9 +457,9 @@ export class CarModel {
     };
 
     // ---------- Glass (separate panes so the windscreen and side windows can crack and break) ----------
-    const glassPane = (id: GlassId | null, w: number, h: number, d: number, x: number, yGround: number, z: number, rx = 0): void => {
+    const glassPane = (id: GlassId | null, w: number, h: number, d: number, x: number, yGround: number, z: number, rx = 0, mat: THREE.Material = glass): void => {
       const geo = boxFrame(w, h, d, x, yGround, z, rx);
-      const mesh = new THREE.Mesh(geo, glass);
+      const mesh = new THREE.Mesh(geo, mat);
       this.bodyGroup.add(mesh);
       D.push(geo);
       if (id) this.glassMeshes[id] = mesh;
@@ -465,7 +478,7 @@ export class CarModel {
       return { w: width, len, ang, zc: zc + nz * 0.014, yc: yc + ny * 0.014 };
     };
     const wsG = glassPair(body.cabin.windshieldBase, body.cabin.roofFront);
-    glassPane('windscreen', wsG.w, 0.02, wsG.len * 0.96, 0, wsG.yc, wsG.zc, wsG.ang);
+    glassPane('windscreen', wsG.w, 0.02, wsG.len * 0.96, 0, wsG.yc, wsG.zc, wsG.ang, glassClear);
     const rgG = glassPair(body.cabin.roofRear, body.cabin.rearGlassBase);
     glassPane(null, rgG.w, 0.02, rgG.len * 0.96, 0, rgG.yc, rgG.zc, rgG.ang);
     const side = body.cabin.side;
@@ -620,29 +633,70 @@ export class CarModel {
     }
 
     // ---------- Cockpit interior ----------
-    const cabZMid = (body.cabin.windshieldBase[0] + body.cabin.roofRear[0]) * 0.5;
-    const dashY = body.cabin.windshieldBase[1] - 0.15;
-    const dashZ = body.cabin.windshieldBase[0] + 0.17;
+    const cab = body.cabin;
+    const cabZMid = (cab.windshieldBase[0] + cab.roofRear[0]) * 0.5;
+    const dashY = cab.windshieldBase[1] - 0.15;
+    const dashZ = cab.windshieldBase[0] + 0.17;
     const driverX = -cfg.width * 0.17;
+    const seatZ = cabZMid + 0.42;
+    const roofZ0 = cab.roofFront[0];
+    const roofZ1 = cab.roofRear[0];
+    const roofTopY = Math.max(cab.roofFront[1], cab.roofRear[1]);
+    const cabinW = (y: number): number => Math.max(0.62, halfWidthAt(y) * 2 - 0.16);
 
-    // Floor and door sills
-    addBox(interiorMat, cfg.width * 0.62, 0.04, 1.7, 0, 0.3, cabZMid + 0.15);
-    // Dashboard
-    addBox(interiorMat, cfg.width * 0.62, 0.14, 0.32, 0, dashY, dashZ);
-    // Accent strip across the dash
-    addBox(accentMat, cfg.width * 0.5, 0.014, 0.02, 0, dashY + 0.04, dashZ + 0.16);
-    // Binnacle visor above the dials
-    addBox(interiorMat, 0.38, 0.03, 0.16, driverX + 0.02, dashY + 0.16, dashZ + 0.04);
+    // Floor and centre tunnel
+    addBox(interiorMat, cabinW(0.4) - 0.08, 0.04, 1.9, 0, 0.3, cabZMid + 0.2);
+    addBox(interiorMat, 0.18, 0.26, 1.2, 0, 0.45, cabZMid + 0.25);
+    // Dashboard: main beam, padded top, lower fascia and accent strip
+    addBox(interiorMat, cabinW(dashY + 0.1), 0.16, 0.36, 0, dashY, dashZ);
+    addBox(interiorMat, cabinW(dashY + 0.14), 0.05, 0.44, 0, dashY + 0.1, dashZ + 0.03);
+    addBox(interiorMat, cabinW(0.6) - 0.06, 0.26, 0.08, 0, 0.52, dashZ + 0.16);
+    addBox(accentMat, cabinW(dashY + 0.05) - 0.14, 0.014, 0.02, 0, dashY + 0.055, dashZ + 0.215);
+    // Centre screen, angled a little toward the driver
+    addBox(dialMat, 0.2, 0.11, 0.012, 0, dashY + 0.085, dashZ + 0.205, -0.22);
+    // Binnacle hood over the dials (top + side cheeks)
+    addBox(interiorMat, 0.42, 0.028, 0.24, driverX, dashY + 0.17, dashZ + 0.08);
+    addBox(interiorMat, 0.028, 0.09, 0.2, driverX - 0.2, dashY + 0.125, dashZ + 0.08);
+    addBox(interiorMat, 0.028, 0.09, 0.2, driverX + 0.2, dashY + 0.125, dashZ + 0.08);
 
-    // Gauges: two dials with needles (tachometer left, speedometer right), facing the driver
+    // Roof headliner, windscreen header and A-pillars (close the cabin in from the inside)
+    const roofAng = -Math.atan2(cab.roofRear[1] - cab.roofFront[1], roofZ1 - roofZ0);
+    addBox(interiorMat, cabinW(roofTopY - 0.08), 0.03, roofZ1 - roofZ0 + 0.52, 0, (cab.roofFront[1] + cab.roofRear[1]) * 0.5 - 0.06, (roofZ0 + roofZ1) * 0.5 + 0.1, roofAng);
+    addBox(interiorMat, cabinW(cab.roofFront[1] - 0.06), 0.05, 0.12, 0, cab.roofFront[1] - 0.055, roofZ0 + 0.02);
+    {
+      const dy = cab.roofFront[1] - cab.windshieldBase[1];
+      const dz = cab.roofFront[0] - cab.windshieldBase[0];
+      const len = Math.hypot(dy, dz);
+      const ang = -Math.atan2(dy, dz);
+      const yMid = (cab.roofFront[1] + cab.windshieldBase[1]) * 0.5;
+      const zMid = (cab.roofFront[0] + cab.windshieldBase[0]) * 0.5;
+      const xm = Math.max(0.5, halfWidthAt(yMid) - 0.05);
+      for (const sx of [-1, 1]) {
+        addBox(interiorMat, 0.07, 0.06, len + 0.04, sx * xm, yMid, zMid, ang);
+      }
+    }
+    // Door cards with armrests and window sills
+    for (const sx of [-1, 1]) {
+      const dx = Math.max(0.55, halfWidthAt(0.72) - 0.06);
+      addBox(interiorMat, 0.035, 0.36, 1.35, sx * dx, 0.62, cabZMid + 0.25);
+      addBox(interiorMat, 0.09, 0.05, 0.5, sx * (dx - 0.05), 0.79, cabZMid + 0.28);
+      addBox(interiorMat, 0.04, 0.13, 1.35, sx * (dx - 0.005), 0.84, cabZMid + 0.25);
+    }
+    // Rear bulkhead behind the seats, and the rear-view mirror on the header
+    addBox(interiorMat, cabinW(0.9), 0.72, 0.05, 0, 0.7, seatZ + 0.62);
+    addBox(interiorMat, 0.025, 0.06, 0.03, 0, cab.roofFront[1] - 0.09, roofZ0 + 0.16);
+    addBox(interiorMat, 0.25, 0.07, 0.03, 0, cab.roofFront[1] - 0.13, roofZ0 + 0.17);
+    addBox(dialMat, 0.22, 0.05, 0.008, 0, cab.roofFront[1] - 0.13, roofZ0 + 0.15);
+
+    // Gauges: two dials with needles (tachometer left, speedometer right), on top of the dash face
     const dialGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.014, 20);
     dialGeo.rotateX(Math.PI / 2);
     D.push(dialGeo);
     const needleGeo = new THREE.BoxGeometry(0.006, 0.054, 0.005);
     needleGeo.translate(0, 0.023, 0);
     D.push(needleGeo);
-    const dialY = dashY + 0.075;
-    const dialZ = dashZ + 0.085;
+    const dialY = dashY + 0.085;
+    const dialZ = dashZ + 0.195;
     const makeDial = (x: number): THREE.Group => {
       const face = new THREE.Mesh(dialGeo, dialMat);
       face.position.set(x, dialY - cog, dialZ);
@@ -657,7 +711,7 @@ export class CarModel {
     this.tachNeedle = makeDial(driverX - 0.075);
     this.speedNeedle = makeDial(driverX + 0.075);
 
-    // Centre console, gear lever
+    // Centre console and gear lever
     addBox(interiorMat, 0.22, 0.24, 1.05, 0, 0.44, dashZ + 0.55);
     addCylinder(accentMat, 0.014, 0.16, 0, 0.62, dashZ + 0.28, 'y');
     const knobGeo = new THREE.SphereGeometry(0.028, 12, 8);
@@ -666,38 +720,40 @@ export class CarModel {
     knob.position.set(0, 0.71 - cog, dashZ + 0.28);
     this.bodyGroup.add(knob);
 
-    // Seats
+    // Seats (the driver seat lines up with the driver's eye)
     for (const sx of [-1, 1]) {
-      const seatX = sx * cfg.width * 0.18;
-      const seatZ = cabZMid + 0.42;
-      addBox(seatMat, 0.44, 0.1, 0.5, seatX, 0.42, seatZ);
-      addBox(seatMat, 0.44, 0.6, 0.1, seatX, 0.7, seatZ + 0.26, 0.18);
-      addBox(seatMat, 0.24, 0.15, 0.09, seatX, 1.03, seatZ + 0.32, 0.18);
+      const seatX = sx < 0 ? driverX : cfg.width * 0.18;
+      addBox(seatMat, 0.46, 0.12, 0.52, seatX, 0.44, seatZ);
+      addBox(seatMat, 0.46, 0.62, 0.1, seatX, 0.74, seatZ + 0.26, 0.18);
+      addBox(seatMat, 0.25, 0.16, 0.09, seatX, 1.03, seatZ + 0.32, 0.18);
+      addBox(accentMat, 0.05, 0.46, 0.014, seatX, 0.78, seatZ + 0.2, 0.18);
     }
 
     // Steering wheel (tilted column; the inner group turns with the steering angle)
-    const wheelY = dashY - 0.08;
-    const wheelZ = dashZ + 0.26;
+    const wheelY = dashY + 0.045;
+    const wheelZ = dashZ + 0.24;
     const tilt = new THREE.Group();
     tilt.position.set(driverX, wheelY - cog, wheelZ);
-    tilt.rotation.x = 0.28;
+    tilt.rotation.x = 0.3;
     const sw = new THREE.Group();
     tilt.add(sw);
-    const rimGeo = new THREE.TorusGeometry(0.165, 0.022, 8, 22);
+    const rimGeo = new THREE.TorusGeometry(0.175, 0.024, 8, 24);
     D.push(rimGeo);
     sw.add(new THREE.Mesh(rimGeo, interiorMat));
-    const hubGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.035, 12);
+    const hubGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.04, 12);
     hubGeo.rotateX(Math.PI / 2);
     D.push(hubGeo);
     sw.add(new THREE.Mesh(hubGeo, accentMat));
-    const spokeH = new THREE.BoxGeometry(0.3, 0.028, 0.02);
-    const spokeV = new THREE.BoxGeometry(0.028, 0.15, 0.02);
+    const spokeH = new THREE.BoxGeometry(0.32, 0.03, 0.02);
+    const spokeV = new THREE.BoxGeometry(0.03, 0.15, 0.02);
     D.push(spokeH, spokeV);
-    const sh1 = new THREE.Mesh(spokeH, interiorMat);
+    sw.add(new THREE.Mesh(spokeH, interiorMat));
     const sv = new THREE.Mesh(spokeV, interiorMat);
-    sv.position.y = -0.085;
-    sw.add(sh1, sv);
+    sv.position.y = -0.09;
+    sw.add(sv);
     this.bodyGroup.add(tilt);
+    // Column shroud from the dash to the wheel hub
+    addBox(interiorMat, 0.11, 0.1, 0.28, driverX, wheelY - 0.025, wheelZ - 0.17, 0.3);
     this.steeringWheel = sw;
 
     // Small instrument glow for the footwell
@@ -925,6 +981,9 @@ export class CarModel {
       _mSteer.compose(wp.steer.position, wp.steer.quaternion, ONE_SCALE);
       _mSpin.makeRotationX(wp.spinner.rotation.x);
       _mInst.multiplyMatrices(_mSteer, _mSpin);
+      // The merged wheel geometry was baked from the left wheel (outer group flipped 180 deg about Y).
+      // Right-side wheels (indices 1 and 3) must cancel that flip so their rim faces point outward.
+      if (i === 1 || i === 3) _mInst.multiply(_mFlipY);
       for (const im of this.wheelInstSpin) im.setMatrixAt(i, _mInst);
       if (this.wheelInstCaliper) {
         _mCali.makeTranslation(wp.caliper.position.x, wp.caliper.position.y, wp.caliper.position.z);
@@ -1192,8 +1251,13 @@ export class CarModel {
       const wp = this.wheelParts[i];
       car.interpolateWheelCenter(i, alpha, wp.steer.position);
       car.interpolateWheelAngles(i, alpha, _angles);
-      _qYaw.setFromAxisAngle(UP, -_angles.steer);
-      wp.steer.quaternion.copy(_qYaw);
+      // Only the front axle (wheel indices 0, 1) may steer; the rear wheels always stay straight.
+      const steerVis = i < 2 ? _angles.steer : 0;
+      if (steerVis === 0) wp.steer.quaternion.identity();
+      else {
+        _qYaw.setFromAxisAngle(UP, -steerVis);
+        wp.steer.quaternion.copy(_qYaw);
+      }
       wp.spinner.rotation.x = -_angles.spin;
     }
 

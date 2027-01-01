@@ -533,6 +533,9 @@ export class RaceDirector {
     }
 
     this.world.step();
+    // Save the render snapshot of every AI car (the player car is saved by DriveSession).
+    // Without this the AI models stay frozen on the grid even though physics moves them.
+    for (const o of this.opponents) o.car.saveSnapshot();
     if (P) {
       const n = performance.now();
       P.add('physics.worldStep', n - tP);

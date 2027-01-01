@@ -773,3 +773,101 @@ renderer; frame ms has ±20–35 % noise)
 
 See `docs/CHECKLIST.md` Phase 15 for the full before/after matrix, harness numbers and known
 issues (`RELEASE_NOTES.md` has the short player-facing summary).
+
+## Fix stage (Phase 16): wheel steering, AI cars, cockpit view, steering profiles, fonts
+
+### Bug fixes
+
+- **Rear wheels steering**: the per-wheel data and the ghost already steered only the front
+  wheels, but the instanced wheels added in Phase 14 baked the wheel geometry from the front-left
+  wheel (flipped 180 degrees about Y) and used it for all four instances, so the right-side wheels
+  were mirrored (rim faces pointing inward). Fixed: right-side wheel instances (indices 1 and 3)
+  now get the opposite flip in their instance matrix so every wheel's outer face points outward.
+  `CarModel.update` also now hard-guards the steering angle: only wheel indices 0 and 1 (front)
+  can ever receive a steer quaternion; the rear wheels are forced straight and only roll.
+- **AI cars not moving**: `CarModel.update` renders every car from an interpolated copy of the
+  physics state (`Car.saveSnapshot`), and only the player car called `saveSnapshot`. The AI cars
+  moved in physics and in the headless tests (which use no models), but their models stayed frozen
+  on the grid in the live game. Fixed: `RaceDirector.step` saves the snapshot of every AI car
+  after `world.step()`, so the AI models now follow their physics and their wheels roll/steer.
+- **Cockpit view rebuilt**: new eye positions in all six car configs (seat height, 0.15 m below
+  the roof, aligned with the driver seat); clear windscreen glass (opacity 0.13 instead of the
+  dark 0.62 side glass); a closed cabin interior for all six cars: roof headliner, windscreen header,
+  A-pillars, door cards with armrests and sills, rear bulkhead, rear-view mirror, padded dashboard
+  with binnacle hood, centre screen, steering column shroud, gauge dials moved in front of the
+  dash face (they were buried inside the old dash box), larger steering wheel raised to a natural
+  position with 3 spokes and a hub, and seats aligned with the driver eye. All interior pieces
+  use the existing interior/seat/accent materials and merge into the existing static meshes.
+
+### Steering profiles (Settings -> Controls)
+
+| Setting | Values | Default |
+| --- | --- | --- |
+| Steering profile | Auto, Keyboard, Gamepad | Auto |
+| Keyboard sensitivity | 50 % .. 150 % | 100 % |
+| Keyboard steering smoothing | On / Off | On |
+| Gamepad dead zone | 0 .. 0.4 | 0.08 |
+| Gamepad sensitivity | 50 % .. 150 % | 100 % |
+
+Numbers:
+
+- **Keyboard**: progressive ramp; holding a key builds from 0 to full lock in **0.32 s** (rate
+  3.1 per second), releasing returns to centre in **0.20 s** (rate 5.0 per second). Keyboard
+  sensitivity scales both ramp rates (0.5x .. 1.5x). Speed-dependent lock limit: full lock up to
+  **12 m/s**, easing linearly to **60 %** of travel at **57 m/s** (205 km/h) and above (the car's
+  own steering rack still applies its normal speed reduction on top).
+- **Gamepad**: direct, no smoothing. Dead zone **0.08** (8 % of stick travel), then a gentle
+  curve **18 % linear + 82 % cubic**, then gamepad sensitivity scales stick travel (0.5x .. 1.5x).
+  At 50 % stick the steering output is about 0.16; at 80 % about 0.53; full lock only at 100 %
+  stick.
+- **Auto** switches to the gamepad as soon as the stick leaves the dead zone and back to the
+  keyboard when a steering key is held, so the active profile follows the device in use.
+
+### Fonts
+
+- System sans stack: `"Segoe UI", "Segoe UI Variable Text", system-ui, -apple-system, "Helvetica Neue", Arial, "Noto Sans", "Liberation Sans", sans-serif` (no network fonts; offline play unchanged). Timers, speeds and the old monospace readouts use the same clean sans with `font-variant-numeric: tabular-nums` on the body, so digits stay aligned.
+- All font sizes in `src/style.css` raised: +1 px for sizes up to 12 px, +1.5 px for 12.5–14 px,
+  and about +8 % for larger headings; telemetry overlay canvas text +1 px.
+
+### Checks (browser, live dev build)
+
+- **AI race models, Coast**: started a Quick Race on Coast, stepped the live race path with car
+  models on: all 5 AI cars moved off the grid (602–700 m of progress after 20 s of race time),
+  model snapshot matched physics position (0.000 m difference), and their wheels now turn.
+  Same check on **Forest**: all 5 AI cars moved (up to 195 m after ~11.6 s), snapshot match 0.000 m.
+- **Wheels**: forced a 0.4 rad steer into the wheel snapshots of the player and all 5 AI models:
+  front wheels (indices 0, 1) yaw 0.4, rear wheels (indices 2, 3) 0.000 on every car; ghost car
+  (`placeGhost` with 0.35 rad) steers the front pair only; instanced wheel matrices show the same
+  front-only yaw plus the right-side flip correction. Steering wheel in the model turns with the
+  car steering angle (-1.56 rad at 0.3 rad road-wheel angle).
+- **Cockpit**: camera sits at the configured eye for all six cars, inside the cabin (0.15 m below
+  the roof line), windscreen clear, dials in front of the dash, pixel readback non-black in the
+  centre, top and lower areas at Low preset. Visual polish was not reviewed by eye (no screenshot
+  tool in this test browser).
+- **Steering**: keyboard ramp measured 0 -> full lock in ~0.32 s and back to 0 in ~0.20 s on the
+  input layer; gamepad curve measured 0.2 stick -> 0.025, 0.3 -> 0.054, 0.5 -> 0.16, 0.8 -> 0.53,
+  0.95 -> 0.86, 1.0 -> 1.0; dead zone zero output at 0.05/0.08; sensitivity 1.4 on 0.5 stick
+  gives 0.33; Auto picks gamepad on stick input; settings save and reach `input.config`.
+- **Layout**: Settings screen at 1280x720 and at the test window: all 30 rows render, the four new
+  controls are present, no horizontal overflow, no wrapped row labels; drive HUD with telemetry
+  overlay on has no element outside the viewport.
+- **Regression harness**: identical to Phase 12–15. Solo Coast expert seed 777 Sovereign 54.15 s
+  (laps 54.15 / 54.43, 0 resets); penalty test 1 penalty +1 s at 23.4 s; qualifying order
+  ai1, ai2, player, ai3, ai4, ai5; difficulty spread easy 58.817, normal 55.450, hard 54.042,
+  expert 54.150 (8.6 %); 2-lap Coast race all 6 finish, 0 DNF, winner R. VEGA, player P5.
+- `npx tsc --noEmit` and `npm run build` pass.
+
+### Rough / skipped
+
+- No screenshot tool in this test browser: the rebuilt cockpit, wheel flip and font look were
+  checked by counters, transforms and pixel readback, not by eye. Cockpit interior is simple boxes
+  (no curved surfaces, no real gauges on the centre screen, rear-view mirror is cosmetic).
+- Keyboard high-speed lock limit is tuned by numbers, not by a human driving test.
+- The AI snapshot fix also means AI wheel spin/steer animation now runs for all opponents
+  (small per-frame cost, no new draw calls).
+
+57. Phase 16: AI cars now save a render snapshot every physics step; this adds four snapshot
+    writes per AI car per 120 Hz step (negligible), and the AI models now animate.
+58. Phase 16: cockpit eye heights are derived from the cabin roofline with 0.15 m headroom; if a
+    car profile changes, recompute `body.cockpit.eye`. Cockpit interior geometry is still merged
+    into the existing interior mesh, so draw calls do not increase.

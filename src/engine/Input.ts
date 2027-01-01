@@ -17,11 +17,24 @@
 
 export type InputDevice = 'keyboard' | 'gamepad';
 
+export type SteerProfile = 'auto' | 'keyboard' | 'gamepad';
+
+/** Keyboard steering ramp rates (full lock units per second, before keyboardSensitivity). */
+export const KEYBOARD_RAMP = { in: 3.1, out: 5.0 };
+/** Gamepad steering curve: 18 % linear + 82 % cubic. Full lock only at the edge of travel. */
+export const GAMEPAD_CURVE = { linear: 0.18, cubic: 0.82 };
+/** Keyboard high-speed lock limit: full lock below 12 m/s, down to 60 % at 57 m/s (205 km/h). */
+export const KEYBOARD_LOCK = { startSpeed: 12, endSpeed: 57, minLock: 0.6 };
+
 export interface InputConfig {
+  /** Steering profile: auto (by active device) or fixed keyboard / gamepad */
+  steerProfile: SteerProfile;
   /** Gamepad stick dead zone (0..0.4) */
   steerDeadZone: number;
   /** Gamepad stick sensitivity (0.5..1.5) */
   steerSensitivity: number;
+  /** Keyboard ramp speed multiplier (0.5..1.5) */
+  keyboardSensitivity: number;
   /** Keyboard steering ramps in and out instead of snapping (default true) */
   keyboardSmoothing: boolean;
   /** Rumble strength (0..1) */
@@ -29,8 +42,10 @@ export interface InputConfig {
 }
 
 export const DEFAULT_INPUT_CONFIG: InputConfig = {
-  steerDeadZone: 0.12,
+  steerProfile: 'auto',
+  steerDeadZone: 0.08,
   steerSensitivity: 1,
+  keyboardSensitivity: 1,
   keyboardSmoothing: true,
   vibration: 0.7,
 };
@@ -89,6 +104,8 @@ interface RumbleState {
 
 export class Input {
   device: InputDevice = 'keyboard';
+  /** Steering profile actually used on the last poll ('keyboard' or 'gamepad') */
+  activeProfile: 'keyboard' | 'gamepad' = 'keyboard';
   padConnected = false;
   padId = '';
   padMapping = '';
@@ -160,11 +177,17 @@ export class Input {
   /** Settings from the store (dead zone, sensitivity, keyboard smoothing, vibration). */
   setConfig(partial: Partial<InputConfig>): void {
     const c = this.config;
+    if (partial.steerProfile === 'auto' || partial.steerProfile === 'keyboard' || partial.steerProfile === 'gamepad') {
+      c.steerProfile = partial.steerProfile;
+    }
     if (typeof partial.steerDeadZone === 'number' && isFinite(partial.steerDeadZone)) {
       c.steerDeadZone = clamp(partial.steerDeadZone, 0, 0.4);
     }
     if (typeof partial.steerSensitivity === 'number' && isFinite(partial.steerSensitivity)) {
       c.steerSensitivity = clamp(partial.steerSensitivity, 0.5, 1.5);
+    }
+    if (typeof partial.keyboardSensitivity === 'number' && isFinite(partial.keyboardSensitivity)) {
+      c.keyboardSensitivity = clamp(partial.keyboardSensitivity, 0.5, 1.5);
     }
     if (typeof partial.keyboardSmoothing === 'boolean') c.keyboardSmoothing = partial.keyboardSmoothing;
     if (typeof partial.vibration === 'number' && isFinite(partial.vibration)) {
@@ -278,30 +301,40 @@ export class Input {
     const kbHand = this.isDown('Space');
 
     // Combined raw values (whichever input asks for more)
-    const rawSteer = Math.abs(kbSteer) > Math.abs(this.padSteerRaw) ? kbSteer : this.padSteerRaw;
     this.throttleValue = Math.max(kbThrottle, this.padThrottleRaw);
     this.brakeValue = Math.max(kbBrake, this.padBrakeRaw);
     this.handbrakeValue = kbHand || this.padHandbrake;
 
-    // ---- Steering smoothing ----
-    // Keyboard steering ramps toward the target instead of snapping (smooth in and out);
-    // analog pad steering is already smooth, so it only gets a tiny filter.
-    const kbOnly = kbSteer !== 0 && Math.abs(this.padSteerRaw) < 0.05;
-    const smooth = this.config.keyboardSmoothing && kbOnly;
-    const cur = this.steerValue;
-    if (kbSteer !== 0 && !this.config.keyboardSmoothing) {
-      // Keyboard smoothing off: steering snaps to the key state
-      this.steerValue = rawSteer;
-    } else if (!smooth) {
-      // Analog: light low-pass so noise on the stick does not twitch the car
-      const rate = 1 - Math.exp(-dt * 25);
-      this.steerValue = cur + (rawSteer - cur) * rate;
-      if (Math.abs(rawSteer - this.steerValue) < 0.002) this.steerValue = rawSteer;
+    // ---- Steering profiles ----
+    // auto: keyboard while keys are used, gamepad as soon as the pad is used / connected active.
+    let profile: 'keyboard' | 'gamepad';
+    if (this.config.steerProfile === 'auto') {
+      profile = this.padConnected && Math.abs(this.padSteerRaw) > 0.001 ? 'gamepad' : kbSteer !== 0 ? 'keyboard' : this.device === 'gamepad' && this.padConnected ? 'gamepad' : 'keyboard';
     } else {
-      const target = rawSteer;
+      profile = this.config.steerProfile;
+    }
+    if (profile === 'gamepad' && !this.padConnected) profile = 'keyboard';
+    this.activeProfile = profile;
+
+    const cur = this.steerValue;
+    if (profile === 'gamepad') {
+      // Direct, raw stick: dead zone -> gentle curve (18 % linear + 82 % cubic) -> sensitivity travel.
+      // No smoothing, so small stick movements give small, immediate steering and full lock sits at
+      // the edge of stick travel.
+      const a = this.padSteerRaw;
+      const mag = Math.abs(a);
+      const shaped = GAMEPAD_CURVE.linear * mag + GAMEPAD_CURVE.cubic * mag * mag * mag;
+      this.steerValue = Math.sign(a) * shaped;
+    } else if (!this.config.keyboardSmoothing) {
+      // Keyboard smoothing off: steering snaps to the key state.
+      this.steerValue = kbSteer;
+    } else {
+      // Keyboard: progressive ramp. Holding a key builds lock over ~0.32 s, releasing returns to
+      // centre in ~0.20 s; keyboardSensitivity scales both ramp rates.
+      const target = kbSteer;
       const towardZero = target === 0 || Math.sign(target) !== Math.sign(cur);
-      // Ramp in ~0.22 s to full lock, return to centre ~0.14 s; easing out of a turn is quick
-      const rate = towardZero ? 7.2 : Math.abs(target) < Math.abs(cur) ? 7.2 : 4.6;
+      const base = Math.abs(target) < Math.abs(cur) || towardZero ? KEYBOARD_RAMP.out : KEYBOARD_RAMP.in;
+      const rate = base * this.config.keyboardSensitivity;
       const d = target - cur;
       const step = rate * dt;
       this.steerValue = Math.abs(d) <= step ? target : cur + Math.sign(d) * step;

@@ -132,7 +132,7 @@ export const CARS: CarConfig[] = [
       taillights: 'strip',
       exhaust: { pipes: 4, side: false },
       scoop: false,
-      cockpit: { eye: [-0.32, 0.88, 0.18] },
+      cockpit: { eye: [-0.34, 0.97, 0.12] },
     },
   },
 
@@ -247,7 +247,7 @@ export const CARS: CarConfig[] = [
       taillights: 'strip',
       exhaust: { pipes: 2, side: false },
       scoop: false,
-      cockpit: { eye: [-0.30, 0.92, 0.18] },
+      cockpit: { eye: [-0.32, 1.11, 0.17] },
     },
   },
 
@@ -363,7 +363,7 @@ export const CARS: CarConfig[] = [
       taillights: 'round',
       exhaust: { pipes: 2, side: false },
       scoop: false,
-      cockpit: { eye: [-0.30, 0.96, 0.26] },
+      cockpit: { eye: [-0.32, 1.16, 0.31] },
     },
   },
 
@@ -480,7 +480,7 @@ export const CARS: CarConfig[] = [
       taillights: 'bar',
       exhaust: { pipes: 2, side: false },
       scoop: true,
-      cockpit: { eye: [-0.31, 0.98, 0.33] },
+      cockpit: { eye: [-0.33, 1.20, 0.39] },
     },
   },
 
@@ -597,7 +597,7 @@ export const CARS: CarConfig[] = [
       taillights: 'round',
       exhaust: { pipes: 1, side: true },
       scoop: false,
-      cockpit: { eye: [-0.27, 0.88, 0.5] },
+      cockpit: { eye: [-0.29, 1.01, 0.37] },
     },
   },
 
@@ -713,7 +713,7 @@ export const CARS: CarConfig[] = [
       taillights: 'bar',
       exhaust: { pipes: 4, side: false },
       scoop: false,
-      cockpit: { eye: [-0.30, 0.92, 0.16] },
+      cockpit: { eye: [-0.32, 1.05, 0.21] },
     },
   },
 ];

@@ -30,8 +30,10 @@ export interface MenuValues {
   timeCycle: boolean;
   audioVolume: number;
   audioMuted: boolean;
+  steerProfile: string;
   steerDeadZone: number;
   steerSensitivity: number;
+  keyboardSensitivity: number;
   keyboardSmoothing: boolean;
   vibration: number;
   cameraStiffness: number;
@@ -178,9 +180,21 @@ const SETTINGS_GROUPS: Group[] = [
     title: 'CONTROLS',
     rows: [
       { type: 'info', key: 'controller', label: 'Controller', text: '' },
-      { type: 'range', key: 'steerDeadZone', label: 'Stick dead zone', hint: 'Stick movement below this does not steer', min: 0, max: 0.4, step: 0.01 },
-      { type: 'range', key: 'steerSensitivity', label: 'Stick sensitivity', hint: 'Higher reaches full lock with less stick travel', min: 0.5, max: 1.5, step: 0.05 },
+      {
+        type: 'chips',
+        key: 'steerProfile',
+        label: 'Steering profile',
+        hint: 'Auto switches with the device in use; keyboard ramps smoothly, gamepad is direct',
+        options: [
+          { value: 'auto', label: 'Auto' },
+          { value: 'keyboard', label: 'Keyboard' },
+          { value: 'gamepad', label: 'Gamepad' },
+        ],
+      },
+      { type: 'range', key: 'keyboardSensitivity', label: 'Keyboard sensitivity', hint: 'Scales the keyboard steering ramp speed (ramp in 0.32 s, out 0.20 s at 1.0)', min: 0.5, max: 1.5, step: 0.05 },
       { type: 'toggle', key: 'keyboardSmoothing', label: 'Keyboard steering smoothing', hint: 'Steering ramps in and out instead of snapping' },
+      { type: 'range', key: 'steerDeadZone', label: 'Gamepad dead zone', hint: 'Stick movement below this does not steer', min: 0, max: 0.4, step: 0.01 },
+      { type: 'range', key: 'steerSensitivity', label: 'Gamepad sensitivity', hint: 'Higher reaches full lock with less stick travel', min: 0.5, max: 1.5, step: 0.05 },
       { type: 'range', key: 'vibration', label: 'Vibration strength', hint: 'Rumble from tyre slip, kerbs, gravel and impacts', min: 0, max: 1, step: 0.05 },
     ],
   },
@@ -233,6 +247,8 @@ function fmtSetting(key: string, v: SettingValue): string {
     case 'highContrast':
     case 'resolutionScale':
       return `${Math.round(v * 100)}%`;
+    case 'keyboardSensitivity':
+      return `${Math.round(Number(v) * 100)} %`;
     case 'steerSensitivity':
       return `${v.toFixed(2)}×`;
     case 'cameraDistance':

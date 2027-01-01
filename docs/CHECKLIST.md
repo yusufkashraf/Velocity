@@ -1951,3 +1951,79 @@ on any measured scene. Boot `getLoadProfile`: 252.7 ms total, drive scene 235 ms
 58. Phase 15: `profileScene` runs on the dev server with the profiler enabled, which adds wrapper
     cost and makes single runs slow in this test browser (10 s+ for High/Ultra); timings are
     averages over 30 frames and noisy. The shipped build is not affected by the profiler.
+
+## Phase 16 (fix stage: wheels, AI, cockpit, steering profiles, fonts)
+
+### Root causes and fixes
+
+1. **Rear wheels turning**: `CarModel.updateWheelInstances` baked the wheel geometry from the
+   front-left wheel and reused it for all four instances, mirroring the right-side wheels (their
+   rims faced inward); the per-wheel steer data itself was front-only, and `CarModel.update`
+   now also forces a straight quaternion for rear wheels (indices 2, 3) so no snapshot value
+   can steer them. Right-side instances (1, 3) get a `rotateY(pi)` composed into their instance
+   matrix to cancel the baked flip. Ghost (`placeGhost`) steers indices 0, 1 only.
+2. **AI cars still on the grid**: AI `Car.saveSnapshot()` was never called, so `CarModel.update`
+   interpolated from the grid pose forever. Headless `runRace` uses `models: false`, so it never
+   showed. `RaceDirector.step` now calls `saveSnapshot()` for every opponent after `world.step()`.
+3. **Cockpit**: rebuilt interior and eye positions; clear windscreen; dials moved out of the
+   dashboard box; steering wheel/shroud; roof, A-pillars, doors, bulkhead, mirror.
+
+### Steering numbers (implemented)
+
+- Keyboard ramp: in 3.1/s (0.32 s to full lock), out 5.0/s (0.20 s to centre), scaled by
+  `keyboardSensitivity` (0.5..1.5, default 1); `keyboardSmoothing` off snaps.
+- Keyboard high-speed lock: 1.0 below 12 m/s, linear to 0.6 at 57 m/s (205 km/h); on top of the
+  car's own `steering.speedReduction` (0.5 at 68 m/s).
+- Gamepad: dead zone 0.08, curve 0.18*a + 0.82*a^3 after dead zone and sensitivity travel
+  (`steerSensitivity` 0.5..1.5), no smoothing.
+- Auto profile: gamepad when the stick leaves the dead zone, keyboard when a steering key is held;
+  fixed profile forces one; fixed gamepad with no pad falls back to keyboard.
+- Settings: `controls.steerProfile`, `controls.keyboardSensitivity`; labels renamed to
+  "Gamepad dead zone" / "Gamepad sensitivity"; defaults `steerProfile: 'auto'`, dead zone 0.08,
+  sensitivities 1.0.
+
+### Live browser verification (dev server, WebGL)
+
+- **Coast Quick Race** (6 models, models on, live `race.step` path): countdown 722 steps; after
+  2400 racing steps (20 s) AI progress 602.7–699.5 m, speeds 38.7–42.7 m/s, snapshot vs physics
+  error 0.000 m on all five. This was failing before the fix: in a live race at raceTime 2.3 s
+  AI physics had moved ~15 m while model positions were still on the grid (e.g. ai1 physics
+  (-369.9,-24.8) vs model (-376.7,-9.8)); after 24 s physics at (265.7,-208.6) vs model still at
+  grid. After fix: equal.
+- **Forest Quick Race**: after 1400 racing steps all five AI cars moved (progress 6.7–195.4 m),
+  snapshot vs physics 0.000 m.
+- **Wheels**: forced steer 0.4 into every wheel snapshot of the player + 5 AI models (all six
+  cars): front quaternion yaw ±0.4, rear 0.000; instanced matrix yaw (after removing the right
+  flip) matches front 0.4 / rear 0. Gamepad ghost `placeGhost(..., 0.35)`: front -0.35, rear 0.
+  Before the fix the right-side wheels were drawn mirrored (instance yaw without the flip
+  correction). Live player check before fix: front yaw 0.55, rear 0 — the rear-steer data was
+  already zero on the player, so the visible rear-wheel defect is explained by the mirrored
+  right-side instanced geometry plus the AI snapshot freeze; both are fixed and the rear-steer
+  data is now hard-guarded in the model as well.
+- **Cockpit**: camera at (-0.32, 0.52, 0.21) local = 1.05 m ground for Sovereign, exact config
+  eye; FOV target 66; pixel readback at Low preset centre (233,172,145), top (122,117,111),
+  lower centre (70,70,71) — view renders with a dark interior in the lower part and bright view
+  ahead. Eyes inside cabin for all 6 cars (headroom 0.15 m): aurelia 0.97, kestrel 1.11, hikari
+  1.16, vanguard 1.20, zephyr 1.01, sovereign 1.05. No screenshot tool, so the look was not
+  reviewed by eye.
+- **Steering**: measured via `Input` in the browser: keyboard -0.53 at 0.17 s, -1.00 at 0.33 s,
+  release -0.50 at 0.10 s, 0 at 0.20 s. Gamepad mock (standard pad, axes[0]): 0.05 → 0, 0.08 → 0,
+  0.2 → 0.025, 0.3 → 0.054, 0.5 → 0.16, 0.8 → 0.534, 0.95 → 0.864, 1.0 → 1.0; sensitivity 1.4 at
+  0.5 → 0.329; Auto → gamepad with stick input. `setControlSettings` saves and updates
+  `input.config`.
+- **Fonts / layout**: body font computed as the Segoe UI / system-ui stack with
+  `tabular-nums`; 108 CSS font sizes bumped; Settings screen (1280x720 and 1028x693): 30 rows,
+  new rows present, no horizontal overflow, no wrapped labels, document scrollWidth = viewport;
+  drive HUD with telemetry on: 0 elements outside viewport (1028x693).
+
+### Regression harness
+
+Solo Coast expert seed 777 Sovereign: best 54.15 s, laps 54.15 / 54.43, 0 resets. Forest penalty:
+1, +1 s at 23.4 s, `TRACK LIMITS · +1 s PENALTY`. Qualifying order ai1, ai2, player, ai3, ai4,
+ai5. Spread easy 58.817 / normal 55.450 / hard 54.042 / expert 54.150 (8.6 %). Coast 2-lap race:
+6 finishers, 0 DNF, winner R. VEGA, player P5.
+
+### Bundle
+
+`npm run build` passes; JS bundle 1,337.26 kB (gzip 340.16 kB, +4 kB raw vs Phase 15);
+CSS 33.71 kB (gzip 7.27 kB); wasm unchanged.

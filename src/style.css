@@ -7,8 +7,9 @@
   --accent: #d8ff3c;
   --danger: #ff3b30;
   --warn: #ffb020;
-  --font: 'Inter', 'Segoe UI', 'Helvetica Neue', system-ui, -apple-system, sans-serif;
-  --mono: 'JetBrains Mono', 'SF Mono', 'Roboto Mono', ui-monospace, 'Menlo', monospace;
+  /* Clean offline system sans; timers and speeds use the same face with tabular numbers */
+  --font: 'Segoe UI', 'Segoe UI Variable Text', system-ui, -apple-system, 'Helvetica Neue', Arial, 'Noto Sans', 'Liberation Sans', sans-serif;
+  --mono: 'Segoe UI', 'Segoe UI Variable Text', system-ui, -apple-system, 'Helvetica Neue', Arial, 'Noto Sans', 'Liberation Sans', sans-serif;
 }
 
 * {
@@ -25,6 +26,7 @@ body {
   font-family: var(--font);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
   user-select: none;
 }
 
@@ -101,14 +103,14 @@ body {
 }
 
 .kicker {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.16em;
   color: var(--muted);
 }
 
 .lap-badge {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.12em;
   color: var(--muted);
@@ -117,7 +119,7 @@ body {
 .lap-badge b {
   color: var(--text);
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: 14.5px;
   margin-left: 4px;
 }
 
@@ -129,20 +131,20 @@ body {
 }
 
 .t-label {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.16em;
   color: var(--muted);
 }
 
 .t-value {
-  font-size: 16px;
+  font-size: 17.5px;
   font-weight: 600;
   color: rgba(242, 245, 248, 0.82);
 }
 
 .time-row.current .t-value {
-  font-size: 28px;
+  font-size: 30px;
   font-weight: 700;
   color: var(--text);
   line-height: 1.1;
@@ -169,14 +171,14 @@ body {
 
 .sector i {
   font-style: normal;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.16em;
   color: var(--muted);
 }
 
 .sector b {
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
   color: rgba(242, 245, 248, 0.45);
 }
@@ -190,7 +192,7 @@ body {
   margin-top: 8px;
   padding: 5px 8px;
   border-radius: 6px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.12em;
   color: #ffd4d0;
@@ -239,7 +241,7 @@ body {
 }
 
 .pill {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.12em;
   padding: 5px 9px;
@@ -269,7 +271,7 @@ body {
   max-width: 560px;
   padding: 10px 14px;
   border-radius: 12px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -282,7 +284,7 @@ body {
 
 kbd {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text);
   background: rgba(255, 255, 255, 0.09);
@@ -372,7 +374,7 @@ kbd {
 }
 
 .speed-value {
-  font-size: 82px;
+  font-size: 88px;
   font-weight: 800;
   letter-spacing: -0.045em;
   line-height: 0.86;
@@ -382,7 +384,7 @@ kbd {
 }
 
 .speed-unit {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.18em;
   color: var(--muted);
@@ -402,7 +404,7 @@ kbd {
 }
 
 .gear-label {
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.18em;
   color: var(--muted);
@@ -410,7 +412,7 @@ kbd {
 }
 
 .gear-value {
-  font-size: 34px;
+  font-size: 36.5px;
   font-weight: 800;
   line-height: 1;
   color: var(--text);
@@ -446,7 +448,7 @@ kbd {
 }
 
 .brand {
-  font-size: 54px;
+  font-size: 58.5px;
   font-weight: 900;
   letter-spacing: 0.22em;
   margin-right: -0.22em;
@@ -454,7 +456,7 @@ kbd {
 }
 
 .brand-sub {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.5em;
   margin-right: -0.5em;
@@ -487,7 +489,7 @@ kbd {
 }
 
 .loading-text {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   letter-spacing: 0.04em;
 }
@@ -497,7 +499,7 @@ kbd {
     width: 340px;
   }
   .speed-value {
-    font-size: 62px;
+    font-size: 67px;
   }
   .keys {
     display: none;
@@ -522,7 +524,7 @@ kbd {
   position: absolute;
   right: 32px;
   top: 30px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.16em;
   color: rgba(242, 245, 248, 0.7);
@@ -565,14 +567,14 @@ kbd {
 }
 
 .brand-mark {
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 900;
   letter-spacing: 0.26em;
   color: var(--text);
 }
 
 .garage-tag {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.34em;
   color: var(--accent);
@@ -597,7 +599,7 @@ kbd {
 
 .btn {
   font-family: var(--font);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.08em;
   padding: 10px 16px;
@@ -644,12 +646,12 @@ kbd {
 
 .btn.small {
   padding: 8px 12px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .seg-btn {
   font-family: var(--font);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
   padding: 8px 12px;
@@ -707,7 +709,7 @@ kbd {
 }
 
 .section-label {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.2em;
   color: var(--muted);
@@ -804,20 +806,20 @@ kbd {
 }
 
 .circuit-name {
-  font-size: 13px;
+  font-size: 14.5px;
   font-weight: 800;
   letter-spacing: 0.01em;
 }
 
 .circuit-region {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.06em;
   color: var(--muted);
 }
 
 .car-card .car-name {
   position: static;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 800;
   letter-spacing: 0.01em;
   text-shadow: none;
@@ -825,13 +827,13 @@ kbd {
 }
 
 .car-class {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   letter-spacing: 0.04em;
 }
 
 .car-meta {
-  font-size: 11px;
+  font-size: 12px;
   color: rgba(242, 245, 248, 0.62);
   margin-top: 3px;
 }
@@ -868,7 +870,7 @@ kbd {
 }
 
 .panel-class {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.2em;
   color: var(--accent);
@@ -877,7 +879,7 @@ kbd {
 
 .panel-name {
   margin: 4px 0 6px;
-  font-size: 32px;
+  font-size: 34.5px;
   font-weight: 900;
   letter-spacing: -0.01em;
   line-height: 1.05;
@@ -885,7 +887,7 @@ kbd {
 
 .panel-desc {
   margin: 0 0 12px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--muted);
 }
@@ -907,7 +909,7 @@ kbd {
 }
 
 .spec-label {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.14em;
   color: var(--muted);
@@ -916,7 +918,7 @@ kbd {
 }
 
 .spec-value {
-  font-size: 12.5px;
+  font-size: 14px;
   text-align: right;
   color: rgba(242, 245, 248, 0.86);
 }
@@ -924,13 +926,13 @@ kbd {
 .spec-value b {
   font-family: var(--mono);
   font-weight: 700;
-  font-size: 13.5px;
+  font-size: 15px;
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
 .spec-value small {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--muted);
   margin-left: 3px;
 }
@@ -975,14 +977,14 @@ kbd {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  font-size: 12px;
+  font-size: 13px;
   color: rgba(242, 245, 248, 0.85);
   margin-bottom: 6px;
 }
 
 .setup-val {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--accent);
 }
 
@@ -1030,7 +1032,7 @@ kbd {
   left: 50%;
   bottom: 20px;
   transform: translateX(-50%);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: rgba(242, 245, 248, 0.4);
@@ -1059,7 +1061,7 @@ kbd {
 
 .chip {
   font-family: var(--font);
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.04em;
   padding: 6px 9px;
@@ -1092,7 +1094,7 @@ kbd {
   border-radius: 10px;
   background: rgba(10, 14, 20, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
   color: rgba(242, 245, 248, 0.82);
@@ -1135,7 +1137,7 @@ kbd {
   position: absolute;
   right: 32px;
   top: 50px;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.14em;
   color: rgba(242, 245, 248, 0.62);
@@ -1163,7 +1165,7 @@ kbd {
 }
 #gfx-preset .seg-btn {
   padding: 6px 2px;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.03em;
 }
 #garage-gfx .seg-btn#audio-mute {
@@ -1190,7 +1192,7 @@ kbd {
   gap: 2px;
 }
 .race-pos-value {
-  font-size: 30px;
+  font-size: 32.5px;
   font-weight: 700;
   line-height: 1;
   color: var(--text);
@@ -1200,7 +1202,7 @@ kbd {
 }
 .race-pos-value i {
   font-style: normal;
-  font-size: 14px;
+  font-size: 15.5px;
   color: var(--muted);
 }
 .standings {
@@ -1216,7 +1218,7 @@ kbd {
   grid-template-columns: 18px 1fr auto;
   gap: 6px;
   align-items: baseline;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: rgba(242, 245, 248, 0.72);
 }
@@ -1227,7 +1229,7 @@ kbd {
 }
 .standing-row .gap {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   color: rgba(242, 245, 248, 0.55);
 }
 .standing-row.me {
@@ -1278,7 +1280,7 @@ kbd {
   top: 148px;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 30px;
+  font-size: 32.5px;
   font-weight: 800;
   letter-spacing: 0.12em;
   color: var(--text);
@@ -1293,11 +1295,11 @@ kbd {
 }
 .race-banner.go {
   color: var(--accent);
-  font-size: 54px;
+  font-size: 58.5px;
 }
 .race-banner.warn {
   color: #ffd4d0;
-  font-size: 20px;
+  font-size: 21.5px;
   background: rgba(255, 59, 48, 0.24);
   border: 1px solid rgba(255, 59, 48, 0.6);
   padding: 8px 14px;
@@ -1335,23 +1337,23 @@ kbd {
 }
 .results-head h2 {
   margin: 0 0 4px;
-  font-size: 28px;
+  font-size: 30px;
   font-weight: 800;
   letter-spacing: 0.04em;
 }
 .results-head p {
   margin: 0 0 14px;
-  font-size: 12.5px;
+  font-size: 14px;
   color: var(--muted);
 }
 .results-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 14.5px;
 }
 .results-table th {
   text-align: left;
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.14em;
   color: var(--muted);
@@ -1370,7 +1372,7 @@ kbd {
 .results-table td:nth-child(6),
 .results-table td:nth-child(7) {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13px;
 }
 .results-table tr.me td {
   color: var(--accent);
@@ -1393,7 +1395,7 @@ kbd {
 .champ-row {
   display: flex;
   justify-content: space-between;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: rgba(242, 245, 248, 0.8);
 }
@@ -1412,7 +1414,7 @@ kbd {
 }
 .results-actions button {
   font-family: var(--font);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.08em;
   padding: 10px 16px;
@@ -1443,10 +1445,10 @@ kbd {
 }
 #garage-race .race-modes .seg-btn {
   padding: 7px 4px;
-  font-size: 10px;
+  font-size: 11px;
 }
 #garage-race .race-hint {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--muted);
   margin: 2px 0 8px;
   line-height: 1.35;
@@ -1590,7 +1592,7 @@ body.high-contrast .kicker {
 }
 
 .logo-word {
-  font-size: 64px;
+  font-size: 69px;
   font-weight: 900;
   font-style: italic;
   letter-spacing: -0.02em;
@@ -1600,7 +1602,7 @@ body.high-contrast .kicker {
 
 .logo-sub {
   margin-top: 10px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.5em;
   color: var(--accent);
@@ -1622,20 +1624,20 @@ body.high-contrast .kicker {
 }
 
 .menu-session-kicker {
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.24em;
   color: var(--accent);
 }
 
 .menu-session-main {
-  font-size: 18px;
+  font-size: 19.5px;
   font-weight: 800;
   letter-spacing: 0.04em;
 }
 
 .menu-session-sub {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 
@@ -1671,13 +1673,13 @@ body.high-contrast .kicker {
 }
 
 .menu-item b {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 800;
   letter-spacing: 0.12em;
 }
 
 .mi-text span {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 
@@ -1735,13 +1737,13 @@ body.high-contrast .kicker {
   display: flex;
   align-items: center;
   gap: 14px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   padding-top: 4px;
 }
 
 .device-tag {
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.18em;
   padding: 4px 8px;
@@ -1772,7 +1774,7 @@ body.high-contrast .kicker {
   transform: translateX(-50%);
   padding: 8px 16px;
   border-radius: 10px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: #10140a;
   background: var(--accent);
@@ -1786,7 +1788,7 @@ body.high-contrast .kicker {
 }
 
 .sub-title .kicker {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.26em;
   color: var(--accent);
@@ -1794,7 +1796,7 @@ body.high-contrast .kicker {
 
 .sub-title h1 {
   margin: 6px 0 6px;
-  font-size: 34px;
+  font-size: 36.5px;
   font-weight: 900;
   letter-spacing: 0.04em;
 }
@@ -1802,7 +1804,7 @@ body.high-contrast .kicker {
 .sub-title p {
   margin: 0;
   max-width: 760px;
-  font-size: 13px;
+  font-size: 14.5px;
   line-height: 1.5;
   color: var(--muted);
 }
@@ -1821,7 +1823,7 @@ body.high-contrast .kicker {
 
 @media (max-height: 720px) {
   .logo-word {
-    font-size: 48px;
+    font-size: 52px;
   }
   .menu-wrap {
     padding-top: 18px;
@@ -1839,7 +1841,7 @@ body.high-contrast .kicker {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .logo-word {
-    font-size: 56px;
+    font-size: 60.5px;
   }
 }
 
@@ -1874,26 +1876,26 @@ body.high-contrast .kicker {
 }
 
 .menu-card b {
-  font-size: 16px;
+  font-size: 17.5px;
   font-weight: 800;
   letter-spacing: 0.03em;
 }
 
 .card-kicker {
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.22em;
   color: var(--accent);
 }
 
 .card-desc {
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.45;
   color: var(--muted);
 }
 
 .card-meta {
-  font-size: 10.5px;
+  font-size: 11.5px;
   letter-spacing: 0.04em;
   color: rgba(233, 240, 248, 0.75);
 }
@@ -1924,14 +1926,14 @@ body.high-contrast .kicker {
 
 .about-card h3 {
   margin: 0 0 8px;
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.2em;
   color: var(--accent);
 }
 
 .about-card p {
   margin: 0 0 8px;
-  font-size: 12.5px;
+  font-size: 14px;
   line-height: 1.55;
   color: var(--muted);
 }
@@ -1944,7 +1946,7 @@ body.high-contrast .kicker {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px 14px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 
@@ -1970,7 +1972,7 @@ body.high-contrast .kicker {
 }
 
 .about-small {
-  font-size: 11px !important;
+  font-size: 12px !important;
   margin-top: 10px !important;
 }
 
@@ -1995,7 +1997,7 @@ body.high-contrast .kicker {
 
 .set-group h3 {
   margin: 0 0 8px;
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.2em;
   color: var(--accent);
 }
@@ -2017,18 +2019,18 @@ body.high-contrast .kicker {
 }
 
 .set-name {
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 600;
 }
 
 .set-val {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--accent);
 }
 
 .set-hint {
   margin-top: 3px;
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--muted);
 }
 
@@ -2044,7 +2046,7 @@ body.high-contrast .kicker {
 
 .set-info {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
 }
 
@@ -2057,7 +2059,7 @@ body.high-contrast .kicker {
 
 .chip-row .chip {
   font-family: var(--font);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   padding: 6px 10px;
   border-radius: 8px;
@@ -2079,7 +2081,7 @@ body.high-contrast .kicker {
   align-items: center;
   gap: 8px;
   font-family: var(--font);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   padding: 4px 10px 4px 6px;
   border-radius: 999px;
@@ -2126,7 +2128,7 @@ body.high-contrast .kicker {
 }
 
 .pause-card .kicker {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.3em;
   color: var(--accent);
@@ -2134,14 +2136,14 @@ body.high-contrast .kicker {
 
 .pause-card h1 {
   margin: 0;
-  font-size: 30px;
+  font-size: 32.5px;
   font-weight: 900;
   letter-spacing: 0.05em;
 }
 
 .pause-sub {
   margin: 0 0 6px;
-  font-size: 12.5px;
+  font-size: 14px;
   color: var(--muted);
 }
 
@@ -2232,7 +2234,7 @@ body.minimap-off .map-panel {
 
 .lap-delta {
   margin-left: 8px;
-  font-size: 10px;
+  font-size: 11px;
   font-style: normal;
   font-weight: 700;
   letter-spacing: 0;
@@ -2256,7 +2258,7 @@ body.minimap-off .map-panel {
 
 .delta-ref {
   font-style: normal;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.08em;
   margin-left: 4px;
@@ -2304,7 +2306,7 @@ body.minimap-off .map-panel {
 
 .bench-card h2 {
   margin: 6px 0 14px;
-  font-size: 22px;
+  font-size: 24px;
   letter-spacing: 0.06em;
 }
 
@@ -2327,13 +2329,13 @@ body.minimap-off .map-panel {
 
 .bench-card p {
   margin: 0 0 8px;
-  font-size: 13px;
+  font-size: 14.5px;
   color: rgba(255, 255, 255, 0.72);
   line-height: 1.45;
 }
 
 .bench-result {
-  font-size: 13px;
+  font-size: 14.5px;
   line-height: 1.5;
   color: var(--accent);
   font-weight: 600;
@@ -2357,11 +2359,11 @@ body.minimap-off .map-panel {
 }
 
 .auto-text b {
-  font-size: 13px;
+  font-size: 14.5px;
 }
 
 .auto-text span {
-  font-size: 12px;
+  font-size: 13px;
   color: rgba(255, 255, 255, 0.66);
   line-height: 1.4;
 }
@@ -2388,7 +2390,7 @@ body.minimap-off .map-panel {
   padding: 0 6px;
   border-radius: 8px;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--text);
   background: rgba(255, 255, 255, 0.07);
@@ -2418,7 +2420,7 @@ body.minimap-off .map-panel {
   margin-left: 6px;
   padding: 1px 5px;
   border-radius: 5px;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.1em;
   color: #10140a;
@@ -2448,7 +2450,7 @@ i.fl {
   border-radius: 5px;
   font-style: normal;
   font-family: var(--font);
-  font-size: 8.5px;
+  font-size: 9.5px;
   font-weight: 800;
   letter-spacing: 0.08em;
   color: #7b2cff;
@@ -2471,7 +2473,7 @@ i.fl {
 }
 
 .champ-row.head {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.14em;
   color: var(--muted);
   font-weight: 700;
@@ -2499,7 +2501,7 @@ i.fl {
 
 .champ-gap {
   font-style: normal;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--muted);
 }
@@ -2528,7 +2530,7 @@ i.fl {
   grid-template-columns: 28px 1fr 1fr 36px;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 
@@ -2581,7 +2583,7 @@ i.fl {
   background: rgba(6, 9, 13, 0.86);
   border: 1px solid rgba(216, 255, 60, 0.35);
   color: #d8ff3c;
-  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 12px/1.45 var(--font);
   white-space: pre;
   pointer-events: none;
   overflow: hidden;

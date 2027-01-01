@@ -104,7 +104,7 @@ export class TelemetryOverlay {
     c.stroke();
 
     c.textBaseline = 'alphabetic';
-    c.font = '800 9px system-ui, sans-serif';
+    c.font = '800 10px "Segoe UI", system-ui, -apple-system, Arial, sans-serif';
     c.fillStyle = 'rgba(255, 255, 255, 0.55)';
     c.fillText('TELEMETRY', 10, 14);
     c.textAlign = 'right';
@@ -123,7 +123,7 @@ export class TelemetryOverlay {
     c.moveTo(tx, ty + th * 0.5);
     c.lineTo(tx + tw, ty + th * 0.5);
     c.stroke();
-    c.font = '700 8px system-ui, sans-serif';
+    c.font = '700 9px "Segoe UI", system-ui, -apple-system, Arial, sans-serif';
     c.fillStyle = 'rgba(109, 255, 138, 0.9)';
     c.fillText('THR', tx, 21);
     c.fillStyle = 'rgba(255, 107, 107, 0.9)';
@@ -159,7 +159,7 @@ export class TelemetryOverlay {
     }
 
     // ---- Tyre slip per wheel ----
-    c.font = '800 9px system-ui, sans-serif';
+    c.font = '800 10px "Segoe UI", system-ui, -apple-system, Arial, sans-serif';
     c.fillStyle = 'rgba(255, 255, 255, 0.55)';
     c.fillText('TYRE SLIP', 10, 110);
     const bx = 34;
@@ -167,7 +167,7 @@ export class TelemetryOverlay {
     for (let i = 0; i < 4; i++) {
       const w = d.wheels[i];
       const y = 118 + i * 20;
-      c.font = '800 9px system-ui, sans-serif';
+      c.font = '800 10px "Segoe UI", system-ui, -apple-system, Arial, sans-serif';
       c.fillStyle = 'rgba(255, 255, 255, 0.7)';
       c.fillText(WHEEL_NAMES[i], 10, y + 9);
       c.fillStyle = 'rgba(255, 255, 255, 0.07)';
@@ -180,7 +180,7 @@ export class TelemetryOverlay {
         const b = Math.round(120 - 90 * v);
         c.fillStyle = w.contact ? `rgb(${r},${g},${b})` : 'rgba(120,120,120,0.5)';
         c.fillRect(bx + 1, y + 1, Math.max(0, (bw - 2) * v), 9);
-        c.font = '700 8px system-ui, sans-serif';
+        c.font = '700 9px "Segoe UI", system-ui, -apple-system, Arial, sans-serif';
         c.fillStyle = 'rgba(255, 255, 255, 0.75)';
         c.fillText(`${Math.round(v * 100)}%`, bx + bw + 8, y + 9);
       } else {
@@ -230,14 +230,14 @@ export class TelemetryOverlay {
     c.beginPath();
     c.arc(gx, gy, 3.4, 0, Math.PI * 2);
     c.fill();
-    c.font = '700 8px system-ui, sans-serif';
+    c.font = '700 9px "Segoe UI", system-ui, -apple-system, Arial, sans-serif';
     c.fillStyle = 'rgba(255, 255, 255, 0.4)';
     c.textAlign = 'right';
     c.fillText('ACC', cx, cy - rad - 3);
     c.textAlign = 'left';
 
     // Readouts
-    c.font = '800 10px system-ui, sans-serif';
+    c.font = '800 11px "Segoe UI", system-ui, -apple-system, Arial, sans-serif';
     const lat = d.gLat;
     const lon = d.gLong;
     c.fillStyle = 'rgba(255, 255, 255, 0.55)';

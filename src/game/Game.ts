@@ -555,8 +555,10 @@ export class Game {
       timeCycle: s.timeCycle,
       audioVolume: s.audioVolume,
       audioMuted: s.audioMuted,
+      steerProfile: s.controls.steerProfile,
       steerDeadZone: s.controls.steerDeadZone,
       steerSensitivity: s.controls.steerSensitivity,
+      keyboardSensitivity: s.controls.keyboardSensitivity,
       keyboardSmoothing: s.controls.keyboardSmoothing,
       vibration: s.controls.vibration,
       cameraStiffness: s.camera.stiffness,
@@ -710,11 +712,17 @@ export class Game {
       case 'audioMuted':
         this.setAudioMuted(Boolean(value));
         break;
+      case 'steerProfile':
+        this.setControlSettings({ steerProfile: String(value) as ControlsSettings['steerProfile'] });
+        break;
       case 'steerDeadZone':
         this.setControlSettings({ steerDeadZone: Number(value) });
         break;
       case 'steerSensitivity':
         this.setControlSettings({ steerSensitivity: Number(value) });
+        break;
+      case 'keyboardSensitivity':
+        this.setControlSettings({ keyboardSensitivity: Number(value) });
         break;
       case 'keyboardSmoothing':
         this.setControlSettings({ keyboardSmoothing: Boolean(value) });
@@ -1279,8 +1287,10 @@ export class Game {
     const cam = s.camera;
     const a = s.accessibility;
     this.input.setConfig({
+      steerProfile: c.steerProfile,
       steerDeadZone: c.steerDeadZone,
       steerSensitivity: c.steerSensitivity,
+      keyboardSensitivity: c.keyboardSensitivity,
       keyboardSmoothing: c.keyboardSmoothing,
       vibration: c.vibration,
     });
@@ -1312,8 +1322,10 @@ export class Game {
   /** Gamepad dead zone, sensitivity, keyboard smoothing and vibration strength (saved). */
   setControlSettings(partial: Partial<ControlsSettings>): void {
     const c = this.store.state.controls;
+    if (partial.steerProfile === 'auto' || partial.steerProfile === 'keyboard' || partial.steerProfile === 'gamepad') c.steerProfile = partial.steerProfile;
     if (typeof partial.steerDeadZone === 'number' && isFinite(partial.steerDeadZone)) c.steerDeadZone = Math.max(0, Math.min(0.4, partial.steerDeadZone));
     if (typeof partial.steerSensitivity === 'number' && isFinite(partial.steerSensitivity)) c.steerSensitivity = Math.max(0.5, Math.min(1.5, partial.steerSensitivity));
+    if (typeof partial.keyboardSensitivity === 'number' && isFinite(partial.keyboardSensitivity)) c.keyboardSensitivity = Math.max(0.5, Math.min(1.5, partial.keyboardSensitivity));
     if (typeof partial.keyboardSmoothing === 'boolean') c.keyboardSmoothing = partial.keyboardSmoothing;
     if (typeof partial.vibration === 'number' && isFinite(partial.vibration)) c.vibration = Math.max(0, Math.min(1, partial.vibration));
     this.store.save();

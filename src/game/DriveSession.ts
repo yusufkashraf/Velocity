@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { KEYBOARD_LOCK } from '../engine/Input';
 import RAPIER from '@dimforge/rapier3d';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Input } from '../engine/Input';
@@ -1373,10 +1374,18 @@ export class DriveSession {
       this.cameraMode = ((this.cameraMode + 1) % count) as CameraMode;
     }
 
+    // Keyboard steering gets a speed-dependent lock limit: full lock up to 12 m/s, easing to
+    // 60 % at 57 m/s (205 km/h) and above, so key taps do not twitch the car at speed.
+    let steerIn = input.steer;
+    if (input.activeProfile === 'keyboard') {
+      const sp = this.car.speedAbs;
+      const lock = 1 - (1 - KEYBOARD_LOCK.minLock) * Math.max(0, Math.min(1, (sp - KEYBOARD_LOCK.startSpeed) / (KEYBOARD_LOCK.endSpeed - KEYBOARD_LOCK.startSpeed)));
+      steerIn *= lock;
+    }
     const carInput: CarInput = {
       throttle: input.throttle,
       brake: input.brake,
-      steer: input.steer,
+      steer: steerIn,
       handbrake: input.handbrake,
       shiftUp: input.isPadShiftUp() || input.consumePress('KeyE'),
       shiftDown: input.isPadShiftDown() || input.consumePress('KeyQ'),
