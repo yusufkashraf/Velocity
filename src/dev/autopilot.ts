@@ -54,7 +54,7 @@ export class Autopilot {
     const fwdX = -(2 * (qx * qz + qw * qy));
     const fwdZ = -(1 - 2 * (qx * qx + qy * qy));
     const rightX = 1 - 2 * (qy * qy + qz * qz);
-    const rightZ = 2 * (qx * qy + qw * qz);
+    const rightZ = 2 * (qx * qz - qw * qy);
 
     // ---- Speed target from the curvature ahead over the full braking distance ----
     const brakeDist = (speed * speed) / (2 * this.brakeDecel);
