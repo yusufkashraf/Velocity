@@ -5,6 +5,7 @@ import { GARAGE_CAMERAS } from '../garage/GarageScene';
 import { RIM_COLORS, RIM_STYLES, type GarageStore } from '../garage/GarageStore';
 import { CIRCUITS } from '../tracks/circuits';
 import { ENDLESS_MODES, formatScore, loadEndlessBest } from '../tracks/endlessModes';
+import { WEATHER_DEFS } from '../systems/Weather';
 
 export interface GarageUIHandlers {
   selectCar(id: string): void;
@@ -17,6 +18,7 @@ export interface GarageUIHandlers {
   setAutoRotate(on: boolean): void;
   selectCircuit(id: string): void;
   selectEndless(id: string): void;
+  setWeather(id: string): void;
   drive(): void;
 }
 
@@ -27,6 +29,7 @@ export class GarageUI {
   private readonly carsEl: HTMLElement;
   private readonly circuitsEl: HTMLElement;
   private readonly endlessEl: HTMLElement;
+  private readonly weatherEl: HTMLElement;
   private readonly panelEl: HTMLElement;
   private readonly camsEl: HTMLElement;
   private readonly autoBtn: HTMLButtonElement;
@@ -47,6 +50,8 @@ export class GarageUI {
         </div>
       </div>
       <aside class="garage-left">
+        <div class="section-label">WEATHER</div>
+        <div class="chip-grid" id="garage-weather"></div>
         <div class="section-label">ENDLESS MODES</div>
         <div class="circuit-list" id="garage-endless"></div>
         <div class="section-label">CIRCUIT RACE</div>
@@ -60,6 +65,7 @@ export class GarageUI {
     this.carsEl = root.querySelector('#garage-cars') as HTMLElement;
     this.circuitsEl = root.querySelector('#garage-circuits') as HTMLElement;
     this.endlessEl = root.querySelector('#garage-endless') as HTMLElement;
+    this.weatherEl = root.querySelector('#garage-weather') as HTMLElement;
     this.panelEl = root.querySelector('#garage-panel') as HTMLElement;
     this.camsEl = root.querySelector('#garage-cams') as HTMLElement;
     this.autoBtn = root.querySelector('#garage-auto') as HTMLButtonElement;
@@ -88,6 +94,14 @@ export class GarageUI {
     });
     this.autoBtn.classList.toggle('on', s.autoRotate);
     this.autoBtn.textContent = s.autoRotate ? 'Auto-rotate: on' : 'Auto-rotate: off';
+
+    // Weather chips
+    this.weatherEl.innerHTML = WEATHER_DEFS.map(
+      (w) => `<button type="button" class="chip ${w.id === s.weather ? 'on' : ''}" data-weather="${w.id}" title="Grip ${Math.round(w.asphaltGrip * 100)} % · visibility ${Math.round(w.fogScale * 100)} %">${w.label}</button>`,
+    ).join('');
+    this.weatherEl.querySelectorAll<HTMLButtonElement>('.chip').forEach((b) => {
+      b.addEventListener('click', () => this.handlers.setWeather(b.dataset.weather as string));
+    });
 
     // Endless modes (with best score)
     this.endlessEl.innerHTML = ENDLESS_MODES.map((m) => {

@@ -2,6 +2,15 @@ import { CARS, DEFAULT_CAR_ID, getCarConfig } from '../vehicles/cars';
 import { defaultSetup, type CarConfig, type CarSetup, type Compound, type RimStyle } from '../vehicles/CarConfig';
 import { CIRCUITS, DEFAULT_CIRCUIT_ID } from '../tracks/circuits';
 import { ENDLESS_IDS, type EndlessModeId } from '../tracks/endlessModes';
+import { isWeatherId, type WeatherId } from '../systems/Weather';
+
+export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
+export const GRAPHICS_PRESETS: Array<{ id: GraphicsPreset; label: string }> = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+  { id: 'ultra', label: 'Ultra' },
+];
 
 /** Player customisation of one car. */
 export interface CarCustomization {
@@ -23,6 +32,15 @@ export interface GarageState {
   cameraAngle: number;
   autoRotate: boolean;
   cars: Record<string, CarCustomization>;
+  /** Conditions and settings */
+  weather: WeatherId;
+  /** Fixed time of day in hours (0..24) */
+  timeOfDay: number;
+  /** Slow day/night cycle instead of a fixed time */
+  timeCycle: boolean;
+  graphics: GraphicsPreset;
+  audioVolume: number;
+  audioMuted: boolean;
 }
 
 export const RIM_STYLES: Array<{ id: RimStyle; name: string }> = [
@@ -94,6 +112,12 @@ export class GarageStore {
       cameraAngle: 0,
       autoRotate: true,
       cars,
+      weather: 'clear',
+      timeOfDay: 10.5,
+      timeCycle: false,
+      graphics: 'high',
+      audioVolume: 0.7,
+      audioMuted: false,
     };
   }
 
@@ -117,6 +141,18 @@ export class GarageStore {
         base.cameraAngle = Math.floor(parsed.cameraAngle);
       }
       if (typeof parsed.autoRotate === 'boolean') base.autoRotate = parsed.autoRotate;
+      if (isWeatherId(parsed.weather)) base.weather = parsed.weather;
+      if (typeof parsed.timeOfDay === 'number' && isFinite(parsed.timeOfDay)) {
+        base.timeOfDay = ((parsed.timeOfDay % 24) + 24) % 24;
+      }
+      if (typeof parsed.timeCycle === 'boolean') base.timeCycle = parsed.timeCycle;
+      if (parsed.graphics === 'low' || parsed.graphics === 'medium' || parsed.graphics === 'high' || parsed.graphics === 'ultra') {
+        base.graphics = parsed.graphics;
+      }
+      if (typeof parsed.audioVolume === 'number' && isFinite(parsed.audioVolume)) {
+        base.audioVolume = clamp(parsed.audioVolume, 0, 1);
+      }
+      if (typeof parsed.audioMuted === 'boolean') base.audioMuted = parsed.audioMuted;
       if (parsed.cars && typeof parsed.cars === 'object') {
         for (const cfg of CARS) {
           base.cars[cfg.id] = sanitizeCustomization(cfg, (parsed.cars as Record<string, unknown>)[cfg.id]);

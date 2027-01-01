@@ -13,8 +13,30 @@ import { getEndlessDef, type EndlessModeId } from '../tracks/endlessModes';
 import { DEFAULT_CIRCUIT_ID, getCircuitDef, type TrackPalette } from '../tracks/circuits';
 import { ChaseCamera } from '../cameras/ChaseCamera';
 import { LapTimer } from '../systems/LapTimer';
+import {
+  blendWeather,
+  getWeatherDef,
+  NEUTRAL_WEATHER,
+  nextAutoWeather,
+  weatherStateOf,
+  type WeatherId,
+  type WeatherState,
+} from '../systems/Weather';
+import { WeatherFx } from '../fx/WeatherFx';
 
 export const FIXED_DT = 1 / 120;
+
+/** Small deterministic RNG for the endless weather schedule */
+function rng32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 /** 0 = far chase, 1 = close chase, 2 = cockpit, 3 = hood, 4 = circuit overview */
 export type CameraMode = 0 | 1 | 2 | 3 | 4;
@@ -35,14 +57,69 @@ const SKY_FRAG = /* glsl */ `
   uniform vec3 bottomColor;
   uniform vec3 sunDir;
   uniform vec3 sunTint;
+  uniform vec3 cloudLit;
+  uniform vec3 cloudShade;
   uniform float sunPower;
+  uniform float cloudCover;
+  uniform float cloudTime;
+  uniform float grey;
+  uniform float starPower;
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * vnoise(p);
+      p = p * 2.03 + vec2(17.1, 9.2);
+      a *= 0.5;
+    }
+    return v;
+  }
   void main() {
     vec3 d = normalize(vDir);
     float h = d.y;
     vec3 col = mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55));
     col = mix(col, bottomColor, smoothstep(0.0, -0.22, h));
+    // Stars (night)
+    if (starPower > 0.01 && h > 0.02) {
+      vec2 sp = d.xz / (d.y + 0.45) * 52.0;
+      vec2 cell = floor(sp);
+      float r = hash21(cell);
+      vec2 off = (vec2(hash21(cell + 3.0), hash21(cell + 7.0)) - 0.5) * 0.5;
+      float star = step(0.991, r) * smoothstep(0.09, 0.0, length(fract(sp) - 0.5 - off));
+      col += vec3(0.82, 0.9, 1.0) * star * starPower * 1.5 * smoothstep(0.02, 0.25, h);
+    }
+    // Sun / moon disc and glow
     float s = max(dot(d, normalize(sunDir)), 0.0);
     col += sunTint * (pow(s, 420.0) * sunPower + pow(s, 10.0) * sunPower * 0.08);
+    // Clouds on a dome projection
+    if (cloudCover > 0.01) {
+      float fade = smoothstep(0.015, 0.22, h);
+      vec2 uv = d.xz / (max(d.y, 0.0) + 0.16) * 0.85 + vec2(cloudTime * 0.35, cloudTime * 0.12);
+      float c = fbm(uv);
+      float cov = smoothstep(1.0 - cloudCover, 1.0 - cloudCover + 0.32, c);
+      float shade = fbm(uv * 1.9 + 7.0);
+      vec3 ccol = mix(cloudShade, cloudLit, clamp(shade * 1.3 + (1.0 - cloudCover) * 0.35, 0.0, 1.0));
+      ccol += sunTint * pow(s, 6.0) * 0.9 * (1.0 - cloudCover * 0.6);
+      col = mix(col, ccol, cov * fade * 0.95);
+    }
+    // Weather wash: desaturate and slightly darken
+    float lum = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(col, vec3(lum) * vec3(0.9, 0.94, 1.0), grey);
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -77,6 +154,45 @@ export class DriveSession {
   private headlightTargets: THREE.Object3D[] = [];
   private readonly sunDir = new THREE.Vector3(0.52, 0.62, 0.38).normalize();
   private readonly skyPos = new THREE.Vector3();
+
+  // ---- Weather ----
+  private fx!: WeatherFx;
+  private readonly wx: WeatherState = { ...NEUTRAL_WEATHER };
+  private readonly wxFrom: WeatherState = { ...NEUTRAL_WEATHER };
+  private readonly wxTo: WeatherState = { ...NEUTRAL_WEATHER };
+  private wxT = 1;
+  private selectedWeather: WeatherId = 'clear';
+  private weatherAuto = false;
+  private weatherTimer = 0;
+  private readonly weatherRng = rng32(0x5eed1234);
+  private wetnessApplied = -1;
+  private cloudTime = 0;
+  // Base palette values of the active theme (set by applyTheme)
+  private readonly baseTop = new THREE.Color();
+  private readonly baseHorizon = new THREE.Color();
+  private readonly baseBottom = new THREE.Color();
+  private readonly baseFog = new THREE.Color();
+  private readonly baseSun = new THREE.Color();
+  private readonly baseHemiSky = new THREE.Color();
+  private readonly baseHemiGround = new THREE.Color();
+  private baseFogNear = 200;
+  private baseFogFar = 1250;
+  private baseSunIntensity = 3.1;
+  private baseHemiIntensity = 0.85;
+  private baseExposure = 1.05;
+  private baseNight = false;
+  private readonly skyTopNow = new THREE.Color();
+  private readonly skyHorizonNow = new THREE.Color();
+  private readonly skyBottomNow = new THREE.Color();
+  private readonly fogNow = new THREE.Color();
+  private readonly cloudLit = new THREE.Color();
+  private readonly cloudShade = new THREE.Color();
+  private fogNearNow = 200;
+  private fogFarNow = 1250;
+  private hemiIntensityNow = 0.85;
+  private sunIntensityNow = 3.1;
+  private exposureNow = 1.05;
+  private readonly _c1 = new THREE.Color();
 
   private cfg!: CarConfig;
   private cameraFov = 58;
@@ -119,12 +235,22 @@ export class DriveSession {
         sunDir: { value: this.sunDir.clone() },
         sunTint: { value: new THREE.Color(1.0, 0.86, 0.62) },
         sunPower: { value: 2.4 },
+        cloudLit: { value: new THREE.Color(0xffffff) },
+        cloudShade: { value: new THREE.Color(0x8a94a0) },
+        cloudCover: { value: 0.06 },
+        cloudTime: { value: 0 },
+        grey: { value: 0 },
+        starPower: { value: 0 },
       },
     });
     const skyGeo = new THREE.SphereGeometry(2600, 32, 16);
     this.sky = new THREE.Mesh(skyGeo, this.skyMat);
     this.sky.frustumCulled = false;
     this.scene.add(this.sky);
+
+    // Weather particles (rain, snow, splashes)
+    this.fx = new WeatherFx();
+    this.scene.add(this.fx.group);
 
     this.hemi = new THREE.HemisphereLight(0xaecbff, 0x51603f, 0.85);
     this.scene.add(this.hemi);
@@ -190,29 +316,149 @@ export class DriveSession {
     return this.road ? this.road.def.palette : this.track.def.palette;
   }
 
-  /** Apply the active circuit's / endless mode's sky, fog, sun, hemisphere and exposure. */
+  /** Apply the active circuit's / endless mode's base palette (colour grading in refreshLook). */
   private applyTheme(): void {
     const pal = this.palette();
-    const fog = this.scene.fog as THREE.Fog;
-    fog.color.setHex(pal.fogColor);
-    fog.near = pal.fogNear;
-    fog.far = pal.fogFar;
+    this.baseTop.setHex(pal.skyTop);
+    this.baseHorizon.setHex(pal.skyHorizon);
+    this.baseBottom.setHex(pal.skyBottom);
+    this.baseFog.setHex(pal.fogColor);
+    this.baseSun.setHex(pal.sunColor);
+    this.baseHemiSky.setHex(pal.hemiSky);
+    this.baseHemiGround.setHex(pal.hemiGround);
+    this.baseFogNear = pal.fogNear;
+    this.baseFogFar = pal.fogFar;
+    this.baseSunIntensity = pal.sunIntensity;
+    this.baseHemiIntensity = pal.hemiIntensity;
+    this.baseExposure = pal.exposure;
+    this.baseNight = pal.night;
     this.sunDir.set(pal.sunDir[0], pal.sunDir[1], pal.sunDir[2]).normalize();
+    this.refreshLook();
+  }
+
+  // =============================================================================================
+  // Weather
+  // =============================================================================================
+
+  /** Select a weather (from the garage / settings). The change blends in over a few seconds unless instant. */
+  setWeather(id: WeatherId, instant = false): void {
+    const def = getWeatherDef(id);
+    this.selectedWeather = def.id;
+    this.startWeather(def.id, instant);
+  }
+
+  private startWeather(id: WeatherId, instant: boolean): void {
+    this.wxFrom.id = this.wx.id;
+    this.wxFrom.asphaltGrip = this.wx.asphaltGrip;
+    this.wxFrom.offGrip = this.wx.offGrip;
+    this.wxFrom.snowGrip = this.wx.snowGrip;
+    this.wxFrom.rollingAdd = this.wx.rollingAdd;
+    this.wxFrom.wetness = this.wx.wetness;
+    this.wxFrom.cloud = this.wx.cloud;
+    this.wxFrom.fogScale = this.wx.fogScale;
+    this.wxFrom.rain = this.wx.rain;
+    this.wxFrom.snow = this.wx.snow;
+    const def = getWeatherDef(id);
+    Object.assign(this.wxTo, weatherStateOf(def));
+    if (instant) {
+      Object.assign(this.wx, this.wxTo);
+      this.wxT = 1;
+    } else {
+      this.wxT = 0;
+    }
+    this.pushWeatherToCar();
+    this.refreshLook();
+  }
+
+  private pushWeatherToCar(): void {
+    if (!this.car) return;
+    this.car.weather.asphaltGrip = this.wx.asphaltGrip;
+    this.car.weather.offGrip = this.wx.offGrip;
+    this.car.weather.snowGrip = this.wx.snowGrip;
+    this.car.weather.rollingAdd = this.wx.rollingAdd;
+  }
+
+  /** Advance the weather blend (and the automatic weather changes in endless modes). */
+  private updateWeather(dt: number): void {
+    this.cloudTime += dt;
+    if (this.wxT < 1) {
+      this.wxT = Math.min(1, this.wxT + dt / 7);
+      blendWeather(this.wxFrom, this.wxTo, this.wxT, this.wx);
+      this.pushWeatherToCar();
+      this.refreshLook();
+    }
+    if (this.weatherAuto) {
+      this.weatherTimer -= dt;
+      if (this.weatherTimer <= 0) {
+        this.weatherTimer = 45 + this.weatherRng() * 40;
+        const next = nextAutoWeather(this.wxTo.id, this.weatherRng);
+        this.startWeather(next, false);
+      }
+    }
+  }
+
+  /** Start automatic weather changes (endless) or stop them (circuits). */
+  private setWeatherAuto(on: boolean, firstDelay = 0): void {
+    this.weatherAuto = on;
+    if (on) this.weatherTimer = firstDelay > 0 ? firstDelay : 45 + this.weatherRng() * 40;
+  }
+
+  /** Make the weather run visible: sky, fog, lights, wet road. Called every frame (cheap). */
+  private refreshLook(): void {
+    const wx = this.wx;
+    const night = this.baseNight;
+    const cloud = wx.cloud;
+
+    // Sky colours: shift toward grey cloud colours as cloud cover rises
+    this.skyTopNow.copy(this.baseTop).lerp(this._c1.setHex(night ? 0x0e131c : 0x5c6672), cloud * 0.82);
+    this.skyHorizonNow.copy(this.baseHorizon).lerp(this._c1.setHex(night ? 0x1a2029 : 0xa2abb4), cloud * 0.85);
+    this.skyBottomNow.copy(this.baseBottom).lerp(this._c1.setHex(night ? 0x10141a : 0x7d858d), cloud * 0.8);
+    // Cloud lit / shade colours
+    this.cloudLit.setHex(night ? 0x232a36 : 0xffffff).lerp(this._c1.setHex(night ? 0x2c3440 : 0xe6eaee), cloud);
+    this.cloudShade.setHex(night ? 0x0c1016 : 0x5d6670).lerp(this._c1.setHex(night ? 0x11161e : 0x3a424c), cloud * 0.8);
+
     const u = this.skyMat.uniforms;
-    (u.topColor.value as THREE.Color).setHex(pal.skyTop);
-    (u.horizonColor.value as THREE.Color).setHex(pal.skyHorizon);
-    (u.bottomColor.value as THREE.Color).setHex(pal.skyBottom);
+    (u.topColor.value as THREE.Color).copy(this.skyTopNow);
+    (u.horizonColor.value as THREE.Color).copy(this.skyHorizonNow);
+    (u.bottomColor.value as THREE.Color).copy(this.skyBottomNow);
     (u.sunDir.value as THREE.Vector3).copy(this.sunDir);
-    (u.sunTint.value as THREE.Color).setHex(pal.sunColor);
-    (u.sunPower.value as number) = pal.night ? 0.6 : 2.4;
-    this.hemi.color.setHex(pal.hemiSky);
-    this.hemi.groundColor.setHex(pal.hemiGround);
-    this.hemi.intensity = pal.hemiIntensity;
-    this.sun.color.setHex(pal.sunColor);
-    this.sun.intensity = pal.sunIntensity;
-    this.renderer.toneMappingExposure = pal.exposure;
-    this.scene.environmentIntensity = pal.night ? 0.18 : 0.55;
-    for (const l of this.headlights) l.intensity = pal.night ? 750 : 0;
+    (u.sunTint.value as THREE.Color).copy(this.baseSun);
+    (u.cloudLit.value as THREE.Color).copy(this.cloudLit);
+    (u.cloudShade.value as THREE.Color).copy(this.cloudShade);
+    u.sunPower.value = (night ? 0.6 : 2.4) * (1 - cloud * 0.86);
+    u.cloudCover.value = Math.max(0.02, cloud);
+    u.cloudTime.value = this.cloudTime;
+    u.grey.value = cloud * 0.35;
+    u.starPower.value = night ? 0.9 * (1 - cloud) : 0;
+
+    // Fog: weather scales the palette's near / far and greys the colour
+    this.fogNow.copy(this.baseFog).lerp(this._c1.setHex(night ? 0x121720 : 0xa9b2ba), cloud * 0.7);
+    this.fogNearNow = Math.max(8, this.baseFogNear * wx.fogScale);
+    this.fogFarNow = Math.max(this.fogNearNow + 60, this.baseFogFar * wx.fogScale);
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.copy(this.fogNow);
+    fog.near = this.fogNearNow;
+    fog.far = this.fogFarNow;
+
+    // Lights
+    this.sunIntensityNow = this.baseSunIntensity * (1 - cloud * 0.74) * (1 - wx.rain * 0.12);
+    this.hemiIntensityNow = this.baseHemiIntensity * (1 - cloud * 0.22);
+    this.exposureNow = this.baseExposure * (1 - cloud * 0.06);
+    this.sun.color.copy(this.baseSun);
+    this.sun.intensity = this.sunIntensityNow;
+    this.hemi.color.copy(this.baseHemiSky);
+    this.hemi.groundColor.copy(this.baseHemiGround);
+    this.hemi.intensity = this.hemiIntensityNow;
+    this.renderer.toneMappingExposure = this.exposureNow;
+    this.scene.environmentIntensity = night ? 0.18 : 0.55 - cloud * 0.2;
+    for (const l of this.headlights) l.intensity = night ? 750 : 0;
+
+    // Wet road
+    if (Math.abs(wx.wetness - this.wetnessApplied) > 0.01) {
+      this.wetnessApplied = wx.wetness;
+      if (this.road) this.road.setWetness(wx.wetness);
+      if (this.circuitLive && this.track) this.track.setWetness(wx.wetness);
+    }
   }
 
   /** Switch to a circuit race: dispose any endless road, rebuild the track, timer and sky, then place the car on the grid. */
@@ -231,7 +477,10 @@ export class DriveSession {
     this.track = new Track(this.world, id);
     this.scene.add(this.track.group);
     this.timer = this.makeTimer();
+    this.wetnessApplied = -1;
     this.applyTheme();
+    this.setWeatherAuto(false);
+    this.startWeather(this.selectedWeather, true);
     this.sampleIdx = this.track.gridSample;
     if (this.car) {
       this.timer.resetSession(this.track.gridSample);
@@ -265,7 +514,10 @@ export class DriveSession {
     this.road = new EndlessRoad(this.world, def.id);
     this.scene.add(this.road.group);
     this.run = new EndlessRun(def);
+    this.wetnessApplied = -1;
     this.applyTheme();
+    this.setWeatherAuto(true, 50);
+    this.startWeather(this.selectedWeather, true);
     this.cameraMode = 0;
     this.sampleIdx = this.road.startIdx;
     this.speedHist = [];
@@ -311,6 +563,7 @@ export class DriveSession {
     this.road?.dispose(this.scene);
     this.track?.dispose(this.scene);
     this.model?.dispose();
+    this.fx?.dispose();
     this.world?.free();
     this.sky.geometry.dispose();
     this.skyMat?.dispose();
@@ -397,6 +650,7 @@ export class DriveSession {
     this.physicsMs += (performance.now() - t0 - this.physicsMs) * 0.05;
 
     this.simTime += dt;
+    this.updateWeather(dt);
 
     const t = this.car.body.translation();
     if (this.road) {
@@ -457,15 +711,15 @@ export class DriveSession {
     const camera = this.chase.camera;
     const mode = this.cameraMode;
     const fog = this.scene.fog as THREE.Fog;
-    const pal = this.palette();
+    this.refreshLook();
     if (mode === 4 && this.circuitLive) {
       // Pull the fog back in the circuit overview so the whole lap stays visible
       const span = Math.max(this.track.bounds.maxX - this.track.bounds.minX, this.track.bounds.maxZ - this.track.bounds.minZ);
-      fog.near = Math.max(pal.fogNear, span * 0.7);
-      fog.far = Math.max(pal.fogFar, span * 3.2);
+      fog.near = Math.max(this.fogNearNow, span * 0.7);
+      fog.far = Math.max(this.fogFarNow, span * 3.2);
     } else {
-      fog.near = pal.fogNear;
-      fog.far = pal.fogFar;
+      fog.near = this.fogNearNow;
+      fog.far = this.fogFarNow;
     }
 
     if (mode <= 1) {
@@ -540,6 +794,9 @@ export class DriveSession {
     // Sky dome stays centred on the camera
     this.skyPos.copy(camera.position);
     this.sky.position.copy(this.skyPos);
+
+    // Weather particles around the camera
+    this.fx.update(frameDt, camera, this.carPos, this.wx);
 
     // Cockpit fill light
     if (mode === 2) {
@@ -651,6 +908,24 @@ export class DriveSession {
       vel: { x: v.x, y: v.y, z: v.z },
       angvel: { x: a.x, y: a.y, z: a.z },
       physicsMs: this.physicsMs,
+      weather: {
+        id: this.wx.id,
+        label: this.wx.label,
+        targetId: this.wxTo.id,
+        auto: this.weatherAuto,
+        nextIn: this.weatherAuto ? Math.max(0, this.weatherTimer) : null,
+        blend: this.wxT,
+        asphaltGrip: this.wx.asphaltGrip,
+        offGrip: this.wx.offGrip,
+        snowGrip: this.wx.snowGrip,
+        rollingAdd: this.wx.rollingAdd,
+        wetness: this.wx.wetness,
+        cloud: this.wx.cloud,
+        rain: this.wx.rain,
+        snow: this.wx.snow,
+        fogNear: this.fogNearNow,
+        fogFar: this.fogFarNow,
+      },
       wheels: this.car.wheels.map((w, i) => ({
         contact: w.contact,
         surface: w.surface.id,

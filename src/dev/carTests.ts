@@ -20,7 +20,16 @@ interface Rig {
 
 const surface = () => SURFACES.asphalt;
 
-function createRig(cfg: CarConfig, setup: CarSetup): Rig {
+type WeatherOverride = Partial<Car['weather']> & { wearGrip?: number };
+
+function applyWeather(rig: Rig, weather?: WeatherOverride): void {
+  if (!weather) return;
+  const { wearGrip, ...rest } = weather;
+  Object.assign(rig.car.weather, rest);
+  if (typeof wearGrip === 'number') rig.car.wearGrip = wearGrip;
+}
+
+function createRig(cfg: CarConfig, setup: CarSetup, weather?: WeatherOverride): Rig {
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = DT;
   const ground = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
@@ -28,8 +37,9 @@ function createRig(cfg: CarConfig, setup: CarSetup): Rig {
   const car = new Car(cfg, world);
   car.setSetup(setup);
   car.resetPose(new Vector3(0, cfg.cogHeight, 0), new Quaternion());
-  const input: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, toggleAuto: false };
-  return { world, car, input };
+  const rig: Rig = { world, car, input: { throttle: 0, brake: 0, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, toggleAuto: false } };
+  applyWeather(rig, weather);
+  return rig;
 }
 
 function advance(rig: Rig, steps = 1): void {
@@ -117,10 +127,10 @@ export interface BrakeResult {
   headingChangeDeg: number;
 }
 
-export function brakeTest(carId: string, setupOverride?: Partial<CarSetup>): BrakeResult {
+export function brakeTest(carId: string, setupOverride?: Partial<CarSetup>, weather?: WeatherOverride): BrakeResult {
   const cfg = getCarConfig(carId);
   const setup = { ...defaultSetup(cfg), ...setupOverride };
-  const rig = createRig(cfg, setup);
+  const rig = createRig(cfg, setup, weather);
   rig.input.throttle = 1;
   let guard = 0;
   while (rig.car.speedAbs * 3.6 < 100 && guard < 120 * 20) {
@@ -401,6 +411,37 @@ export function traceCorner(carId: string, steerInput: number, targetKmh: number
   }
   destroyRig(rig);
   return rows;
+}
+
+export interface GripResult {
+  maxLatG: number;
+  yawRatePeak: number;
+}
+
+/**
+ * Full steering lock at 90 km/h on flat asphalt with a light throttle: measures the lateral grip
+ * the tyres can hold (|yaw rate · speed| / g) before they let go. Used to compare weather and wear.
+ */
+export function gripProbe(carId: string, setupOverride?: Partial<CarSetup>, weather?: WeatherOverride): GripResult {
+  const cfg = getCarConfig(carId);
+  const setup = { ...defaultSetup(cfg), ...setupOverride };
+  const rig = createRig(cfg, setup, weather);
+  rig.input.throttle = 1;
+  let guard = 0;
+  while (rig.car.speedAbs * 3.6 < 90 && guard++ < 120 * 15) advance(rig);
+  rig.input.throttle = 0.15;
+  rig.input.steer = 0.45;
+  let maxLatG = 0;
+  let peakYaw = 0;
+  for (let i = 0; i < 120 * 2.5; i++) {
+    advance(rig);
+    const av = rig.car.body.angvel();
+    const latG = (Math.abs(av.y) * Math.abs(rig.car.speed)) / 9.81;
+    if (latG > maxLatG) maxLatG = latG;
+    if (Math.abs(av.y) > peakYaw) peakYaw = Math.abs(av.y);
+  }
+  destroyRig(rig);
+  return { maxLatG: +maxLatG.toFixed(2), yawRatePeak: +peakYaw.toFixed(2) };
 }
 
 export { CARS };

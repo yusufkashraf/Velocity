@@ -174,6 +174,8 @@ export class EndlessRoad {
   private stripMat!: THREE.MeshBasicMaterial;
 
   private waterMesh: THREE.Mesh | null = null;
+  private readonly wetMats: Array<{ mat: THREE.MeshStandardMaterial; rough: number; color: THREE.Color }> = [];
+  private wetness = -1;
   private terrainCols: number[] = [];
   private colliderCols: number[] = [];
   private signTexts: string[];
@@ -327,6 +329,10 @@ export class EndlessRoad {
     this.signPostMat = new THREE.MeshStandardMaterial({ color: 0x7a8088, roughness: 0.6, metalness: 0.4 });
     this.stripMat = new THREE.MeshBasicMaterial({ color: 0xfff2cc });
     this.signMats = signTextures.map((t) => new THREE.MeshStandardMaterial({ map: t, side: THREE.DoubleSide, roughness: 0.7 }));
+    this.wetMats.push(
+      { mat: this.asphaltMat, rough: 0.92, color: new THREE.Color(pal.asphaltTint) },
+      { mat: this.shoulderMat, rough: 0.95, color: new THREE.Color(pal.runoffColor) },
+    );
 
     this.disposables.push(
       asphaltTex,
@@ -1427,6 +1433,21 @@ export class EndlessRoad {
       aheadM: this.def.aheadChunks * this.def.chunkSamples * this.spacing,
       behindM: this.def.behindChunks * this.def.chunkSamples * this.spacing,
     };
+  }
+
+  /** 0..1 wetness: glossy, darker road; 0 restores the dry look. */
+  setWetness(w: number): void {
+    const wet = Math.max(0, Math.min(1, w));
+    if (Math.abs(wet - this.wetness) < 0.01) return;
+    this.wetness = wet;
+    for (const m of this.wetMats) {
+      const isShoulder = m.mat === this.shoulderMat;
+      const roughWet = isShoulder ? 0.4 : 0.18;
+      m.mat.roughness = m.rough + (roughWet - m.rough) * wet;
+      m.mat.metalness = (isShoulder ? 0.0 : 0.05) + (isShoulder ? 0.1 : 0.28) * wet;
+      m.mat.color.copy(m.color).multiplyScalar(1 - (isShoulder ? 0.25 : 0.34) * wet);
+      m.mat.envMapIntensity = 0.6 + 1.3 * wet;
+    }
   }
 
   dispose(scene: THREE.Scene): void {

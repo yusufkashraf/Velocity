@@ -96,6 +96,9 @@ export class Track {
   readonly group = new THREE.Group();
   private readonly surfaceMap = new Map<number, SurfaceDef>();
   private readonly disposables: Array<{ dispose(): void }> = [];
+  /** Materials that change when the road is wet (asphalt, kerbs, run-off) */
+  private readonly wetMats: Array<{ mat: THREE.MeshStandardMaterial; rough: number; color: THREE.Color }> = [];
+  private wetness = -1;
   private readonly fixedBodies: RAPIER.RigidBody[] = [];
   private readonly terrainCell: number;
   private readonly terrainMargin = 140;
@@ -389,6 +392,11 @@ export class Track {
       barrierMat,
       runoffMat,
       startMat,
+    );
+    this.wetMats.push(
+      { mat: asphaltMat, rough: 0.92, color: new THREE.Color(pal.asphaltTint) },
+      { mat: kerbMat, rough: 0.7, color: new THREE.Color(0xffffff) },
+      { mat: runoffMat, rough: 0.95, color: new THREE.Color(pal.runoffColor) },
     );
 
     // ---- Road ----
@@ -1359,6 +1367,22 @@ export class Track {
       z: s.z + s.rz * lateral,
       yaw,
     };
+  }
+
+  /** 0..1 wetness: glossy, darker road; 0 restores the dry look. */
+  setWetness(w: number): void {
+    const wet = Math.max(0, Math.min(1, w));
+    if (Math.abs(wet - this.wetness) < 0.01) return;
+    this.wetness = wet;
+    for (const m of this.wetMats) {
+      const isRunoff = m.mat === this.wetMats[2].mat;
+      const roughDry = m.rough;
+      const roughWet = isRunoff ? 0.6 : 0.18;
+      m.mat.roughness = roughDry + (roughWet - roughDry) * wet;
+      m.mat.metalness = (isRunoff ? 0.0 : 0.05) + (isRunoff ? 0.05 : 0.28) * wet;
+      m.mat.color.copy(m.color).multiplyScalar(1 - (isRunoff ? 0.22 : 0.34) * wet);
+      m.mat.envMapIntensity = 0.6 + 1.3 * wet;
+    }
   }
 
   dispose(scene: THREE.Scene): void {

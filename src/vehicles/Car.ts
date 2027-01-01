@@ -145,6 +145,10 @@ export class Car {
   handbrakeOn = false;
   /** Extra brake torque fraction per wheel from stability control (0..1) */
   escBrake: [number, number, number, number] = [0, 0, 0, 0];
+  /** Surface conditions from the weather (neutral = dry, full grip). Set by DriveSession. */
+  weather = { asphaltGrip: 1, offGrip: 1, snowGrip: 1, rollingAdd: 0 };
+  /** Tyre wear grip multiplier (1 = new tyre, lower = worn). Set by DriveSession. */
+  wearGrip = 1;
 
   private readonly _pos = new Vector3();
   private readonly _quat = new Quaternion();
@@ -516,12 +520,16 @@ export class Car {
       const surface = w.surface;
       const staticLoad = w.isFront ? this.staticFrontLoad : this.staticRearLoad;
       const loadNorm = w.fz / staticLoad;
-      let mu = tires.baseGrip * this.gripMul * surface.grip * (1 - tires.loadSensitivity * (loadNorm - 1));
+      const cond = this.weather;
+      const weatherGrip =
+        surface.id === 'asphalt' ? cond.asphaltGrip : surface.id === 'snow' ? cond.snowGrip : surface.id === 'grass' || surface.id === 'sand' ? cond.offGrip : 1;
+      let mu = tires.baseGrip * this.gripMul * surface.grip * weatherGrip * this.wearGrip * (1 - tires.loadSensitivity * (loadNorm - 1));
       mu = clamp(mu, 0.15, 2.4);
       w.peak = mu * w.fz;
 
-      // Rolling resistance opposes wheel travel
-      w.rollRes = surface.rollingResistance * w.fz * clamp(w.vLong / 0.5, -1, 1);
+      // Rolling resistance opposes wheel travel (standing water and slush add to it)
+      const rollRes = surface.rollingResistance + (surface.id === 'asphalt' ? cond.rollingAdd : 0);
+      w.rollRes = rollRes * w.fz * clamp(w.vLong / 0.5, -1, 1);
 
       // Lateral force (the longitudinal part is resolved with the wheel speed below)
       w.fyRaw = -magicFormula(Math.tan(w.slipAngle), tires.latB, tires.latC, w.peak, tires.latE);

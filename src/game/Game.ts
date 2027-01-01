@@ -13,6 +13,7 @@ import type { CarModelOptions } from '../vehicles/CarModel';
 import type { CarSetup, RimStyle } from '../vehicles/CarConfig';
 import { CIRCUITS, getCircuitDef } from '../tracks/circuits';
 import { ENDLESS_MODES, getEndlessDef, isEndlessId } from '../tracks/endlessModes';
+import { isWeatherId, type WeatherId } from '../systems/Weather';
 
 export { isEndlessId };
 
@@ -66,6 +67,7 @@ export class Game {
     const custom = this.store.get(cfg.id);
     this.drive = new DriveSession(this.renderer);
     this.drive.init(cfg, this.modelOptions(custom), custom.setup, this.store.state.circuitId);
+    this.drive.setWeather(this.store.state.weather, true);
     // Restore the saved endless mode (the init above always starts on the saved circuit)
     if (this.store.state.playMode === 'endless') {
       this.drive.setEndless(this.store.state.endlessModeId);
@@ -84,6 +86,7 @@ export class Game {
       setAutoRotate: (on) => this.setGarageAutoRotate(on),
       selectCircuit: (id) => this.selectCircuit(id),
       selectEndless: (id) => this.selectEndless(id),
+      setWeather: (id) => this.setWeather(id),
       drive: () => this.closeGarage(),
     };
     this.garageUI = new GarageUI(this.garageRoot, this.store, handlers);
@@ -155,6 +158,7 @@ export class Game {
     } else {
       this.drive.setCircuit(this.store.state.circuitId);
     }
+    this.drive.setWeather(this.store.state.weather, true);
     this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
     this.drive.cameraMode = 0;
   }
@@ -176,6 +180,15 @@ export class Game {
     this.store.state.endlessModeId = def.id;
     this.store.save();
     this.drive.setEndless(def.id);
+    this.garageUI.refresh();
+  }
+
+  /** Select the weather (saved; endless modes change it on their own while driving). */
+  setWeather(id: string): void {
+    if (!isWeatherId(id)) return;
+    this.store.state.weather = id as WeatherId;
+    this.store.save();
+    this.drive.setWeather(id, true);
     this.garageUI.refresh();
   }
 
