@@ -943,6 +943,8 @@ export class DriveSession {
         shifting: this.car.drivetrain.shiftTimer > 0,
         surface: this.car.wheels[0].surface.id,
         theme,
+        carId: this.cfg.id,
+        limiter: this.car.drivetrain.limiter,
       });
     }
 

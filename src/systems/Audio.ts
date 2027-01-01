@@ -1,8 +1,8 @@
 /**
  * Browser-synthesised car and environment audio (Web Audio API, no sample files).
  *
- *  - Engine: three detuned oscillators (saw / square / octave saw) through a low-pass filter;
- *    pitch follows rpm, brightness and gain follow throttle + rpm.
+ *  - Engine: per-car voice from EngineAudio.ts (firing order from rpm and cylinder count, harmonic
+ *    mix, drive, filter, induction / turbo whistle, overrun crackle and backfire).
  *  - Tyre squeal: band-passed noise driven by wheel slip.
  *  - Wind: low-passed noise driven by speed.
  *  - Impacts and gear shifts: short one-shot envelopes.
@@ -11,6 +11,9 @@
  * The AudioContext is only created on a user gesture (resumeAudio) and the whole graph is muted
  * through one master gain, so volume and mute changes are instant and click-free.
  */
+
+import { EngineSynth, engineVoiceFor } from './EngineAudio';
+import { getCarConfig } from '../vehicles/cars';
 
 export type AmbientKind = 'coast' | 'forest' | 'city' | 'wind' | 'none';
 
@@ -24,6 +27,9 @@ export interface AudioFrame {
   shifting: boolean;
   surface: string;
   theme: string;
+  /** Car id (selects the engine voice) */
+  carId: string;
+  limiter: boolean;
 }
 
 export interface AudioState {
@@ -40,6 +46,11 @@ export interface AudioState {
   samples: number;
   shifts: number;
   impacts: number;
+  /** Current engine voice (label), cylinder count and firing frequency */
+  voice: string;
+  cylinders: number;
+  firingHz: number;
+  pops: number;
 }
 
 const AMBIENT_BY_THEME: Record<string, AmbientKind> = {
@@ -63,10 +74,8 @@ export class GameAudio {
   private master!: GainNode;
 
   // Engine
-  private engOsc: OscillatorNode[] = [];
-  private engGainMix!: GainNode;
-  private engFilter!: BiquadFilterNode;
-  private engGain!: GainNode;
+  private engine: EngineSynth | null = null;
+  private engineCarId = '';
 
   // Noise-driven layers
   private noiseBuf!: AudioBuffer;
@@ -132,6 +141,9 @@ export class GameAudio {
     } catch {
       // ignore
     }
+    this.engine?.dispose();
+    this.engine = null;
+    this.engineCarId = '';
     this.ctx = null;
     this.ambNodes = null;
     this.ambKind = null;
@@ -161,34 +173,6 @@ export class GameAudio {
     this.master = ctx.createGain();
     this.master.gain.value = this.targetMaster();
     this.master.connect(ctx.destination);
-
-    // ---- Engine: three oscillators into a resonant-ish low-pass ----
-    this.engFilter = ctx.createBiquadFilter();
-    this.engFilter.type = 'lowpass';
-    this.engFilter.frequency.value = 600;
-    this.engFilter.Q.value = 0.9;
-    this.engGain = ctx.createGain();
-    this.engGain.gain.value = 0;
-    this.engGainMix = ctx.createGain();
-    this.engGainMix.gain.value = 1;
-    const specs: Array<[OscillatorType, number, number]> = [
-      ['sawtooth', 1, 0.5],
-      ['square', 0.5, 0.32],
-      ['sawtooth', 2.01, 0.16],
-      ['triangle', 0.25, 0.45],
-    ];
-    for (const [type, mult, g] of specs) {
-      const o = ctx.createOscillator();
-      o.type = type;
-      o.frequency.value = 40 * mult;
-      const og = ctx.createGain();
-      og.gain.value = g;
-      o.connect(og).connect(this.engGainMix);
-      o.start();
-      this.engOsc.push(o);
-      (o as OscillatorNode & { _mult?: number })._mult = mult;
-    }
-    this.engGainMix.connect(this.engFilter).connect(this.engGain).connect(this.master);
 
     // ---- Shared 2 s white-noise loop ----
     const len = Math.floor(ctx.sampleRate * 2);
@@ -337,22 +321,27 @@ export class GameAudio {
     const now = ctx.currentTime;
     const on = this.active ? 1 : 0;
 
-    // ---- Engine ----
-    const rpmN = Math.max(0, Math.min(1.3, (s.rpm - 700) / Math.max(1, s.redline - 700)));
-    // 4-stroke 4-cylinder firing frequency at the crank is rpm/30; add half order for body
-    const f = s.rpm / 30;
-    for (const o of this.engOsc) {
-      const mult = (o as OscillatorNode & { _mult?: number })._mult ?? 1;
-      o.frequency.setTargetAtTime(Math.max(8, f * mult), now, 0.025);
+    // ---- Engine (per-car voice: rebuild the synth when the car changes) ----
+    if (!this.engine || this.engineCarId !== s.carId) {
+      this.engine?.dispose();
+      const cfg = getCarConfig(s.carId);
+      this.engine = new EngineSynth(ctx, this.master, engineVoiceFor(cfg), this.noiseBuf);
+      this.engineCarId = s.carId;
     }
-    const thr = Math.max(0, Math.min(1, s.throttle));
-    const shiftCut = s.shifting ? 0.35 : 1;
-    const cutoff = 180 + rpmN * 900 + thr * 1500;
-    this.engFilter.frequency.setTargetAtTime(cutoff, now, 0.04);
-    // Load: louder with throttle and rpm, softer on idle
-    const engTarget = on * shiftCut * (0.035 + thr * 0.075 + rpmN * 0.045 + thr * rpmN * 0.035);
-    this.engGain.gain.setTargetAtTime(engTarget, now, 0.05);
-    this.lastEngine = engTarget;
+    {
+      const cfg = getCarConfig(s.carId);
+      this.engine.update(now, step, {
+        rpm: s.rpm,
+        redline: s.redline,
+        torqueCurve: cfg.engine.torqueCurve,
+        throttle: s.throttle,
+        shifting: s.shifting,
+        limiter: s.limiter,
+        speed: s.speed,
+        active: this.active,
+      });
+      this.lastEngine = this.engine.level;
+    }
 
     // ---- Tyre squeal ----
     const surfSq = s.surface === 'asphalt' ? 1 : s.surface === 'snow' ? 0.35 : 0.2;
@@ -520,6 +509,10 @@ export class GameAudio {
       samples: this.samples,
       shifts: this.shiftCount,
       impacts: this.impactCount,
+      voice: this.engine ? this.engine.voice.label : '',
+      cylinders: this.engine ? this.engine.voice.cylinders : 0,
+      firingHz: this.engine ? +this.engine.firing.toFixed(1) : 0,
+      pops: this.engine ? this.engine.pops : 0,
     };
   }
 }
