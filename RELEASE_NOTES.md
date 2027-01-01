@@ -204,3 +204,14 @@ Full numbers: `docs/CHECKLIST.md` Phase 15. Short summary: `README.md` Phase 15.
   wipers laid on the windscreen, side skirts tucked.
 - Race harness re-run: solo Coast expert 54.15 / 54.36 s; difficulty spread 8.3 %; penalty test
   2 penalties @ 23.41 s; Coast 2-lap race winner R. VEGA, player P6; qualifying order unchanged.
+
+## Stage 2c - Floating parts pass 1
+
+- Glass seals are 8 mm and flush inside the cut; A/C pillars 32-40 cm, B pillar 13 cm.
+- Shallow rounded nose/tail caps with full-width ends (no beak).
+- Wheel arches cut with the centre test under a thicker lip (no black notches); smaller wells.
+- Front splitter is a thin lip under the nose; slab bumper cover removed (part id kept).
+- Tail lamps pulled inboard and flush, diffuser tucked under the floor, rear bumper strip flush.
+- Wing: thicker aerofoil, slim pylons rooted in the deck, no T foot.
+- Civilian bumpers and lamps pulled into the body.
+- Re-shot: six garage sets (36 shots), coast set (17 shots), 0 page errors.
