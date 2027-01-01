@@ -1,7 +1,27 @@
 # Velocity feature checklist
 
 Status values: **Done**, **Partial**, **Not started**.
-Last updated: end of the Phase 5 turn (endless modes).
+Last updated: end of the Phase 7 turn (weather, day/night, visuals, audio, damage, settings).
+
+## 12. Phase 6–7 deliverable (weather, day/night, visuals, audio, damage, settings)
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Weather: clear, partly cloudy, overcast, light rain, heavy rain, fog, snow | Done | `src/systems/Weather.ts` (7 weather definitions, 7 s cross-blend). Visible: rain streaks, snowflakes, splashes on the road, fog colour / density, darker cloud cover, wet-looking road (roughness / colour), sky cloud shader |
+| Weather physics: lower grip, longer braking, reduced visibility, measurable | Done | `Car.weather` grip multipliers per surface plus wet rolling resistance; fog far/near scaled by `fogScale`. Braking 100→0 km/h on asphalt: 34.93 m clear → 53.88 m snow (+54 %); lateral grip 1.43 g → 1.23 g. Table below |
+| Weather selectable before a drive; changes on its own in endless modes | Done | 7 chips in the garage (`g.setWeather`), saved in `velocity.garage.v1`; endless modes start at the saved weather and pick a new one by random walk after ~50 s, then every 45–85 s (`nextAutoWeather`). Telemetry exposes `weather` |
+| Day/night: controllable time, moving sun, changing sky, fixed or slow cycle | Done | `src/systems/TimeOfDay.ts` (`sunAt`): sun direction, sun / hemisphere intensity and colour, sky top / horizon, fog, exposure all follow the hour. Clock slider (0–23.75 h) + Fixed / Slow cycle (24 h in 12 min) in the garage; saved. Telemetry exposes `time` |
+| Night playable: volumetric-ish headlight cones, brake lights, street lamps on Urban | Done | Headlights on from dusk to dawn and in heavy weather (visible light cones, additive `ConeGeometry` beams, real SpotLights); brake light emissive rises when braking; Urban lamps, pools, lit windows and neon scale with the night level; endless roads have lamp bulbs too. Night level 1 at 23:00, sun 0.31, headlights 1, lamps 1, exposure 0.99 |
+| Visual upgrade: clouds, road / terrain / paint materials, stable shadows, contact shadows | Done | Sky shader clouds + stars, 512 px procedural asphalt texture (aggregate, patches, tar seams, wheel tracks; same texture on endless roads), clearer clearcoat paint, soft contact-shadow blob under the car, shadow target snapped to the shadow-map texel grid. Terrain: theme vertex colours only (no detail map) — Partial on "better terrain materials" |
+| Tyre smoke / dust, brake and tyre marks, barrier sparks, rain splash | Done | `src/fx/Effects.ts`: pooled smoke / dust / snow-spray particles from wheel slip on asphalt, grass, sand and snow; skid and brake marks (ring buffer of quads on the asphalt); sparks from the solver contact point while scraping a wall; rain splashes in `WeatherFx`. Counters in telemetry (`fx`, `weatherFx`) |
+| Draw call / triangle budget kept; before and after numbers | Done | +4 draw calls and +2 triangles per frame (smoke points, spark points, skid mesh, contact shadow). Coast 131 → 135 calls, 72,846 → 72,300 triangles; other circuits +4 calls / +2 triangles. Table below |
+| Audio synthesised in the browser (engine, tyres, wind, impacts, shifts, ambient), volume + mute, no audio files | Done | `src/systems/Audio.ts`, Web Audio only: 4-oscillator engine (pitch from rpm, load from throttle), band-passed squeal from wheel slip, low-passed wind from speed, impact thump, gear-shift clunk, ambient bed per environment (coast surf, forest birds, city hum, alpine / desert wind). Volume slider (0–100 %) and Mute in the garage; garage mutes everything; AudioContext starts on the first key press or click. No audio assets: nothing added to the download except code |
+| Damage: visual damage (dents, cracked glass, broken light), meter, slight performance effect | Done | `src/systems/Damage.ts` (`VehicleCondition`): damage from impacts (sudden speed loss); grip −10 % and power −14 % at 100 % damage. Visuals in `CarModel.setDamage`: shell dents at three spots, cracked windscreen overlay from 30 %, headlights fade from 65 %. HUD line shows `DMG %`. Forgiving: a wall hit at 82 km/h adds ~8–10 % |
+| Tyre wear builds over a run, slowly reduces grip, shown in HUD | Done | Wear from distance (22e-6 / m → ~11 % per 5 km) and sliding; grip −14 % at 100 % wear; one combined value for all tyres; HUD shows `TYRE %`; resets on new circuit / endless mode / car |
+| Settings: Low / Medium / High / Ultra presets that really change rendering, weather, time of day, volume, saved | Done | `src/systems/Graphics.ts`: pixel ratio, sun shadows on / off, shadow map 512 / 1024 / 2048 / 4096, shadow frustum 80 / 92 / 110 / 130 m, particle budget 0.3 / 0.6 / 1.0 / 1.0 (rain 480 → 1600, splashes 60 → 200), visibility ×0.45 / 0.75 / 1.0 / 1.1, CSS vignette 0 / 0 / 0.55 / 0.85. All saved in `velocity.garage.v1` and restored on reload. Table below |
+| Constraints: no AI opponents, no full main menu | Done | Not built, as required (Phases 8 and 9) |
+| Six cars, five circuits, three endless modes, garage, lap timing, saves not broken | Done | Typecheck and production build pass; weather / day-night telemetry and regressions checked in the browser; car physics unchanged for neutral weather (`NEUTRAL_WEATHER`, `wearGrip = 1`) |
+| `docs/CHECKLIST.md`, `README.md` updated; production build passes | Done | `npm run build` passes (only the known Rapier chunk-size warning) |
 
 ## 11. Phase 5 deliverable (endless modes)
 
@@ -111,14 +131,14 @@ Last updated: end of the Phase 5 turn (endless modes).
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Weather types and rain/snow particles | Not started | |
-| Day/night cycle and headlights | Partial | Night theme on the Urban circuit with two working SpotLight headlights; no time-of-day cycle |
-| PBR materials, directional sun, soft shadows, ACES tone mapping, sky gradient, fog | Done | Shadow frustum follows the car; environment reflections from `RoomEnvironment` |
-| SSAO, bloom, reflections on wet road/water, cascaded shadows | Not started | |
-| Environment detail with LOD and instancing | Partial | All repeated scenery is instanced; no LODs |
-| Particles (smoke, dust, spray, sparks) | Not started | |
+| Weather types and rain/snow particles | Done | 7 weather types with rain streaks, snowflakes, road splashes, fog, cloud cover, wet road look and real grip / braking / visibility effects; selectable in the garage, auto-changing in endless modes |
+| Day/night cycle and headlights | Done | Controllable clock with fixed or slow cycle, moving sun, sky / fog / exposure palettes, headlight cones + beams, brake lights, lamps / pools / lit windows / neon by night level |
+| PBR materials, directional sun, soft shadows, ACES tone mapping, sky gradient, fog | Done | 512 px procedural asphalt texture, clearer clearcoat paint, contact-shadow blob under the car, shadow texel snapping; environment reflections from `RoomEnvironment`; procedural clouds and stars in the sky shader |
+| SSAO, bloom, reflections on wet road/water, cascaded shadows | Not started | Wet road is a material change only (no planar / SSR reflections); no SSAO, bloom or cascaded shadow maps |
+| Environment detail with LOD and instancing | Partial | All repeated scenery is instanced; no LODs. Terrain still uses theme vertex colours (no detail texture) |
+| Particles (smoke, dust, spray, sparks) | Done | Tyre smoke, grass / sand dust, snow spray, barrier sparks, rain splashes; pooled points with per-particle colour, size and alpha; particle budget per graphics preset |
 | Cameras: chase, close chase, cockpit, hood, bumper | Partial | Far chase, close chase, cockpit, hood and a circuit overview work (`C` cycles); no bumper camera |
-| Audio | Not started | |
+| Audio | Done | Web Audio synthesis: engine (rpm / throttle), tyre squeal, wind, impacts, gear shifts, ambient bed per environment; volume + mute |
 
 ## 6. AI, modes, UI
 
@@ -126,16 +146,16 @@ Last updated: end of the Phase 5 turn (endless modes).
 | --- | --- | --- |
 | AI opponents | Not started | |
 | Practice, Time Trial, Race modes | Partial | Free drive with lap timing on the five circuits; three endless modes (Highway, Mountain, Scenic) reached from the garage |
-| Premium UI, menus, track/car select, garage, pause, results, settings, rebinding, gamepad | Partial | Garage overlay and in-race HUD are done. Menus, pause, results, settings, rebinding and gamepad are not started |
-| Every button works | Done | All garage buttons, cards, sliders and toggles were clicked in the browser test and changed the state |
+| Premium UI, menus, track/car select, garage, pause, results, settings, rebinding, gamepad | Partial | Garage overlay, in-race HUD, weather / time-of-day pickers and graphics / audio settings are done. Full main menu, pause, results, rebinding and gamepad are not started |
+| Every button works | Done | All garage buttons, cards, sliders and toggles were clicked in the browser test and changed the state (including the new preset, volume and mute controls) |
 
 ## 7. Performance and saves
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Performance presets, render scale, performance overlay | Not started | |
+| Performance presets, render scale, performance overlay | Partial | Low / Medium / High / Ultra presets change pixel ratio, shadows, shadow map size, shadow distance, particle counts, visibility and vignette, and are saved. No live FPS overlay and no manual render-scale slider |
 | 60 FPS target on modest hardware | Not started | Not measured on real hardware. The cloud test browser uses software rendering |
-| Local saves (settings, cars, best laps, records) | Partial | Garage state incl. selected circuit, play mode and endless mode (`velocity.garage.v1`), best lap per circuit (`velocity.best.<id>`) and best endless run per mode (`velocity.endless.<id>`) saved in `localStorage` |
+| Local saves (settings, cars, best laps, records) | Partial | Garage state incl. selected circuit, play mode, endless mode, weather, time of day / cycle, graphics preset, audio volume / mute (`velocity.garage.v1`), best lap per circuit (`velocity.best.<id>`) and best endless run per mode (`velocity.endless.<id>`) saved in `localStorage` |
 
 ## 8. Rules
 
@@ -462,6 +482,114 @@ numbers are.
 7. Highway could not be driven cleanly with a short look-ahead at 280 km/h. The chunk budget was
    raised to 700 m ahead with 100 m chunks (10 live), so the car can see the next sweeper.
 
+## Phase 6–7 tests (weather, day/night, visuals, audio, damage, settings)
+
+### Braking and grip per weather (Sovereign GT, 100→0 km/h on flat asphalt, `carTests.brakeTest` / `gripProbe`)
+
+| Weather | Braking distance | Time | Avg decel | Peak lateral g | Fog far (coast) | Fog near |
+| --- | --- | --- | --- | --- | --- | --- |
+| Clear | 34.93 m | 2.48 s | 1.14 g | 1.43 g | 1500 m | 260 m |
+| Partly cloudy | 34.93 m | 2.48 s | 1.14 g | 1.43 g | 1500 m | 260 m |
+| Overcast | 35.88 m | 2.55 s | 1.11 g | 1.40 g | — | — |
+| Fog | 37.80 m | 2.68 s | 1.05 g | 1.36 g | 330 m | 57 m |
+| Light rain | 41.08 m | 2.92 s | 0.97 g | 1.32 g | 1140 m | 146 m |
+| Heavy rain | 48.23 m | 3.43 s | 0.82 g | 1.26 g | 840 m | 146 m |
+| Snow | 53.88 m | 3.84 s | 0.73 g | 1.23 g | 900 m | 146 m |
+
+Snow braking is 54 % longer than clear and lateral grip drops 14 %; heavy rain is 38 % longer.
+Fog visibility (camera far/near at 1.5 m eye height) drops to 330 / 57 m against 1500 / 260 m in clear air.
+
+### Day / night telemetry (Coast, clear)
+
+| Time | Night level | Sun intensity | Headlights | Lamps | Cone opacity | Exposure |
+| --- | --- | --- | --- | --- | --- | --- |
+| 23:00 | 1 | 0.31 | 1 | 1 | 0.052 | 0.99 |
+| 12:00 | 0 | 2.96 | 0 | 0 | — | — |
+| 18:12 (dusk) | — | sky top `#1a2143` | — | — | — | — |
+| Slow cycle, 30 s wall time | clock advanced 10:00 → 11:00 (24 h in 12 min) | | | | | |
+
+Screenshots reviewed: night coast (stars, headlight cones, red brake lights), dusk (orange sky), night
+Urban (lamps, lit windows, cones), day Urban (day sky, lamps off). No page errors.
+
+### Draw calls and triangles before / after the visual pass (clear, 11:00, grid, includes shadow pass)
+
+| Scene | Phase 4 (before) | After visual pass | Change |
+| --- | --- | --- | --- |
+| Pacific Coastal Highway | 131 calls / 72,846 tris | 135 / 72,300 | +4 / −546 |
+| Alpine Mountain Pass | 84 / 70,692 | 88 / 70,694 | +4 / +2 |
+| Forest Technical Circuit | 82 / 89,830 | 86 / 89,832 | +4 / +2 |
+| Desert Canyon Sprint | 79 / 66,030 | 83 / 66,032 | +4 / +2 |
+| Urban Night Circuit | 80 / 68,762 | 84 / 68,764 | +4 / +2 |
+| Endless Scenic (clear) | — | 148 / 30,714 | — |
+
+The +4 calls are the two particle point clouds (smoke / sparks), the skid-mark mesh and the contact
+shadow plane; the triangle count is essentially unchanged. Heavy rain at High: 141 calls / 72,356 tris.
+
+### Effects in the browser test
+
+| Check | Result |
+| --- | --- |
+| Tyre smoke and skid marks (handbrake slide, 45 km/h) | 82 smoke particles active, 97 skid quads written, smoke cloud visible round the rear wheels, dark marks under the car |
+| Barrier sparks (scraping the left barrier) | 12 → 120 spark particles while in contact, placed at the solver contact point on the barrier, visible as white-yellow dots; 1 audio impact counted per hard hit |
+| Rain / snow / splash (heavy rain, High preset) | 1600 rain streaks, 200 splashes; snow weather uses the flake pool (see weather telemetry) |
+| Skid / smoke budget | fixed pools: 260 smoke, 120 sparks, 520 skid quads (ring buffer) |
+
+### Audio state (headless Chromium, software audio; `drive.getAudioState()`)
+
+| Check | Result |
+| --- | --- |
+| Start | AudioContext stays `none` until the first key press / click (`resumeAudio`) → `running` with ambience only after the first frame |
+| Engine vs throttle | 0.036 at idle / no throttle → 0.151 at ~47 km/h under throttle (rpm 3,992) |
+| Wind vs speed | 0 at standstill → 0.028 at 47 km/h |
+| Tyre squeal | 0.45 while sliding with the handbrake at 47 km/h (asphalt) |
+| Gear shifts | 1 shift clunk counted for 1→2, 2 for 1→2→1 during the slide test |
+| Impacts | 1 impact counted on the wall hit at 24–45 km/h |
+| Ambient per environment | coast `0.12–0.15` (surf swell), city `0.085` (endless Traffic / Urban), forest birds / alpine wind themed by circuit / endless mode |
+| Volume and mute | volume 0.7 mute → master gain 0; unmute at 0.4 → master 0.399; garage open → active false, master → 0; close garage → master back to 0.4 |
+| Download size | no audio files; synthesis code only (`src/systems/Audio.ts`, ~18 KB source) |
+
+### Damage and tyre wear
+
+| Check | Result |
+| --- | --- |
+| Clean 8 s drive, up to 82 km/h | Tyre wear 0.37 % (0.0037), damage 0 % |
+| Wall hit at 82 km/h | Damage 8 % at the hit, 10 % after scrubbing; grip ×0.989, power ×0.986 |
+| HUD | `11:00 · CLEAR · DMG 62% · TYRE 1%` (damage forced to 62 % for the visual check; real single hits add 8–10 %) |
+| Visuals | Cracked windscreen overlay visible from 30 % damage, shell dents at three spots, headlights fade from 65 % (screenshot reviewed at 62 %) |
+| Grip vs wear (`gripProbe`, Sovereign GT) | New 1.43 g → 50 % wear (grip ×0.93) 1.37 g → 100 % wear (grip ×0.86) 1.33 g; ≈34 % damage-equivalent (×0.90) 1.35 g |
+| Braking vs wear (`brakeTest`, 100→0 km/h) | New 34.93 m / 2.48 s / 1.14 g → 100 % wear 40.44 m / 2.87 s / 0.98 g (+16 %) |
+| Reset behaviour | Condition resets on new circuit, new endless mode or car change; not on `R` reset |
+
+### Graphics presets (Coast, heavy rain, after the visual pass)
+
+| Preset | Pixel ratio | Shadow map | Shadow frustum | Rain / splashes | Fog near / far | Vignette | Draw calls | Triangles | Canvas (1028×693 viewport) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Low | 0.7 | off | 80 m | 480 / 60 | 66 / 378 m | 0 | 125 | 53,584 | 719×485 |
+| Medium | 1.0 | 1024 | 92 m | 960 / 120 | 109 / 630 m | 0 | 141 | 72,356 | 1028×693 |
+| High | 1.5 | 2048 | 110 m | 1600 / 200 | 146 / 840 m | 0.55 | 141 | 72,356 | 1028×693 |
+| Ultra | 2.0 | 4096 | 130 m | 1600 / 200 | 146 / 924 m | 0.85 | 141 | 72,356 | 1028×693 |
+
+Pixel ratio is capped by the device pixel ratio; the test browser reports 1, so High and Ultra use
+1.0 there (1.5 / 2.0 on HiDPI screens). Frame time in this software-rendered browser was 1.4–3.2 ms
+per render call with no reliable ordering, so no frame-rate claim is made; the table lists the real
+renderer state, draw calls and triangles.
+
+### Settings saved across reload
+
+| Check | Result |
+| --- | --- |
+| Garage: click Medium / High, drag Volume to 65 %, toggle Mute | Saved `graphics: "high"`, `audioVolume: 0.65`, `audioMuted: false`; buttons, `65%` label and `Mute: off` updated |
+| Reload page | `graphics.preset = "high"`, pixel ratio 1.0, shadow map 2048 allocated, shadow frustum 110 m, particles 1.0, fog ×1.0, vignette 0.55, audio volume 0.65 / unmuted; weather, time of day and time cycle restored as before |
+| Invalid values | Graphics preset sanitised to one of the four known ids; volume clamped to 0..1; mute boolean-checked |
+
+### Skipped / rough in this phase (see also Known issues)
+
+- Terrain materials are still flat vertex colours (no detail texture) and the asphalt has no normal map.
+- No reflections on wet road / water, no SSAO, bloom or cascaded shadows; "post effects" is a CSS vignette overlay.
+- Audio is synthesised placeholder character (one engine timbre for all cars, one squeal band, no reverb / panning); needs one key press or click before it starts.
+- Damage visuals use three fixed dent spots, one windscreen overlay and dimmed headlights; damage resets with each new run.
+- Tyre wear is one combined value for all four wheels.
+
 ## Known issues and next steps
 
 1. The car models are built procedurally from a side profile. They are more detailed than the old
@@ -504,3 +632,33 @@ numbers are.
     show the modes are drivable and the numbers are comparable, but feel is not judged.
 15. Endless tests ran in the software-rendered cloud browser, so frame rate is not measured;
     the comparable numbers are step time, chunk build time, draw calls and triangles.
+16. Weather visuals are lightweight: rain is short line streaks in a camera-centred box, snow is
+    point sprites, and wheel spray in rain is the same smoke pool tinted lighter (no separate spray).
+    Rain does not splash off the car body, and there is no thunder / lightning in heavy rain.
+17. Wet roads change material roughness / colour only; there are no puddle masks or reflections.
+18. The visual pass kept the procedural look: the asphalt texture is 512 px with no normal map,
+    terrain is flat vertex colours (no detail texture), and the sky clouds are a procedural shader
+    pattern rather than a cloud layer. Contact shadow is a soft blob under the car, not SSAO.
+19. Shadow stability comes from snapping the target to the shadow-map texel grid in light space;
+    there are still no cascaded shadow maps, so Low turns sun shadows off completely (contact blob
+    stays). On HiDPI screens High / Ultra use 1.5 / 2.0 pixel ratio; on a 1x display they look the
+    same as Medium / High except for shadow map size, visibility and vignette.
+20. "Post effects" in the presets is a CSS vignette overlay (opacity 0.55 High, 0.85 Ultra), not a
+    render-pass effect. Frame time per preset could not be compared in the software-rendered test
+    browser (1.4–3.2 ms per render call, no reliable order); draw calls, triangles, particle counts,
+    shadow map size and canvas resolution are the measured differences.
+21. Audio is fully synthesised and therefore stylised: all six cars share one engine timbre (only
+    rpm and throttle change it), the squeal is a single band-passed noise layer, there is no
+    stereo panning, reverb or doppler, and the ambient beds are simple noise / oscillator layers
+    (surf swell, birds, city drone, wind). Sound starts only after the first key press or click
+    (browser autoplay rule). Ambient birds chirp on a timer; there are no other spot effects.
+22. Damage visuals are simple: three fixed inward dents in the body shell, one cracked-windscreen
+    overlay from 30 % damage and headlights that dim together from 65 % (not one side broken).
+    Damage comes only from sudden speed loss (no contact-point analysis), a heavy hit adds about
+    8–10 % and the effect caps at −10 % grip / −14 % power. Tyre wear is one shared value for all
+    four wheels (−14 % grip at 100 %); both reset when a new circuit / endless mode / car is chosen.
+23. Damage and tyre wear are shown in the HUD conditions line (DMG %, TYRE %) and are not listed in
+    the garage; there is no repair button.
+24. The garage's GRAPHICS & AUDIO block sits below Time of day; on narrow windows the left column
+    scrolls, so the presets and mute control can be below the fold. Preset buttons are compact
+    (10 px labels) to fit four options in the column.

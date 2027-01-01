@@ -1096,3 +1096,24 @@ kbd {
 .settings-block .setup-row {
   margin-bottom: 8px;
 }
+
+/* Graphics preset segmented control (4 options inside the narrow garage column) */
+#gfx-preset.seg.wide {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+  padding: 3px;
+  margin-bottom: 8px;
+}
+#gfx-preset .seg-btn {
+  padding: 6px 2px;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+#garage-gfx .seg-btn#audio-mute {
+  margin-top: 6px;
+}
+#garage-gfx + .section-label,
+.settings-block + .section-label {
+  margin-top: 10px;
+}

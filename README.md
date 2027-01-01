@@ -2,12 +2,14 @@
 
 A 3D browser racing simulator built with TypeScript, Three.js, Rapier 3D and Vite.
 
-This repository currently contains **Phase 1 to Phase 5** of the brief: the project setup, a
+This repository currently contains **Phase 1 to Phase 7** of the brief: the project setup, a
 fixed-step physics loop with interpolated rendering, six distinct cars with their own models,
 cockpits, engines, drivetrains and handling, a 3D garage with paint, wheels and setup controls,
-five circuits with full scenery, drive cameras, a HUD with lap, sector and invalid-lap timing, and
+five circuits with full scenery, drive cameras, a HUD with lap, sector and invalid-lap timing,
 three endless driving modes (Highway, Mountain, Scenic) that generate their road in streaming
-chunks.
+chunks, a weather and day/night system, a visual effects pass (sky, textures, contact shadows,
+tyre smoke, marks, sparks), synthesised Web Audio, damage and tyre wear, and saved graphics and
+audio settings. There are no AI opponents and no main menu yet (Phases 8 and 9).
 
 ## Run
 
@@ -125,6 +127,85 @@ How it works:
   name, SCORE, BEST, DISTANCE, TIME, TOP SPEED, CRASHES and RESETS (plus a `NEW BEST RUN` badge).
   The lap timer does not run and no lap is counted.
 
+## Weather and time of day
+
+Pick a weather from the **WEATHER** chips in the garage (Clear, Partly cloudy, Overcast, Light rain,
+Heavy rain, Fog, Snow); the choice is saved with the garage state. In the endless modes the weather
+starts as selected and then changes on its own: the first change comes after about 50 s, then every
+45–85 s it blends over 7 s into a new one from a random walk on the weather list. The current weather
+and clock are shown in the top right of the HUD.
+
+Each weather type changes both the look and the physics:
+
+| Weather | Asphalt grip | Braking 100→0 km/h | Peak lateral g | Fog far / near (coast) |
+| --- | --- | --- | --- | --- |
+| Clear / Partly cloudy | 1.00 | 34.93 m | 1.43 g | 1500 / 260 m |
+| Overcast | 0.97 | 35.88 m | 1.40 g | — |
+| Fog | 0.92 | 37.80 m | 1.36 g | 330 / 57 m |
+| Light rain | 0.84 | 41.08 m | 1.32 g | 1140 / 146 m |
+| Heavy rain | 0.70 | 48.23 m | 1.26 g | 840 / 146 m |
+| Snow | 0.62 | 53.88 m | 1.23 g | 900 / 146 m |
+
+(Measured with `carTests.brakeTest` / `gripProbe` on the Sovereign GT: flat asphalt, 100→0 km/h.)
+Off-road surfaces and snow get their own multipliers, and wet roads add rolling resistance. Visibility
+is the scene fog; the rain / snow particle counts also drop with the weather intensity.
+
+**Time of day.** The **TIME OF DAY** block in the garage has a clock slider and a **Fixed / Slow
+cycle** switch (the cycle runs 24 h in 12 minutes). The sun moves with the clock and the sky, fog,
+sun and hemisphere lights and exposure follow it. At night (and in heavy weather) the headlights come
+on with additive light cones and real spotlights, brake lights glow red under braking, and street
+lamps, lamp pools, lit windows and neon signs on the Urban circuit switch on with the night level.
+Night is playable: at 23:00 on the coast the sun is at 0.31, exposure 0.99 and the headlights give a
+clear cone on the road ahead.
+
+## Visual effects and audio
+
+- **Sky:** procedural gradient with drifting clouds and stars at night (one shader).
+- **Road:** 512 px procedural asphalt texture with aggregate speckle, patches, tar seams and
+  wheel-track bands, used by the circuits and the endless roads; wet weather darkens it and raises
+  its gloss.
+- **Car:** clearcoat paint with tighter clearcoat roughness, a soft contact-shadow blob under the
+  body, and damage visuals (see below). The sun shadow target is snapped to the shadow-map texel
+  grid so shadow edges stay still at speed.
+- **Tyre effects** (`src/fx/Effects.ts`): tyre smoke on asphalt, dust on grass / sand and snow spray
+  on snow from wheel slip; dark skid and brake marks on the asphalt (a 520-quad ring buffer, the
+  oldest marks are replaced); sparks flying from the barrier at the real contact point while the
+  body scrapes it. Rain adds splashes on the road.
+- **Audio** (`src/systems/Audio.ts`): all synthesised in the browser, no audio files.
+  - Engine: four oscillators (saw, square, octave saw, sub triangle) through a low-pass filter;
+    pitch from rpm, brightness and level from rpm and throttle.
+  - Tyre squeal from wheel slip (strongest on asphalt), wind noise from speed.
+  - Impacts (thump + noise burst from a sudden speed loss), a mechanical clunk on every gear change.
+  - Ambient bed per environment: coast surf swell, forest breeze with bird chirps, city hum with
+    traffic wash, alpine / desert wind.
+  - Volume slider (0–100 %) and Mute in the garage; opening the garage mutes everything. Browsers
+    need a user gesture first: press any key or click once and the sound starts.
+
+## Damage, tyre wear and graphics settings
+
+**Damage and wear** (`src/systems/Damage.ts`). Hard impacts (a sudden drop in speed) add body damage:
+a wall hit at 82 km/h adds about 8–10 %, and one light scrape adds almost nothing. Damage trims grip
+by up to 10 % and engine power by up to 14 %. Visually the shell gets dents at three spots, the
+windscreen cracks from 30 % damage and the headlights fade from 65 %. Tyre wear builds with distance
+(about 11 % per 5 km) and faster when sliding; at 100 % wear grip is 14 % lower (braking from 100 km/h
+grows from 34.9 m to 40.4 m). Both values show in the HUD conditions line (`DMG 12% · TYRE 4%`) once
+they are above zero, and both reset when you start a new circuit, endless mode or car.
+
+**Graphics presets** in the garage (Low / Medium / High / Ultra), saved with the rest of the garage
+state. Each preset changes real renderer state:
+
+| Preset | Pixel ratio | Sun shadows | Shadow map | Shadow frustum | Particles | Visibility | Vignette |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Low | 0.7 | off | — | 80 m | 30 % | ×0.45 | off |
+| Medium | 1.0 | on | 1024 | 92 m | 60 % | ×0.75 | off |
+| High | up to 1.5 | on | 2048 | 110 m | 100 % | ×1.0 | 0.55 |
+| Ultra | up to 2.0 | on | 4096 | 130 m | 100 % | ×1.1 | 0.85 |
+
+Pixel ratio is capped by the screen's device pixel ratio. Measured on the Coast circuit in heavy
+rain: Low 125 draw calls / 53,584 triangles (no shadow pass, 480 rain streaks, fog far 378 m);
+Medium 141 / 72,356 / 1024 shadow map / 960 streaks / fog far 630 m; High and Ultra 141 / 72,356
+with 2048 / 4096 shadow maps, 1600 streaks and fog far 840 / 924 m.
+
 ## Garage
 
 Press `G` (or select **DRIVE →** in the garage to go back to the circuit). The garage has:
@@ -136,9 +217,12 @@ Press `G` (or select **DRIVE →** in the garage to go back to the circuit). The
   top speed, 0–100 km/h, tyres, redline) read from the car config and the physics,
 - paint colour and wheel style / colour,
 - setup: brake bias, suspension (soft/standard/stiff), tyres (soft/medium/hard), gearbox
-  (auto/manual), ABS, TC, ESC, and reset to defaults.
+  (auto/manual), ABS, TC, ESC, and reset to defaults,
+- weather chips, a time-of-day clock slider with Fixed / Slow cycle,
+- graphics presets (Low / Medium / High / Ultra) and an audio volume slider with a mute button.
 
-Garage state is saved in `localStorage` under `velocity.garage.v1`.
+Garage state is saved in `localStorage` under `velocity.garage.v1` (including weather, time of day /
+cycle, graphics preset, audio volume and mute).
 
 ## What is in the box
 
@@ -152,10 +236,16 @@ src/
                 endlessModes.ts (endless definitions, palettes, best-run storage, road plan),
                 EndlessRoad.ts (chunk streaming, geometry, terrain, scenery, colliders)
   cameras/      ChaseCamera
+  fx/           WeatherFx (rain, snow, splashes), Effects (smoke, dust, marks, sparks),
+                Textures (procedural asphalt, contact shadow, cracks)
   systems/      LapTimer (laps, sectors, validity, best lap per circuit),
-                EndlessRun (distance, time, top speed, crashes, resets, score, best run)
+                EndlessRun (distance, time, top speed, crashes, resets, score, best run),
+                Weather (7 weather types, blending, endless random walk), TimeOfDay (sun position,
+                clock formatting), Audio (Web Audio synthesis), Damage (damage / tyre wear),
+                Graphics (Low / Medium / High / Ultra presets)
   ui/           Hud, GarageUI
-  game/         Game (orchestrator), DriveSession (drive scene, themes, headlights, cameras)
+  game/         Game (orchestrator), DriveSession (drive scene, themes, weather, time of day,
+                headlights, effects, audio, cameras)
   dev/          carTests.ts and trackTests.ts + autopilot.ts (headless tests, not in the bundle)
 docs/
   CHECKLIST.md  Spec status per brief section and test results

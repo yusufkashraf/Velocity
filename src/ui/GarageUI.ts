@@ -22,6 +22,9 @@ export interface GarageUIHandlers {
   setWeather(id: string): void;
   setTimeOfDay(hours: number): void;
   setTimeCycle(on: boolean): void;
+  setGraphics(id: string): void;
+  setAudioVolume(v: number): void;
+  setAudioMuted(m: boolean): void;
   drive(): void;
 }
 
@@ -37,6 +40,10 @@ export class GarageUI {
   private readonly camsEl: HTMLElement;
   private readonly autoBtn: HTMLButtonElement;
   private readonly driveBtn: HTMLButtonElement;
+  private readonly gfxWrapEl: HTMLElement;
+  private readonly volSlider: HTMLInputElement | null;
+  private readonly volVal: HTMLElement | null;
+  private readonly muteBtn: HTMLButtonElement | null;
 
   constructor(
     root: HTMLElement,
@@ -66,6 +73,20 @@ export class GarageUI {
             <button type="button" class="seg-btn" data-timemode="cycle">Slow cycle</button>
           </div>
         </div>
+        <div class="section-label">GRAPHICS &amp; AUDIO</div>
+        <div class="settings-block glass" id="garage-gfx">
+          <div class="seg wide" id="gfx-preset">
+            <button type="button" class="seg-btn" data-gfx="low" title="No shadows, 0.7x resolution, 30 % particles, short visibility">Low</button>
+            <button type="button" class="seg-btn" data-gfx="medium" title="1024 shadows, 1x resolution, 60 % particles">Medium</button>
+            <button type="button" class="seg-btn" data-gfx="high" title="2048 shadows, up to 1.5x resolution, full particles, vignette">High</button>
+            <button type="button" class="seg-btn" data-gfx="ultra" title="4096 shadows, 2x resolution, long visibility, stronger vignette">Ultra</button>
+          </div>
+          <div class="setup-row">
+            <div class="setup-head"><span>Volume</span><span class="setup-val" id="audio-val">70%</span></div>
+            <input class="slider" id="audio-volume" type="range" min="0" max="100" step="5" value="70" />
+          </div>
+          <button type="button" class="seg-btn" id="audio-mute">Mute: off</button>
+        </div>
         <div class="section-label">ENDLESS MODES</div>
         <div class="circuit-list" id="garage-endless"></div>
         <div class="section-label">CIRCUIT RACE</div>
@@ -84,6 +105,10 @@ export class GarageUI {
     this.camsEl = root.querySelector('#garage-cams') as HTMLElement;
     this.autoBtn = root.querySelector('#garage-auto') as HTMLButtonElement;
     this.driveBtn = root.querySelector('#garage-drive') as HTMLButtonElement;
+    this.gfxWrapEl = root.querySelector('#garage-gfx') as HTMLElement;
+    this.volSlider = root.querySelector<HTMLInputElement>('#audio-volume');
+    this.volVal = root.querySelector<HTMLElement>('#audio-val');
+    this.muteBtn = root.querySelector<HTMLButtonElement>('#audio-mute');
 
     this.autoBtn.addEventListener('click', () => this.handlers.setAutoRotate(!this.store.state.autoRotate));
     this.driveBtn.addEventListener('click', () => this.handlers.drive());
@@ -99,6 +124,18 @@ export class GarageUI {
     root.querySelectorAll<HTMLButtonElement>('#time-mode .seg-btn').forEach((b) => {
       b.addEventListener('click', () => this.handlers.setTimeCycle(b.dataset.timemode === 'cycle'));
     });
+
+    // Graphics preset and audio controls
+    root.querySelectorAll<HTMLButtonElement>('#gfx-preset .seg-btn').forEach((b) => {
+      b.addEventListener('click', () => this.handlers.setGraphics(b.dataset.gfx as string));
+    });
+    if (this.volSlider) {
+      this.volSlider.addEventListener('input', () => {
+        if (this.volVal) this.volVal.textContent = `${this.volSlider!.value}%`;
+      });
+      this.volSlider.addEventListener('change', () => this.handlers.setAudioVolume(Number(this.volSlider!.value) / 100));
+    }
+    this.muteBtn?.addEventListener('click', () => this.handlers.setAudioMuted(!this.store.state.audioMuted));
   }
 
   dispose(): void {
@@ -139,6 +176,17 @@ export class GarageUI {
     this.weatherEl.parentElement?.querySelectorAll<HTMLButtonElement>('#time-mode .seg-btn').forEach((b) => {
       b.classList.toggle('on', (b.dataset.timemode === 'cycle') === s.timeCycle);
     });
+
+    // Graphics preset + audio
+    this.gfxWrapEl.querySelectorAll<HTMLButtonElement>('#gfx-preset .seg-btn').forEach((b) => {
+      b.classList.toggle('on', b.dataset.gfx === s.graphics);
+    });
+    if (this.volSlider) this.volSlider.value = String(Math.round(s.audioVolume * 100));
+    if (this.volVal) this.volVal.textContent = `${Math.round(s.audioVolume * 100)}%`;
+    if (this.muteBtn) {
+      this.muteBtn.classList.toggle('on', s.audioMuted);
+      this.muteBtn.textContent = s.audioMuted ? 'Mute: on' : 'Mute: off';
+    }
 
     // Endless modes (with best score)
     this.endlessEl.innerHTML = ENDLESS_MODES.map((m) => {

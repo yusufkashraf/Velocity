@@ -58,6 +58,12 @@ export class WeatherFx {
   private dotTex!: THREE.Texture;
   private quality = 1; // 0..1 particle budget scale
   private time = 0;
+  private lastCounts = { rain: 0, snow: 0, splash: 0 };
+
+  /** Active droplet / flake / splash counts from the last update (for tests and telemetry). */
+  stats(): { rain: number; snow: number; splash: number } {
+    return { ...this.lastCounts };
+  }
 
   constructor() {
     this.dotTex = makeDotTexture();
@@ -154,6 +160,7 @@ export class WeatherFx {
 
     // ---------- Rain ----------
     const rainN = Math.floor(RAIN_MAX * this.quality * Math.min(1, wx.rain * 1.15));
+    this.lastCounts.rain = rainN;
     this.rainMesh.visible = rainN > 0;
     if (rainN > 0) {
       const cam = camera.position;
@@ -194,6 +201,7 @@ export class WeatherFx {
 
     // ---------- Snow ----------
     const snowN = Math.floor(SNOW_MAX * this.quality * Math.min(1, wx.snow * 1.1));
+    this.lastCounts.snow = snowN;
     this.snowMesh.visible = snowN > 0;
     if (snowN > 0) {
       const cam = camera.position;
@@ -227,6 +235,7 @@ export class WeatherFx {
     // ---------- Splashes on the road ----------
     const splashActive = wx.rain > 0.12 && wx.wetness > 0.25;
     const splashN = splashActive ? Math.floor(SPLASH_MAX * this.quality * Math.min(1, wx.rain * 1.1)) : 0;
+    this.lastCounts.splash = splashN;
     this.splashMesh.visible = splashN > 0;
     if (splashN > 0) {
       const pos = this.splashPos;

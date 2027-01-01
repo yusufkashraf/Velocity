@@ -26,6 +26,8 @@ import { WeatherFx } from '../fx/WeatherFx';
 import { Effects, type WheelFx } from '../fx/Effects';
 import { GameAudio } from '../systems/Audio';
 import { VehicleCondition } from '../systems/Damage';
+import { GRAPHICS_DEFS, type GraphicsDef } from '../systems/Graphics';
+import type { GraphicsPreset } from '../garage/GarageStore';
 import { CYCLE_HOURS_PER_SECOND, sunAt } from '../systems/TimeOfDay';
 
 export const FIXED_DT = 1 / 120;
@@ -168,6 +170,7 @@ export class DriveSession {
   private readonly condition = new VehicleCondition();
   private wallCooldown = 0;
   private shadowExtent = 55;
+  private gfxDef: GraphicsDef = GRAPHICS_DEFS.high;
   private readonly _shR = new THREE.Vector3();
   private readonly _shU = new THREE.Vector3();
   private readonly _shT = new THREE.Vector3();
@@ -953,8 +956,10 @@ export class DriveSession {
       fog.near = Math.max(this.fogNearNow, span * 0.7);
       fog.far = Math.max(this.fogFarNow, span * 3.2);
     } else {
-      fog.near = this.fogNearNow;
-      fog.far = this.fogFarNow;
+      // Graphics preset visibility multiplier (Low fades scenery in much earlier)
+      const fg = this.gfxDef.fogScale;
+      fog.near = this.fogNearNow * Math.min(1, fg);
+      fog.far = this.fogFarNow * fg;
     }
 
     if (mode <= 1) {
@@ -1101,6 +1106,50 @@ export class DriveSession {
     return this.audio.getState();
   }
 
+  /**
+   * Apply a graphics preset to the live scene: shadow map size and frustum, sun shadow on/off,
+   * particle budgets and the visibility multiplier used in render(). The renderer pixel ratio
+   * and the vignette overlay are handled by Game (it owns the renderer and the DOM).
+   */
+  setGraphics(preset: GraphicsPreset): void {
+    const g = GRAPHICS_DEFS[preset] ?? GRAPHICS_DEFS.high;
+    this.gfxDef = g;
+    this.shadowExtent = g.shadowExtent;
+    const sc = this.sun.shadow.camera;
+    sc.left = -g.shadowExtent;
+    sc.right = g.shadowExtent;
+    sc.top = g.shadowExtent;
+    sc.bottom = -g.shadowExtent;
+    sc.updateProjectionMatrix();
+    if (this.sun.shadow.mapSize.x !== g.shadowMapSize) {
+      this.sun.shadow.mapSize.set(g.shadowMapSize, g.shadowMapSize);
+      // Free the old shadow render target so it is rebuilt at the new resolution
+      this.sun.shadow.map?.dispose();
+      (this.sun.shadow as unknown as { map: unknown }).map = null;
+    }
+    this.sun.castShadow = g.shadows;
+    this.fx.setQuality(g.particles);
+    this.carFx.setQuality(Math.min(1, g.particles));
+  }
+
+  /** Live graphics state for telemetry / tests. */
+  getGraphicsState() {
+    const g = this.gfxDef;
+    const sc = this.sun.shadow.camera;
+    return {
+      preset: g.id,
+      pixelRatio: this.renderer.getPixelRatio(),
+      shadows: this.sun.castShadow,
+      shadowMapSize: this.sun.shadow.mapSize.x,
+      shadowMapLive: this.sun.shadow.map ? this.sun.shadow.map.width : 0,
+      shadowExtent: g.shadowExtent,
+      shadowCameraWidth: sc.right - sc.left,
+      particles: g.particles,
+      fogScale: g.fogScale,
+      vignette: g.vignette,
+    };
+  }
+
   isShifting(): boolean {
     return this.car.drivetrain.shiftTimer > 0;
   }
@@ -1184,6 +1233,7 @@ export class DriveSession {
       angvel: { x: a.x, y: a.y, z: a.z },
       physicsMs: this.physicsMs,
       fx: this.carFx ? this.carFx.stats() : { smoke: 0, sparks: 0, skidQuads: 0 },
+      weatherFx: this.fx ? this.fx.stats() : { rain: 0, snow: 0, splash: 0 },
       damage: this.condition.telemetry(),
       time: {
         hours: this.timeHours,

@@ -7,6 +7,7 @@ import { GarageScene, GARAGE_CAMERAS } from '../garage/GarageScene';
 import { GarageStore, type CarCustomization } from '../garage/GarageStore';
 import { getCarSpecs } from '../garage/performance';
 import { GarageUI, type GarageUIHandlers } from '../ui/GarageUI';
+import { GRAPHICS_DEFS, graphicsDef, isGraphicsPreset } from '../systems/Graphics';
 import { Hud } from '../ui/Hud';
 import { getCarConfig } from '../vehicles/cars';
 import type { CarModelOptions } from '../vehicles/CarModel';
@@ -71,6 +72,7 @@ export class Game {
     this.drive.setWeather(this.store.state.weather, true);
     this.drive.setTime(this.store.state.timeOfDay, this.store.state.timeCycle);
     this.drive.setAudioSettings(this.store.state.audioVolume, this.store.state.audioMuted);
+    this.applyGraphics();
     // Restore the saved endless mode (the init above always starts on the saved circuit)
     if (this.store.state.playMode === 'endless') {
       this.drive.setEndless(this.store.state.endlessModeId);
@@ -92,6 +94,9 @@ export class Game {
       setWeather: (id) => this.setWeather(id),
       setTimeOfDay: (h) => this.setTimeOfDay(h),
       setTimeCycle: (on) => this.setTimeCycle(on),
+      setGraphics: (id) => this.setGraphics(id),
+      setAudioVolume: (v) => this.setAudioVolume(v),
+      setAudioMuted: (m) => this.setAudioMuted(m),
       drive: () => this.closeGarage(),
     };
     this.garageUI = new GarageUI(this.garageRoot, this.store, handlers);
@@ -220,6 +225,42 @@ export class Game {
     this.store.save();
     this.drive.setTime(this.store.state.timeOfDay, on);
     this.garageUI.refresh();
+  }
+
+  /** Graphics preset (Low / Medium / High / Ultra), saved; changes renderer state immediately. */
+  setGraphics(id: string): void {
+    if (!isGraphicsPreset(id)) return;
+    this.store.state.graphics = id;
+    this.store.save();
+    this.applyGraphics();
+    this.garageUI.refresh();
+  }
+
+  /** Master audio volume 0..1, saved. */
+  setAudioVolume(v: number): void {
+    if (!isFinite(v)) return;
+    this.store.state.audioVolume = Math.max(0, Math.min(1, v));
+    this.store.save();
+    this.drive.setAudioSettings(this.store.state.audioVolume, this.store.state.audioMuted);
+    this.garageUI.refresh();
+  }
+
+  /** Mute switch, saved. */
+  setAudioMuted(m: boolean): void {
+    this.store.state.audioMuted = m;
+    this.store.save();
+    this.drive.setAudioSettings(this.store.state.audioVolume, this.store.state.audioMuted);
+    this.garageUI.refresh();
+  }
+
+  /** Push the saved graphics preset into the renderer, HUD vignette and the drive session. */
+  private applyGraphics(): void {
+    const def = graphicsDef(this.store.state.graphics);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, def.pixelRatio));
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.drive.setGraphics(def.id);
+    const v = document.querySelector<HTMLElement>('.vignette');
+    if (v) v.style.opacity = String(def.vignette);
   }
 
   private cycleCircuit(): void {
@@ -411,6 +452,7 @@ export class Game {
     return {
       ...this.drive.getTelemetry(),
       audio: this.drive.getAudioState(),
+      graphics: { ...this.drive.getGraphicsState(), presets: Object.keys(GRAPHICS_DEFS) },
       mode: this.mode,
       garage: this.getGarageState(),
     };
