@@ -281,3 +281,214 @@ export function traceAi(circuitId: string, carId: string, difficulty: Difficulty
   world.free();
   return out;
 }
+
+// ================================================================================================
+// Full race tests (RaceDirector drives the player car with an AI so a whole race runs headless)
+// ================================================================================================
+import * as THREE from 'three';
+import {
+  RaceDirector,
+  defaultGrid,
+  gridFromQualifying,
+  awardPoints,
+  POINTS,
+  type RaceModeId,
+  type RaceResultRow,
+  type GridSlot,
+} from '../systems/RaceSession';
+
+export interface RaceTestResult {
+  circuitId: string;
+  playerCarId: string;
+  raceDifficulty: DifficultyId;
+  playerDifficulty: DifficultyId;
+  laps: number;
+  grid: string[];
+  lights: Array<{ t: number; on: number }>;
+  goAt: number | null;
+  results: RaceResultRow[];
+  winner: string;
+  playerPosition: number;
+  spreadS: number;
+  dnfs: number;
+  aiResets: number;
+  aiRecoveries: number;
+  aiMistakes: number;
+  aiOffTrackS: number;
+  playerPenalties: number;
+  aiPenalties: number;
+  topKmh: number;
+  wallMs: number;
+  simSeconds: number;
+  trackInfo: { n: number; sp: number; grid: number; len: number; offLimit: number };
+  entrants: Array<{ name: string; carId: string; best: number | null; total: number | null; resets: number; recoveries: number; mistakes: number; offS: number; penalties: number }>;
+  trace?: Array<{ t: number; pos: number[]; kmh: number[]; idx: number[]; sp: number[]; ll: number[] }>;
+  dump: Array<{ name: string; lapsDone: number; lap: number; progress: number; idx: number; kmh: number; finished: boolean; lastLap: number | null; lapTimes: number[] }>;
+}
+
+export interface RaceTestOptions {
+  raceDifficulty?: DifficultyId;
+  playerDifficulty?: DifficultyId;
+  grid?: GridSlot[];
+  grip?: number;
+  seed?: number;
+  maxTime?: number;
+  fastPlayer?: boolean;
+  trace?: boolean;
+}
+
+/** Run one complete race headless: player (driven by an AI of `playerDifficulty`) + 5 AI. */
+export function runRace(circuitId: string, playerCarId: string, laps: number, opts: RaceTestOptions = {}): RaceTestResult {
+  const raceDiff = opts.raceDifficulty ?? 'normal';
+  const playerDiff = opts.playerDifficulty ?? raceDiff;
+  const def = getCircuitDef(circuitId);
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = DT;
+  const track = new Track(world, def.id);
+  const line = buildRacingLine(track);
+  const cfg = getCarConfig(playerCarId);
+  const playerCar = new Car(cfg, world);
+  playerCar.setSetup({ ...defaultSetup(cfg), transmission: 'auto' });
+  const scene = new THREE.Scene();
+  const grid = opts.grid ?? defaultGrid(playerCarId);
+  const grip = opts.grip ?? 1;
+  const director = new RaceDirector({
+    world, track, scene, line, playerCar, playerCfg: cfg, grid, mode: 'single', laps, difficulty: raceDiff,
+    surfaceOf: (h: number) => track.surfaceOf(h), gripNow: () => grip, models: false, seed: opts.seed ?? 0x51a7,
+  });
+  const playerDriver = new AiDriver(track, cfg, line, { difficulty: difficultyDef(playerDiff), skill: 1, seed: 31337 });
+  const pIdx = director.player.idx;
+  playerDriver.afterReset(pIdx);
+  playerDriver.setLaunchLane(director.player.lateral);
+  playerDriver.beginLaunch();
+  const lights: Array<{ t: number; on: number }> = [];
+  let lastOn = -1;
+  let goAt: number | null = null;
+  let simT = 0;
+  const maxTime = opts.maxTime ?? 90 + laps * 150;
+  const wall0 = performance.now();
+  const trace: Array<{ t: number; pos: number[]; kmh: number[]; idx: number[]; sp: number[]; ll: number[] }> = [];
+  let nextTrace = 0;
+  while (!director.finished && simT < maxTime) {
+    const pInput = director.state === 'countdown' ? { throttle: 0, brake: 0, steer: 0, handbrake: true, shiftUp: false, shiftDown: false, toggleAuto: false }
+      : playerDriver.control(playerCar, DT, director.neighborsOf(director.player), grip);
+    if (director.state === 'racing' && playerDriver.needsReset) {
+      const idx = playerDriver.idx;
+      const pose = track.poseAt(idx, cfg.cogHeight, line.offsets[idx]);
+      playerCar.resetPose({ x: pose.x, y: pose.y, z: pose.z } as never, { x: 0, y: Math.sin(pose.yaw / 2), z: 0, w: Math.cos(pose.yaw / 2) } as never);
+      playerDriver.afterReset(idx);
+    }
+    director.step(DT, pInput);
+    simT += DT;
+    if (opts.trace && simT >= nextTrace) {
+      nextTrace += 1;
+      trace.push({
+        t: +simT.toFixed(1),
+        pos: director.racers.map((r) => Math.round(r.progress)),
+        kmh: director.racers.map((r) => Math.round(r.speed * 3.6)),
+        idx: director.racers.map((r) => r.idx),
+        sp: director.racers.map((r) => +r.samplePos.toFixed(0)),
+        ll: director.racers.map((r) => r.lapLine),
+      });
+    }
+    if (director.state === 'countdown' && director.lightsOn !== lastOn) {
+      lights.push({ t: +simT.toFixed(2), on: director.lightsOn });
+      lastOn = director.lightsOn;
+    }
+    if (director.state === 'racing' && goAt === null) {
+      goAt = +simT.toFixed(2);
+      lights.push({ t: goAt, on: 0 });
+    }
+  }
+  const wallMs = performance.now() - wall0;
+  const results = director.results();
+  const fin = results.filter((r) => r.totalTime !== null);
+  const spreadS = fin.length > 1 ? +((fin[fin.length - 1].totalTime ?? 0) - (fin[0].totalTime ?? 0)).toFixed(3) : 0;
+  let aiResets = 0, aiRecoveries = 0, aiMistakes = 0, aiOff = 0, aiPen = 0, topKmh = 0;
+  for (const o of director.opponents) {
+    aiResets += o.driver.resets;
+    aiRecoveries += o.driver.recoveries;
+    aiMistakes += o.driver.mistakes;
+    aiOff += o.driver.offTrackTime;
+    aiPen += o.racer.penalties;
+    topKmh = Math.max(topKmh, o.racer.topSpeed);
+  }
+  const dump = [...director.racers].map((r) => {
+    const o = director.opponents.find((x) => x.racer === r);
+    const car = o ? o.car : playerCar;
+    return { name: r.name, lapsDone: r.lapsDone, lap: r.lap, progress: +r.progress.toFixed(0), idx: r.idx, kmh: Math.round(car.speedAbs * 3.6), finished: r.finished, lastLap: r.lastLap, lapTimes: r.lapTimes.map((t) => +t.toFixed(2)) };
+  });
+  const trackInfo = { n: track.sampleCount, sp: +track.spacing.toFixed(3), grid: track.gridSample, len: +track.length.toFixed(0), offLimit: +(track.halfWidth + track.kerbWidth + 0.6).toFixed(2) };
+  const out: RaceTestResult = {
+    circuitId: def.id, playerCarId: cfg.id, raceDifficulty: raceDiff, playerDifficulty: playerDiff, laps,
+    grid: grid.map((g) => g.name),
+    lights, goAt, results, winner: results[0]?.name ?? '',
+    playerPosition: results.find((r) => r.isPlayer)?.position ?? 0,
+    spreadS, dnfs: results.filter((r) => r.totalTime === null).length,
+    aiResets, aiRecoveries, aiMistakes, aiOffTrackS: +aiOff.toFixed(2), aiPenalties: aiPen,
+    playerPenalties: director.player.penalties, topKmh: Math.round(topKmh), wallMs: +wallMs.toFixed(0), simSeconds: +simT.toFixed(1),
+    entrants: results.map((rr) => {
+      const o = director.opponents.find((x) => x.racer.id === rr.id);
+      if (!o) {
+        return { name: rr.name, carId: rr.carId, best: rr.bestLap, total: rr.totalTime, resets: 0, recoveries: 0, mistakes: 0, offS: 0, penalties: rr.penalties };
+      }
+      return { name: rr.name, carId: rr.carId, best: rr.bestLap, total: rr.totalTime, resets: o.driver.resets, recoveries: o.driver.recoveries, mistakes: o.driver.mistakes, offS: +o.driver.offTrackTime.toFixed(2), penalties: rr.penalties };
+    }),
+    dump,
+    trackInfo,
+    ...(opts.trace ? { trace } : {}),
+  };
+  director.dispose();
+  playerCar.dispose(world);
+  track.dispose(scene as never);
+  world.free();
+  return out;
+}
+
+/** Track-limit penalty check: hold full throttle and don't steer; the car leaves the road. */
+export function testPenalty(circuitId = 'forest'): Record<string, unknown> {
+  const def = getCircuitDef(circuitId);
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = DT;
+  const track = new Track(world, def.id);
+  const line = buildRacingLine(track);
+  const cfg = getCarConfig('sovereign');
+  const car = new Car(cfg, world);
+  car.setSetup({ ...defaultSetup(cfg), transmission: 'auto' });
+  const scene = new THREE.Scene();
+  const director = new RaceDirector({
+    world, track, scene, line, playerCar: car, playerCfg: cfg, grid: defaultGrid('sovereign'), mode: 'single', laps: 1, difficulty: 'normal',
+    surfaceOf: (h: number) => track.surfaceOf(h), gripNow: () => 1, models: false, seed: 5,
+  });
+  let hitAt: number | null = null;
+  let simT = 0;
+  const inputs = { throttle: 1, brake: 0, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, toggleAuto: false };
+  let flash = '';
+  let maxLat = 0;
+  while (simT < 40 && director.player.penalties < 2) {
+    director.step(DT, inputs);
+    simT += DT;
+    maxLat = Math.max(maxLat, Math.abs(director.player.lateral));
+    if (hitAt === null && director.player.penalties > 0) hitAt = +simT.toFixed(2);
+    if (director.penaltyFlash) flash = director.penaltyFlash;
+  }
+  const out = { penalties: director.player.penalties, penaltyTime: director.player.penaltyTime, flash, offLimitHitAt: hitAt, seconds: +simT.toFixed(2), maxLat: +maxLat.toFixed(2), finalKmh: Math.round(car.speedAbs * 3.6), offLimit: +(track.halfWidth + track.kerbWidth + 0.6).toFixed(2), barrier: track.barrierOffset };
+  director.dispose();
+  car.dispose(world);
+  track.dispose(scene as never);
+  world.free();
+  return out;
+}
+
+/** Qualifying ordering and championship points sanity check. */
+export function testQualifyingAndPoints(playerCarId = 'sovereign'): { order: string[]; playerSlot: number; pointsAfter: Record<string, number>; order2: string[] } {
+  // Fast player (55.2 s) beats three AI, loses to two
+  const aiTimes = { ai1: 54.1, ai2: 54.9, ai3: 56.4, ai4: 57.0, ai5: 58.8 };
+  const grid = gridFromQualifying(playerCarId, 55.2, aiTimes);
+  const order = grid.map((g) => g.id);
+  const pointsAfter = awardPoints({}, order);
+  const grid2 = gridFromQualifying(playerCarId, 59.5, aiTimes);
+  return { order, playerSlot: order.indexOf('player') + 1, pointsAfter, order2: grid2.map((g) => g.id) };
+}
+
+export { POINTS, type RaceModeId };

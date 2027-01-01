@@ -125,7 +125,6 @@ export class AiDriver {
   private stuckTime = 0;
   private wrongWayTime = 0;
   private recoverTime = 0;
-  private recoverStart = 0;
   private offTime = 0;
   dbg: Record<string, number> = {};
 
@@ -139,6 +138,23 @@ export class AiDriver {
     const v = cfg.steering;
     void v;
     this.brakeDecel = 6.2;
+  }
+
+  /** Grid lane (lateral offset) held for the first seconds after the start, avoiding grid collisions. */
+  private launchLane: number | null = null;
+  private launchTime = 0;
+
+  setLaunchLane(lateral: number): void {
+    this.launchLane = lateral;
+    // Start in the grid lane right away so the first steps do not see the car in the next column
+    // as being "ahead in my lane"
+    const lim = this.line.limit[this.idx];
+    this.shift = clamp(lateral - this.line.offsets[this.idx], -lim, lim);
+  }
+
+  /** Call when the lights go out: hold the grid lane while the field fans out. */
+  beginLaunch(): void {
+    this.launchTime = 0;
   }
 
   /** Call when the driver crosses the start line: new lap form and fresh mistake budget. */
@@ -199,6 +215,7 @@ export class AiDriver {
     const latAbs = Math.abs(latNow);
 
     if (this.lapNo < 0) this.newLap(0);
+    this.launchTime += dt;
 
     // ---- Off-track bookkeeping (beyond the kerbs) ----
     const offTrack = latAbs > track.halfWidth + track.kerbWidth + 0.15;
@@ -253,49 +270,75 @@ export class AiDriver {
       if (farK < 0.012 && this.mistakeTime <= 0) this.cornerArmed = true;
     }
 
-    // ---- Traffic: pass on the side with room, lift when blocked, defend when chased ----
+    // ---- Traffic: follow, pass on a straight when there is room, defend when chased ----
     const limNow = line.limit[idx];
+    const latLimit = Math.max(0.2, limNow - 0.3);
     let shiftTarget = 0;
-    let liftTo = 1;
+    let followSpeed: number | null = null;
     const pace = this.paceNow * Math.sqrt(clamp(grip, 0.25, 1.15));
-    let blocked = false;
+    const myLat = line.offsets[idx] + this.shift;
+    let holdingLane = false;
     for (const n of neighbors) {
-      if (n.along > 0 && n.along < 26) {
-        const dLat = n.lateral - (line.offsets[idx] + this.shift);
-        if (Math.abs(dLat) < 2.5) {
-          const closing = spAbs - n.speed;
-          if (closing > -1.0 && n.along < 22) {
-            // Pick the side away from the other car, if there is road there
-            let side = dLat >= 0 ? -1 : 1; // -1 = toward smaller lateral
-            const wantLat = n.lateral + side * 2.75;
-            if (Math.abs(wantLat) > limNow - 0.25) {
-              side = -side;
-            }
-            const passLat = clamp(n.lateral + side * 2.75, -limNow + 0.25, limNow - 0.25);
-            if (Math.abs(passLat - n.lateral) >= 2.1) shiftTarget = passLat - line.offsets[idx];
-            // Do not drive through the car in front: lift if very close and still behind it
-            if (n.along < 7.5 && Math.abs(dLat) < 1.9) {
-              blocked = true;
-              const closeK = clamp(n.along / 7.5, 0, 1);
-              liftTo = Math.min(liftTo, 0.45 + 0.55 * closeK);
-              // Faster closing on a slower car: brake a little too
-              if (closing > 2.5 && n.along < 4.5) liftTo = 0.15;
+      const dLat = n.lateral - myLat;
+      // 1. A car alongside: keep a car's width of space
+      if (Math.abs(n.along) < 4.5 && Math.abs(dLat) < 2.3) {
+        const side = dLat >= 0 ? -1 : 1;
+        const want = clamp(n.lateral + side * 2.5, -latLimit, latLimit);
+        if (Math.abs(want - n.lateral) >= 1.8) {
+          shiftTarget = want - line.offsets[idx];
+          holdingLane = true;
+        }
+      }
+    }
+    // Overtaking is only attempted on a straight or a very gentle bend
+    const kNear = Math.abs(line.curvature[(idx + Math.round(12 / sp)) % N]);
+    const kFar = Math.abs(line.curvature[(idx + Math.round(28 / sp)) % N]);
+    const straightAhead = kNear < 0.05 && kFar < 0.04 && Math.abs(line.signedKappa[idx]) < 0.045;
+    for (const n of neighbors) {
+      const dLat = n.lateral - myLat;
+      if (n.along > 0.5 && n.along < 24) {
+        if (Math.abs(dLat) < 2.2) {
+          // 2. Car ahead in my lane: pass on whichever side has room (straights only)
+          const gap = n.along;
+          let passLat: number | null = null;
+          if (straightAhead && !offTrack) {
+            const order = dLat >= 0 ? [-1, 1] : [1, -1];
+            for (const side of order) {
+              const c = clamp(n.lateral + side * 2.6, -latLimit, latLimit);
+              if (Math.abs(c - n.lateral) >= 2.1) {
+                passLat = c;
+                break;
+              }
             }
           }
+          if (passLat !== null && !holdingLane) {
+            shiftTarget = passLat - line.offsets[idx];
+            holdingLane = true;
+          }
+          // 3. Follow at a safe gap: close gently, then match the speed of the car ahead
+          const safe = 7.0 + clamp((spAbs - n.speed) * 0.4, 0, 3.5);
+          const desired = Math.max(0, n.speed + clamp((gap - safe) * 0.8, -4.0, 4.5));
+          followSpeed = followSpeed === null ? desired : Math.min(followSpeed, desired);
         }
-      } else if (n.along <= 0 && n.along > -13) {
-        // Defend: a car close behind, cover the inside of the next corner
-        const dLat = n.lateral - (line.offsets[idx] + this.shift);
-        if (Math.abs(dLat) < 2.2 && this.difficulty.aggression > 0.25) {
+      } else if (n.along <= 0.5 && n.along > -12) {
+        // 4. Defend: a car close behind, cover the inside of the next corner a little
+        if (Math.abs(dLat) < 2.2 && this.difficulty.aggression > 0.25 && !holdingLane && straightAhead) {
           const turn = Math.sign(line.curvature[(idx + Math.round(16 / sp)) % N]);
-          const inside = -turn * (1.1 + 0.5 * this.difficulty.aggression);
-          const defLat = clamp(inside, -limNow + 0.25, limNow - 0.25);
-          if (shiftTarget === 0) shiftTarget = defLat - line.offsets[idx];
+          const inside = -turn * (0.9 + 0.6 * this.difficulty.aggression);
+          const defLat = clamp(inside, -latLimit, latLimit);
+          shiftTarget = defLat - line.offsets[idx];
         }
       }
     }
     if (offTrack) shiftTarget = 0;
-    const maxShiftRate = (1.4 + 0.22 * spAbs) * dt; // m per step
+    // Launch phase: hold the grid lane for the first seconds instead of diving for the line
+    if (this.launchLane !== null && this.launchTime < 3.2 && spAbs < 26) {
+      const hold = clamp(this.launchLane, -latLimit, latLimit);
+      shiftTarget = hold - line.offsets[idx];
+    } else if (this.launchTime >= 3.2 || spAbs >= 26) {
+      this.launchLane = null;
+    }
+    const maxShiftRate = (1.6 + 0.24 * spAbs) * dt; // m per step
     this.shift += clamp(shiftTarget - this.shift, -maxShiftRate, maxShiftRate);
     this.shift = clamp(this.shift, -limNow, limNow);
 
@@ -318,7 +361,6 @@ export class AiDriver {
       if (this.stuckTime > 1.15 || this.wrongWayTime > 1.3) {
         this.mode = 'recover';
         this.recoverTime = 0;
-        this.recoverStart = 0;
         this.stuckTime = 0;
         this.recoveries++;
       }
@@ -326,38 +368,32 @@ export class AiDriver {
 
     if (this.mode === 'recover') {
       this.recoverTime += dt;
-      // Phase 1: stop the car. Phase 2: reverse with opposite lock to swing the nose to the track.
-      // Phase 3: drive forward again. Give up and ask for a reset after 5 s.
-      let throttle = 0;
-      let brake = 1;
-      let steer = 0;
-      const needReverse = Math.abs(headingErr) > 0.5 || latAbs > track.halfWidth + track.kerbWidth * 0.5;
-      if (this.recoverTime < 1.0 && speed > 0.4) {
-        brake = 1;
-        steer = clamp(-headingErr * 0.6, -1, 1);
-      } else if (needReverse && this.recoverTime < 3.6) {
-        // Hold brake at a standstill: the automatic gearbox selects reverse
-        brake = 1;
-        throttle = 0;
-        steer = clamp(headingErr * 1.1, -1, 1);
-      } else if (this.recoverTime < 4.8 && Math.abs(headingErr) < 0.55 && latAbs < track.halfWidth + track.kerbWidth) {
-        throttle = 0.35;
-        brake = 0;
-        steer = clamp(-headingErr * 0.8, -1, 1);
-      } else if (this.recoverTime >= 4.8) {
-        // Still stuck: reset to the line at the nearest sample
+      const H = this.recoverTime;
+      const headOk = Math.abs(headingErr) < 0.45;
+      const latOk = latAbs < track.halfWidth + track.kerbWidth * 0.5;
+      const idle = { shiftUp: false, shiftDown: false, toggleAuto: false, handbrake: false };
+      if (headOk && latOk && speed > 1.2) {
+        // Back on the road pointing the right way: race again
+        this.mode = 'race';
+        this.stuckTime = 0;
+        this.wrongWayTime = 0;
+        this.recoverTime = 0;
+      } else if (H >= 6.0) {
+        // Still stuck after reversing and driving out: reset onto the line (counted)
         this.resets++;
         this.needsReset = true;
-        return { throttle: 0, brake: 0, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, toggleAuto: false };
+        return { throttle: 0, brake: 0, steer: 0, ...idle };
+      } else if (speed > 0.6 && H < 1.0) {
+        // Still rolling the wrong way: stop first
+        return { throttle: 0, brake: 1, steer: clamp(-headingErr * 0.6, -1, 1), ...idle };
+      } else if (!headOk && H < 4.6) {
+        // Reverse with lock to swing the nose back toward the track
+        return { throttle: 0, brake: 1, steer: clamp(headingErr * 1.15, -1, 1), ...idle };
       } else {
-        // Not reversed enough yet: keep reversing, gentle lock
-        brake = 1;
-        throttle = 0;
-        steer = clamp(headingErr * 0.7, -1, 1);
+        // Drive forward gently, steering toward the track direction and back toward the centreline
+        const towardCentre = clamp(latNow * 0.3, -0.5, 0.5);
+        return { throttle: 0.4, brake: 0, steer: clamp(-headingErr * 0.9 + towardCentre, -1, 1), ...idle };
       }
-      this.targetSpeed = 0;
-      void this.recoverStart;
-      return { throttle, brake, steer, handbrake: false, shiftUp: false, shiftDown: false, toggleAuto: false };
     }
 
     // ---- Racing: pure-pursuit steering toward the look-ahead point on the desired line ----
@@ -397,6 +433,8 @@ export class AiDriver {
       target *= 1 - clamp(runWide * 0.11, 0, 0.22);
       throttleCap = 0.7;
     }
+    // Traffic: hold the gap to the car ahead
+    if (followSpeed !== null) target = Math.min(target, followSpeed);
     this.targetSpeed = target;
     const gap = target - speed;
     let throttle = 0;
@@ -421,8 +459,7 @@ export class AiDriver {
       if (gap > 4) brake = 0;
     }
     if (runWide > 2.0) brake = Math.max(brake, 0.25);
-    throttle = Math.min(throttle * liftTo, throttleCap * liftTo);
-    if (blocked) brake = Math.max(brake, spAbs > target ? brake : 0);
+    throttle = Math.min(throttle, throttleCap);
     if (this.mistakeType === 'lift') throttle *= 0.4;
     if (this.mistakeType === 'wide' && gap > 0) throttle = Math.min(throttle, 0.7);
 
