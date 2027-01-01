@@ -488,8 +488,8 @@ export class CarModel {
     addGlassPane('sideL', geos.sideL, glass, [0, 0, 0]);
 
     // ---------- Extents and surface helpers ----------
-    const frontZ = L.minZ - 0.045;
-    const rearZ = L.maxZ + 0.04;
+    const frontZ = L.minZ - 0.004;
+    const rearZ = L.maxZ + 0.004;
     const sideXAt = (y: number): number => {
       const tt = clamp((y - body.taperStart) / Math.max(0.01, body.taperTop - body.taperStart), 0, 1);
       return (halfW - 0.02) * (1 - body.taperAmount * tt * tt);
@@ -511,20 +511,15 @@ export class CarModel {
       addBox(darkTrim, vWidth * 0.15, 0.11, 0.03, sx * vWidth * 0.28, grilleY - 0.04, frontZ + 0.03, 0, sx * 0.36, 0);
       addBox(carbon, vWidth * 0.13, 0.012, 0.022, sx * vWidth * 0.28, grilleY - 0.04, frontZ + 0.014, 0, sx * 0.36, 0);
     }
-    // splitter tucked under the nose, inside the body width
+    // thin splitter lip tucked under the nose, following the bumper line (never past it)
     {
-      const sy = 0.125;
-      const sz0 = frontZ + 0.15;
-      const sz1 = frontZ + 0.52;
-      addBox(carbon, vWidth * 0.76, 0.022, sz1 - sz0, 0, sy, (sz0 + sz1) * 0.5);
-      for (const sx of [-1, 1]) addBox(carbon, 0.018, 0.05, 0.2, sx * vWidth * 0.39, sy + 0.03, sz0 + 0.14);
+      const sy = 0.17;
+      const sz0 = frontZ + 0.2;
+      const sz1 = frontZ + 0.6;
+      addBox(carbon, vWidth * 0.7, 0.018, sz1 - sz0, 0, sy, (sz0 + sz1) * 0.5);
     }
-    // front bumper cover: low painted lip inside the nose profile (detachable)
-    registerPartGeo('frontBumper', paint, [
-      boxFrame(vWidth * 0.62, 0.1, 0.08, 0, 0.29, frontZ + 0.09),
-      boxFrame(0.07, 0.09, 0.16, vWidth * 0.34, 0.29, frontZ + 0.15, 0, 0.45, 0),
-      boxFrame(0.07, 0.09, 0.16, -vWidth * 0.34, 0.29, frontZ + 0.15, 0, -0.45, 0),
-    ], false);
+    // front bumper cover: kept as a damage part id, flush strip inside the nose surface
+    registerPartGeo('frontBumper', paint, [boxFrame(vWidth * 0.6, 0.06, 0.03, 0, 0.28, frontZ + 0.06)], false);
     // front badge and tow hook
     addCyl(darkTrim, 0.046, 0.01, 0, grilleY + 0.115, frontZ + 0.012, 'z', 18);
     addCyl(chromeMat, 0.036, 0.014, 0, grilleY + 0.115, frontZ + 0.004, 'z', 18);
@@ -565,21 +560,21 @@ export class CarModel {
 
     // ---------- Tail: wraparound lights in housings, integrated bumper, diffuser, exhausts ----------
     const tlY = clamp(topAt(rearZ - 0.35) - 0.14, 0.45, 2.2);
-    const tlZ = rearZ + 0.002;
+    const tlZ = rearZ - 0.004;
     const wrapLamp = (x: number, w: number, h: number): void => {
-      addBox(darkTrim, w + 0.05, h + 0.045, 0.07, x, tlY, rearZ - 0.03);
+      addBox(darkTrim, w + 0.05, h + 0.045, 0.06, x, tlY, rearZ - 0.035);
       addBox(this.brakeMat, w, h, 0.03, x, tlY, tlZ + 0.004);
       const sx = Math.sign(x) || 1;
-      addBox(darkTrim, 0.06, h + 0.04, 0.24, sx * (halfW - 0.024), tlY, rearZ - 0.12);
-      addBox(this.brakeMat, 0.028, h * 0.85, 0.2, sx * (halfW - 0.006), tlY, rearZ - 0.12);
+      addBox(darkTrim, 0.06, h + 0.04, 0.24, sx * (halfW - 0.072), tlY, rearZ - 0.14);
+      addBox(this.brakeMat, 0.028, h * 0.85, 0.2, sx * (halfW - 0.036), tlY, rearZ - 0.14);
     };
     if (body.taillights === 'strip') {
       addBox(darkTrim, vWidth * 0.76, 0.1, 0.06, 0, tlY, rearZ - 0.03);
       addBox(this.brakeMat, vWidth * 0.7, 0.05, 0.03, 0, tlY, tlZ + 0.004);
       for (const sx of [-1, 1]) {
         addBox(this.brakeMat, 0.05, 0.11, 0.03, sx * vWidth * 0.33, tlY, tlZ + 0.004);
-        addBox(darkTrim, 0.06, 0.14, 0.22, sx * (halfW - 0.024), tlY, rearZ - 0.11);
-        addBox(this.brakeMat, 0.028, 0.1, 0.18, sx * (halfW - 0.006), tlY, rearZ - 0.11);
+        addBox(darkTrim, 0.06, 0.14, 0.22, sx * (halfW - 0.072), tlY, rearZ - 0.13);
+        addBox(this.brakeMat, 0.028, 0.1, 0.18, sx * (halfW - 0.036), tlY, rearZ - 0.13);
       }
     } else if (body.taillights === 'bar') {
       for (const sx of [-1, 1]) wrapLamp(sx * vWidth * 0.29, 0.44, 0.07);
@@ -590,7 +585,7 @@ export class CarModel {
           addCyl(this.brakeMat, 0.078, 0.03, sx * vWidth * xd, tlY, rearZ + 0.006, 'z', 18);
         }
         addBox(darkTrim, 0.06, 0.16, 0.2, sx * (halfW - 0.026), tlY, rearZ - 0.1);
-        addBox(this.brakeMat, 0.028, 0.09, 0.16, sx * (halfW - 0.008), tlY, rearZ - 0.1);
+        addBox(this.brakeMat, 0.028, 0.09, 0.16, sx * (halfW - 0.038), tlY, rearZ - 0.12);
       }
     } else {
       for (const sx of [-1, 1]) {
@@ -599,29 +594,27 @@ export class CarModel {
           addBox(darkTrim, 0.075, 0.18, 0.05, x, tlY + 0.01, rearZ - 0.02);
           addBox(this.brakeMat, 0.058, 0.15, 0.025, x, tlY + 0.01, tlZ + 0.004);
         }
-        addBox(darkTrim, 0.06, 0.18, 0.22, sx * (halfW - 0.024), tlY, rearZ - 0.1);
-        addBox(this.brakeMat, 0.028, 0.09, 0.18, sx * (halfW - 0.006), tlY, rearZ - 0.1);
+        addBox(darkTrim, 0.06, 0.18, 0.22, sx * (halfW - 0.072), tlY, rearZ - 0.12);
+        addBox(this.brakeMat, 0.028, 0.09, 0.18, sx * (halfW - 0.036), tlY, rearZ - 0.12);
       }
     }
     // rear number-plate recess with plate
-    addBox(darkTrim, 0.44, 0.14, 0.026, 0, 0.43, rearZ - 0.014);
-    addBox(chromeMat, 0.37, 0.095, 0.014, 0, 0.43, rearZ + 0.002);
+    addBox(darkTrim, 0.44, 0.14, 0.022, 0, 0.44, rearZ - 0.035);
+    addBox(chromeMat, 0.37, 0.095, 0.012, 0, 0.44, rearZ - 0.022);
 
     // diffuser with visible fins under the rear body
     {
-      const dy = 0.13;
-      const dz0 = rearZ - 0.52;
-      const dz1 = rearZ - 0.05;
-      addBox(carbon, vWidth * 0.68, 0.05, dz1 - dz0, 0, dy + 0.04, (dz0 + dz1) * 0.5, -0.18);
+      const dy = 0.2;
+      const dz0 = rearZ - 0.62;
+      const dz1 = rearZ - 0.16;
+      addBox(carbon, vWidth * 0.66, 0.03, dz1 - dz0, 0, dy, (dz0 + dz1) * 0.5, 0.06);
       for (let k = -2; k <= 2; k++) {
-        addBox(carbon, 0.016, 0.13, dz1 - dz0, k * vWidth * 0.115, dy - 0.005, (dz0 + dz1) * 0.5, -0.18);
+        addBox(carbon, 0.016, 0.1, dz1 - dz0, k * vWidth * 0.115, dy - 0.045, (dz0 + dz1) * 0.5, 0.06);
       }
     }
     // rear bumper cover: painted lip inside the tail (detachable)
     registerPartGeo('rearBumper', paint, [
-      boxFrame(vWidth * 0.66, 0.12, 0.09, 0, 0.5, rearZ - 0.1),
-      boxFrame(0.07, 0.11, 0.2, vWidth * 0.36, 0.5, rearZ - 0.12, 0, -0.4, 0),
-      boxFrame(0.07, 0.11, 0.2, -vWidth * 0.36, 0.5, rearZ - 0.12, 0, 0.4, 0),
+      boxFrame(vWidth * 0.68, 0.07, 0.03, 0, 0.36, rearZ - 0.055),
     ], false);
     // exhaust tips cut into the rear bumper, never past the tail
     const exY = 0.26;
@@ -674,7 +667,7 @@ export class CarModel {
     if (body.wing === 'lip') {
       const lz = Math.min(rearZ - 0.2, destZ(rg[0], rearZ));
       registerPartGeo('spoiler', paint, [
-        aerofoil(vWidth * 0.7, 0.15, 0.03, -0.14, deckY + 0.045, lz),
+        aerofoil(vWidth * 0.72, 0.17, 0.06, -0.14, deckY + 0.05, lz),
         boxFrame(0.028, 0.055, 0.16, vWidth * 0.36, deckY + 0.04, lz),
         boxFrame(0.028, 0.055, 0.16, -vWidth * 0.36, deckY + 0.04, lz),
       ], true);
@@ -683,14 +676,13 @@ export class CarModel {
       const wz = rearZ - 0.4;
       const span = vWidth * 0.86;
       registerPartGeo('spoiler', carbon, [
-        aerofoil(span, 0.27, 0.055, -0.16, wy, wz),
+        aerofoil(span, 0.28, 0.07, -0.16, wy, wz),
         boxFrame(0.03, 0.15, 0.34, span * 0.5 + 0.01, wy + 0.012, wz, -0.1),
         boxFrame(0.03, 0.15, 0.34, -span * 0.5 - 0.01, wy + 0.012, wz, -0.1),
         // pylons rising out of the rear deck with a base foot
-        boxFrame(0.034, wy - deckY - 0.02, 0.13, vWidth * 0.27, (wy + deckY) * 0.5 - 0.01, wz + 0.02),
-        boxFrame(0.034, wy - deckY - 0.02, 0.13, -vWidth * 0.27, (wy + deckY) * 0.5 - 0.01, wz + 0.02),
-        boxFrame(0.1, 0.03, 0.22, vWidth * 0.27, deckY - 0.002, wz + 0.03),
-        boxFrame(0.1, 0.024, 0.22, -vWidth * 0.27, deckY + 0.012, wz + 0.03),
+        // slim pylons that start inside the deck (no gap, no T foot)
+        boxFrame(0.05, wy - deckY + 0.06, 0.16, vWidth * 0.27, (wy + deckY) * 0.5 - 0.04, wz + 0.02),
+        boxFrame(0.05, wy - deckY + 0.06, 0.16, -vWidth * 0.27, (wy + deckY) * 0.5 - 0.04, wz + 0.02),
       ], true);
     } else if (body.wing === 'bigWing') {
       const wy = rr[1] + 0.17;
@@ -700,10 +692,8 @@ export class CarModel {
         aerofoil(span, 0.34, 0.07, -0.18, wy, wz),
         boxFrame(0.034, 0.21, 0.46, span * 0.5 + 0.012, wy + 0.02, wz + 0.02, -0.1),
         boxFrame(0.034, 0.21, 0.46, -span * 0.5 - 0.012, wy + 0.02, wz + 0.02, -0.1),
-        boxFrame(0.04, wy - deckY - 0.03, 0.17, vWidth * 0.29, (wy + deckY) * 0.5 - 0.01, wz + 0.03),
-        boxFrame(0.04, wy - deckY - 0.03, 0.17, -vWidth * 0.29, (wy + deckY) * 0.5 - 0.01, wz + 0.03),
-        boxFrame(0.12, 0.03, 0.28, vWidth * 0.29, deckY - 0.002, wz + 0.04),
-        boxFrame(0.12, 0.026, 0.28, -vWidth * 0.29, deckY + 0.012, wz + 0.04),
+        boxFrame(0.055, wy - deckY + 0.06, 0.2, vWidth * 0.29, (wy + deckY) * 0.5 - 0.04, wz + 0.03),
+        boxFrame(0.055, wy - deckY + 0.06, 0.2, -vWidth * 0.29, (wy + deckY) * 0.5 - 0.04, wz + 0.03),
       ], true);
     }
 

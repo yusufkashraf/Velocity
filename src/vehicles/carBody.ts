@@ -1092,16 +1092,16 @@ export function civilianGeometry(kind: CivilianKind, paint?: number): THREE.Buff
   const frontZ = L.minZ;
   const rearZ = L.maxZ;
   // Bumpers
-  parts.push(partBox(sp.width * 0.9, 0.16, 0.09, 0, 0.42, frontZ + 0.075, trim));
-  parts.push(partBox(sp.width * 0.9, 0.15, 0.09, 0, 0.44, rearZ - 0.075, trim));
+  parts.push(partBox(sp.width * 0.84, 0.13, 0.07, 0, 0.42, frontZ + 0.14, trim));
+  parts.push(partBox(sp.width * 0.84, 0.12, 0.07, 0, 0.44, rearZ - 0.14, trim));
   // Headlights (with a dark surround), grille and number plate
   for (const sx of [-1, 1]) {
     parts.push(partBox(0.34, 0.13, 0.05, sx * sp.width * 0.33, sp.headY, frontZ - 0.005, lampF));
     parts.push(partBox(0.38, 0.17, 0.04, sx * sp.width * 0.33, sp.headY, frontZ + 0.012, trim));
-    parts.push(partBox(0.36, 0.19, 0.05, sx * sp.width * 0.35, sp.tailY, rearZ - 0.015, trim));
-    parts.push(partBox(0.3, 0.13, 0.04, sx * sp.width * 0.35, sp.tailY, rearZ + 0.004, lampR));
+    parts.push(partBox(0.36, 0.19, 0.05, sx * sp.width * 0.33, sp.tailY, rearZ - 0.04, trim));
+    parts.push(partBox(0.3, 0.13, 0.04, sx * sp.width * 0.33, sp.tailY, rearZ - 0.022, lampR));
     // side wrap of the tail lamp around the rear corner
-    parts.push(partBox(0.03, 0.1, 0.2, sx * (sp.width * 0.5 - 0.005), sp.tailY, rearZ - 0.12, lampR));
+    parts.push(partBox(0.03, 0.1, 0.18, sx * (sp.width * 0.5 - 0.045), sp.tailY, rearZ - 0.16, lampR));
   }
   parts.push(partBox(sp.width * 0.42, 0.15, 0.05, 0, sp.headY - 0.16, frontZ - 0.005, dark));
   for (let k = 0; k < 3; k++) parts.push(partBox(sp.width * 0.36, 0.018, 0.025, 0, sp.headY - 0.21 + k * 0.045, frontZ - 0.03, trim));

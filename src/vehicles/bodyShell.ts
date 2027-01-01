@@ -103,8 +103,8 @@ export function buildBodyShell(shape: CarShape): BodyShellPack {
     let p = 1;
     const dn = z - zMin;
     const dt = zMax - z;
-    if (dn < 0.26) p *= 0.9 + 0.1 * Math.sin(Math.max(0, dn / 0.26) * Math.PI * 0.5);
-    if (dt < 0.22) p *= 0.91 + 0.09 * Math.sin(Math.max(0, dt / 0.22) * Math.PI * 0.5);
+    if (dn < 0.2) p *= 0.95 + 0.05 * Math.sin(Math.max(0, dn / 0.2) * Math.PI * 0.5);
+    if (dt < 0.18) p *= 0.985 + 0.015 * Math.sin(Math.max(0, dt / 0.18) * Math.PI * 0.5);
     let flare = 0;
     for (const wz of wheels) {
       const dz = Math.abs(z - wz);
@@ -176,14 +176,14 @@ export function buildBodyShell(shape: CarShape): BodyShellPack {
     ? shape.sideWindows
     : shape.cabin.bPillar
       ? (() => {
-          const p0 = ws[0] + 0.2;
+          const p0 = ws[0] + (light ? 0.26 : 0.32);
           const pz = shape.cabin.side.z;
-          const p1 = rg[0] - 0.26;
-          return [[p0, Math.max(p0 + 0.25, Math.min(pz - 0.03, p1 - 0.2))], [Math.min(p1 - 0.25, Math.max(pz + 0.03, p0 + 0.2)), p1]] as Array<[number, number]>;
+          const p1 = rg[0] - (light ? 0.3 : 0.36);
+          return [[p0, Math.max(p0 + 0.25, Math.min(pz - 0.065, p1 - 0.2))], [Math.min(p1 - 0.25, Math.max(pz + 0.065, p0 + 0.2)), p1]] as Array<[number, number]>;
         })()
-      : [[ws[0] + 0.24, rg[0] - 0.3]];
-  const wsHole: [number, number] = [ws[0] + 0.05, rf[0] - 0.012];
-  const rgHole: [number, number] = [rr[0] + 0.05, rg[0] - 0.045];
+      : [[ws[0] + (light ? 0.28 : 0.34), rg[0] - (light ? 0.32 : 0.4)]];
+  const wsHole: [number, number] = [ws[0] + (light ? 0.07 : 0.11), rf[0] - 0.025];
+  const rgHole: [number, number] = [rr[0] + 0.06, rg[0] - 0.06];
 
   // Stations along the length, with the roofline smoothed and Catmull-Rom upsampled.
   const nSt = light ? 46 : 84;
@@ -258,19 +258,14 @@ export function buildBodyShell(shape: CarShape): BodyShellPack {
       const band = bandOf(k);
       const same = bandOf(k1) === band;
       if (band >= 2 && band <= 8) {
-        const cs: Array<[number, number, number]> = same
-          ? [rings[i][k], rings[i + 1][k], rings[i][k1], rings[i + 1][k1]]
-          : [rings[i][k], rings[i + 1][k], rings[i + 1][k]];
+        const ym = same
+          ? (rings[i][k][1] + rings[i + 1][k][1] + rings[i][k1][1] + rings[i + 1][k1][1]) * 0.25
+          : (rings[i][k][1] + rings[i + 1][k][1]) * 0.5;
         let hit = false;
         for (const wz of wheels) {
-          let inside = true;
-          for (const c of cs) {
-            const dz = c[2] - wz;
-            const dy = c[1] - R;
-            const dd = Math.sqrt(dz * dz + dy * dy);
-            if (dd < archR - 0.005) { /* inside */ } else inside = false;
-          }
-          if (inside) { hit = true; break; }
+          const dz = zmid - wz;
+          const dy = ym - R;
+          if (dz * dz + dy * dy < (archR - 0.01) * (archR - 0.01)) { hit = true; break; }
         }
         if (hit) continue;
       } else {
@@ -292,8 +287,8 @@ export function buildBodyShell(shape: CarShape): BodyShellPack {
     const yMid = (botAt(z) + topAt(z)) * 0.5;
     let prev = ringBase[ri];
     for (let c = 0; c < 2; c++) {
-      const s = c === 0 ? 0.66 : 0.34;
-      const zz = z + dir * (0.012 + 0.011 * (c + 1));
+      const s = c === 0 ? 0.82 : 0.55;
+      const zz = z + dir * (0.004 + 0.005 * (c + 1));
       const start = pos.length / 3;
       for (let k = 0; k < K; k++) {
         pos.push(base[k][0] * s, yMid + (base[k][1] - yMid) * s, zz);
@@ -307,7 +302,7 @@ export function buildBodyShell(shape: CarShape): BodyShellPack {
       prev = start;
     }
     const tip = pos.length / 3;
-    pos.push(0, yMid, z + dir * 0.04);
+    pos.push(0, yMid, z + dir * 0.02);
     uv.push(0.5, front ? 0 : 1);
     for (let k = 0; k < K; k++) {
       const k1 = (k + 1) % K;
@@ -329,13 +324,13 @@ export function buildBodyShell(shape: CarShape): BodyShellPack {
   for (const wz of wheels) {
     for (const sgn of [-1, 1] as const) {
       // Arch lip with thickness, sitting on the shell edge.
-      const lip = new THREE.TorusGeometry(archR, light ? 0.036 : 0.048, 8, light ? 14 : 26, Math.PI);
+      const lip = new THREE.TorusGeometry(archR, light ? 0.05 : 0.062, 8, light ? 14 : 28, Math.PI);
       lip.rotateY(Math.PI / 2);
       lip.translate(sgn * (sideBaseX(wz) - 0.004), R, wz);
       shellParts.push(lip);
-      const wd = new THREE.CircleGeometry(archR * 0.99, light ? 12 : 18, 0, Math.PI);
+      const wd = new THREE.CircleGeometry(archR * 0.88, light ? 12 : 18, 0, Math.PI);
       wd.rotateY(sgn * Math.PI * 0.5);
-      wd.translate(sgn * (halfW - 0.23), R, wz);
+      wd.translate(sgn * (halfW - 0.3), R, wz);
       wellParts.push(wd);
     }
   }
@@ -394,7 +389,7 @@ export function buildBodyShell(shape: CarShape): BodyShellPack {
       if (p1 - p0 < 0.08) continue;
       parts.push(gridGeo(light ? 5 : 9, 6, (u, v) => {
         const z = p0 + (p1 - p0) * v;
-        const t = 0.1 + ((u + 1) * 0.5) * 0.8;
+        const t = 0.12 + ((u + 1) * 0.5) * 0.76;
         return sidePoint(z, t, sgn, 0.034);
       }));
     }
@@ -406,21 +401,21 @@ export function buildBodyShell(shape: CarShape): BodyShellPack {
 
   // ---- Rubber seals around every opening ----
   const sealParts: THREE.BufferGeometry[] = [];
-  const sealR = light ? 0.011 : 0.012;
+  const sealR = light ? 0.007 : 0.008;
   const seg = light ? 4 : 7;
   {
     const z0 = wsHole[0], z1 = wsHole[1];
-    sealParts.push(tubeGeo([-topHalfAt(z0), topAt(z0) + 0.016, z0], [topHalfAt(z0), topAt(z0) + 0.016, z0], sealR, seg));
-    sealParts.push(tubeGeo([-topHalfAt(z1), topAt(z1) + 0.016, z1], [topHalfAt(z1), topAt(z1) + 0.016, z1], sealR, seg));
+    sealParts.push(tubeGeo([-topHalfAt(z0) - 0.01, topAt(z0) + 0.008, z0], [topHalfAt(z0) - 0.01, topAt(z0) + 0.008, z0], sealR, seg));
+    sealParts.push(tubeGeo([-topHalfAt(z1) - 0.01, topAt(z1) + 0.008, z1], [topHalfAt(z1) - 0.01, topAt(z1) + 0.008, z1], sealR, seg));
     for (const sgn of [-1, 1]) {
       for (let k = 0; k < 4; k++) {
         const za = z0 + ((z1 - z0) * k) / 4, zb = z0 + ((z1 - z0) * (k + 1)) / 4;
-        sealParts.push(tubeGeo([sgn * (topHalfAt(za) + 0.001), topAt(za) + 0.012, za], [sgn * (topHalfAt(zb) + 0.001), topAt(zb) + 0.012, zb], sealR, seg));
+        sealParts.push(tubeGeo([sgn * (topHalfAt(za) - 0.012), topAt(za) + 0.006, za], [sgn * (topHalfAt(zb) - 0.012), topAt(zb) + 0.006, zb], sealR, seg));
       }
     }
     const r0 = rgHole[0], r1 = rgHole[1];
-    sealParts.push(tubeGeo([-topHalfAt(r0), topAt(r0) + 0.016, r0], [topHalfAt(r0), topAt(r0) + 0.016, r0], sealR, seg));
-    sealParts.push(tubeGeo([-topHalfAt(r1), topAt(r1) + 0.016, r1], [topHalfAt(r1), topAt(r1) + 0.016, r1], sealR, seg));
+    sealParts.push(tubeGeo([-topHalfAt(r0) - 0.01, topAt(r0) + 0.008, r0], [topHalfAt(r0) - 0.01, topAt(r0) + 0.008, r0], sealR, seg));
+    sealParts.push(tubeGeo([-topHalfAt(r1) - 0.01, topAt(r1) + 0.008, r1], [topHalfAt(r1) - 0.01, topAt(r1) + 0.008, r1], sealR, seg));
     for (const sgn of [-1, 1]) {
       for (let k = 0; k < 4; k++) {
         const za = r0 + ((r1 - r0) * k) / 4, zb = r0 + ((r1 - r0) * (k + 1)) / 4;
@@ -433,11 +428,11 @@ export function buildBodyShell(shape: CarShape): BodyShellPack {
         for (let k = 0; k < 3; k++) {
           const za = p0 + ((p1 - p0) * k) / 3, zb = p0 + ((p1 - p0) * (k + 1)) / 3;
           sealParts.push(
-            tubeGeo(sidePoint(za, 0.04, sgn, -0.004), sidePoint(zb, 0.04, sgn, -0.004), sealR, seg),
-            tubeGeo(sidePoint(za, 0.96, sgn, -0.004), sidePoint(zb, 0.96, sgn, -0.004), sealR, seg),
+            tubeGeo(sidePoint(za, 0.045, sgn, 0.006), sidePoint(zb, 0.045, sgn, 0.006), sealR, seg),
+            tubeGeo(sidePoint(za, 0.955, sgn, 0.006), sidePoint(zb, 0.955, sgn, 0.006), sealR, seg),
           );
         }
-        for (const zdd of [p0, p1]) sealParts.push(tubeGeo(sidePoint(zdd, 0.04, sgn, -0.004), sidePoint(zdd, 0.96, sgn, -0.004), sealR, seg));
+        for (const zdd of [p0, p1]) sealParts.push(tubeGeo(sidePoint(zdd, 0.045, sgn, 0.006), sidePoint(zdd, 0.955, sgn, 0.006), sealR, seg));
       }
     }
   }
