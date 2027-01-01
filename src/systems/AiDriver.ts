@@ -149,7 +149,9 @@ export class AiDriver {
     // Start in the grid lane right away so the first steps do not see the car in the next column
     // as being "ahead in my lane"
     const lim = this.line.limit[this.idx];
-    this.shift = clamp(lateral - this.line.offsets[this.idx], -lim, lim);
+    const off = this.line.offsets[this.idx];
+    // The corridor limit is an absolute lateral bound: the shift is relative to the line
+    this.shift = clamp(lateral - off, -lim - off + 0.15, lim - off - 0.15);
   }
 
   /** Call when the lights go out: hold the grid lane while the field fans out. */
@@ -278,17 +280,25 @@ export class AiDriver {
     const pace = this.paceNow * Math.sqrt(clamp(grip, 0.25, 1.15));
     const myLat = line.offsets[idx] + this.shift;
     let holdingLane = false;
+    // 1. Cars alongside: keep a car's width of space; when two cars squeeze from both sides the
+    //    strongest constraint wins (never flip-flop between them)
+    let sideLo: number | null = null;
+    let sideHi: number | null = null;
     for (const n of neighbors) {
       const dLat = n.lateral - myLat;
-      // 1. A car alongside: keep a car's width of space
-      if (Math.abs(n.along) < 4.5 && Math.abs(dLat) < 2.3) {
-        const side = dLat >= 0 ? -1 : 1;
-        const want = clamp(n.lateral + side * 2.5, -latLimit, latLimit);
+      if (Math.abs(n.along) < 4.5 && Math.abs(dLat) < 2.6) {
+        const side = dLat >= 0 ? -1 : 1; // neighbour on my left (+dLat) -> keep to his right
+        const want = clamp(n.lateral + side * 2.6, -latLimit, latLimit);
         if (Math.abs(want - n.lateral) >= 1.8) {
-          shiftTarget = want - line.offsets[idx];
-          holdingLane = true;
+          if (side > 0) sideHi = sideHi === null ? want : Math.max(sideHi, want);
+          else sideLo = sideLo === null ? want : Math.min(sideLo, want);
         }
       }
+    }
+    if (sideHi !== null || sideLo !== null) {
+      const want = sideHi !== null && sideLo !== null ? (sideHi <= sideLo ? sideHi : (sideHi + sideLo) / 2) : (sideHi ?? sideLo)!;
+      shiftTarget = want - line.offsets[idx];
+      holdingLane = true;
     }
     // Overtaking is only attempted on a straight or a very gentle bend
     const kNear = Math.abs(line.curvature[(idx + Math.round(12 / sp)) % N]);
@@ -301,7 +311,7 @@ export class AiDriver {
           // 2. Car ahead in my lane: pass on whichever side has room (straights only)
           const gap = n.along;
           let passLat: number | null = null;
-          if (straightAhead && !offTrack) {
+          if (straightAhead && !offTrack && this.launchLane === null) {
             const order = dLat >= 0 ? [-1, 1] : [1, -1];
             for (const side of order) {
               const c = clamp(n.lateral + side * 2.6, -latLimit, latLimit);
@@ -316,7 +326,9 @@ export class AiDriver {
             holdingLane = true;
           }
           // 3. Follow at a safe gap: close gently, then match the speed of the car ahead
-          const safe = 7.0 + clamp((spAbs - n.speed) * 0.4, 0, 3.5);
+          // Safe gap scales with speed: short at a standing start (so the grid can launch
+          // together), longer at racing speed; plus room for a closing rate.
+          const safe = 4.5 + 0.22 * spAbs + clamp((spAbs - n.speed) * 0.4, 0, 3.5);
           const desired = Math.max(0, n.speed + clamp((gap - safe) * 0.8, -4.0, 4.5));
           followSpeed = followSpeed === null ? desired : Math.min(followSpeed, desired);
         }
@@ -331,16 +343,20 @@ export class AiDriver {
       }
     }
     if (offTrack) shiftTarget = 0;
-    // Launch phase: hold the grid lane for the first seconds instead of diving for the line
-    if (this.launchLane !== null && this.launchTime < 3.2 && spAbs < 26) {
+    // Launch phase: hold the grid lane for the first seconds instead of diving for the line, so
+    // the two columns do not converge on the racing line while the field is still bunched up
+    if (this.launchLane !== null && this.launchTime < 3.0) {
       const hold = clamp(this.launchLane, -latLimit, latLimit);
       shiftTarget = hold - line.offsets[idx];
-    } else if (this.launchTime >= 3.2 || spAbs >= 26) {
+    } else if (this.launchTime >= 3.0) {
       this.launchLane = null;
     }
-    const maxShiftRate = (1.6 + 0.24 * spAbs) * dt; // m per step
+    // Lateral movement eases off at low speed and stays gentle at high speed so lane changes and
+    // merges after the start are smooth
+    const maxShiftRate = (1.2 + 0.1 * spAbs) * dt; // m per step
     this.shift += clamp(shiftTarget - this.shift, -maxShiftRate, maxShiftRate);
-    this.shift = clamp(this.shift, -limNow, limNow);
+    // Corridor limit is an absolute lateral bound -> the allowed shift is relative to the line
+    this.shift = clamp(this.shift, -limNow - line.offsets[idx] + 0.15, limNow - line.offsets[idx] - 0.15);
 
     // ---- Desired lateral offset at the car's sample and at the look-ahead point ----
     const desiredNow = clamp(line.offsets[idx] + this.shift + (this.mistakeType === 'wide' ? this.mistakeOffset : 0), -limNow + 0.15, limNow - 0.15);

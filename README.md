@@ -171,15 +171,88 @@ clear cone on the road ahead.
   on snow from wheel slip; dark skid and brake marks on the asphalt (a 520-quad ring buffer, the
   oldest marks are replaced); sparks flying from the barrier at the real contact point while the
   body scrapes it. Rain adds splashes on the road.
-- **Audio** (`src/systems/Audio.ts`): all synthesised in the browser, no audio files.
-  - Engine: four oscillators (saw, square, octave saw, sub triangle) through a low-pass filter;
-    pitch from rpm, brightness and level from rpm and throttle.
+- **Audio** (`src/systems/Audio.ts`, `src/systems/EngineAudio.ts`): all synthesised in the browser,
+  no audio files.
+  - Engine: one voice per car (`ENGINE_VOICES`), built from the engine layout. Seven oscillators
+    (firing order `rpm / 60 × cylinders / 2`, half-order lope, 2nd-order hard square, 3rd-order
+    scream, quarter-order sub, detuned buzz, 1.5-order rasp) go through an asymmetric waveshaper
+    and a low-pass with exhaust and intake resonance peaks. Pitch, brightness and level follow the
+    car's rpm, torque curve and redline.
+
+    | Car | Voice | What it does in the spectrum |
+    | --- | --- | --- |
+    | Aurelia V10 | V10 scream | brightest; the 2nd, then 3rd harmonic takes over at high rpm, 97 % of the energy above 1 kHz at 95 % redline |
+    | Kestrel R | flat-six howl | strong firing order with a 1.5× / 3× howl, 3rd order on top |
+    | Hikari RS | turbocharged inline-four | softer bottom end, big induction hiss and turbo whistle that builds with throttle |
+    | Vanguard V8 | deep lopey V8 | heavy quarter-order sub and half-order lope at idle and mid rpm, lowest centroid, loudest crackle |
+    | Zephyr S | raspy inline-four | thin sub, 2nd order and detuned buzz dominant, buzzy top end |
+    | Sovereign GT | smooth GT V8 | clean V8 firing order, rounder filter, mellow crackle |
+
+  - Extras: induction hiss on every car, turbo whistle and boost rush on the Hikari RS, overrun
+    crackle and backfire pops on lift-off (Vanguard loudest, Sovereign mellow), high-rpm exhaust
+    rasp. Measured per-car spectra (dominant frequency and harmonics at 14 / 55 / 95 % redline) are
+    in `docs/CHECKLIST.md`.
   - Tyre squeal from wheel slip (strongest on asphalt), wind noise from speed.
   - Impacts (thump + noise burst from a sudden speed loss), a mechanical clunk on every gear change.
   - Ambient bed per environment: coast surf swell, forest breeze with bird chirps, city hum with
     traffic wash, alpine / desert wind.
   - Volume slider (0–100 %) and Mute in the garage; opening the garage mutes everything. Browsers
     need a user gesture first: press any key or click once and the sound starts.
+
+## Race modes (AI opponents)
+
+The **RACE MODE** block in the garage (`G`) picks what **DRIVE →** starts on the selected circuit:
+
+- **Free practice** – the circuit with lap timing only, no opponents (as before).
+- **Single race** – 3 laps against five AI cars, grid start.
+- **Sprint** – 1 lap, grid start.
+- **Championship** – 5 rounds of 2 laps, one per circuit in the order Coast, Alpine, Forest, Desert,
+  Urban, points 10-8-6-5-4-3 per round. Progress is saved in `localStorage` (`velocity.champ.v1`);
+  **Restart championship** clears it. The results screen shows the standings and offers
+  **Next round** or **New season**.
+
+**Difficulty and qualifying.** Easy / Normal / Hard / Expert scale AI pace, lap-to-lap consistency,
+the mistake rate (running wide or lifting in a corner) and how hard the AI defends:
+
+| Difficulty | Pace | Consistency (lap form) | Mistake chance per corner | Aggression |
+| --- | --- | --- | --- | --- |
+| Easy | ×0.85 | 0.014 | 0.90 | 0.10 |
+| Normal | ×0.91 | 0.008 | 0.50 | 0.45 |
+| Hard | ×0.96 | 0.0045 | 0.24 | 0.75 |
+| Expert | ×0.99 | 0.002 | 0.08 | 1.00 |
+
+With **Qualifying lap: on**, a race begins with one timed lap on your own; the AI grid times are
+simulated from the circuit's line estimate, the AI pace and skill, and the grid is set fastest
+first.
+
+**On track.**
+- **Racing line** (`src/systems/RacingLine.ts`): built from the centreline of each circuit by
+  relaxing the lateral offset inside the track corridor (out-in-out through the corners), then a
+  speed profile: corner speed from lateral grip and curvature, a braking sweep back from each
+  corner and an acceleration sweep forward, with a top-speed cap.
+- **AI drivers** (`src/systems/AiDriver.ts`): R. Vega, M. Sato, L. Duval, A. Novak and K. Mensah
+  drive the other five cars with the real car physics. They steer with pure pursuit along the line,
+  plan speed over the braking distance, slow for corners, follow at a speed-scaled gap, pull out to
+  pass on straights, cover the inside when chased, keep a car's width when alongside, and recover
+  from an off (reverse, drive back, and only as a last resort a counted reset onto the line after
+  6 s). No teleporting or extra grip: they use the same `Car` inputs, tyres and weather grip as you.
+- **Grid and lights**: 6 cars in a staggered 2-wide grid just after the line, pole furthest ahead;
+  without qualifying the AI fills the first five slots in roster order and you start P6. Five red
+  lights come on one by one (0.9 s, then 0.75 s apart); when they all go out the race is on (GO
+  banner, player lap timer starts).
+- **Rules**: live positions from continuous track progress, gaps to the leader and the car ahead,
+  lap counter, lap / last / best lap times, a **+1 s penalty** for staying beyond the kerbs + 0.6 m
+  for over 0.35 s in one excursion (shown in the HUD, counted at the finish), and DNF for a car
+  that is not home 25 s after the player finishes. Car-to-car collisions use the same Rapier bodies
+  and colliders as the walls.
+- **Weather and time of day** are respected: the garage weather and clock apply to the race, and
+  AI speed targets scale with the asphalt grip.
+- **HUD and results**: the race panel replaces the lap panel (mode · difficulty, lap, position,
+  race time, current / last / best lap, penalties, live standings with gaps), plus the start-light
+  pod, GO banner and penalty banner. At the end a results table shows position, driver, car,
+  time / gap, best lap, penalties and points, with **Race again** / **Next round** / **Garage**.
+  `R` (reset to track) and `T` (cycle circuit) are disabled during a race.
+- Not in this phase: pit stops, fuel, tyre wear per race, safety car, rolling starts, full main menu.
 
 ## Damage, tyre wear and graphics settings
 
@@ -219,6 +292,8 @@ Press `G` (or select **DRIVE →** in the garage to go back to the circuit). The
 - setup: brake bias, suspension (soft/standard/stiff), tyres (soft/medium/hard), gearbox
   (auto/manual), ABS, TC, ESC, and reset to defaults,
 - weather chips, a time-of-day clock slider with Fixed / Slow cycle,
+- race mode (Free practice / Single race / Sprint / Championship), AI difficulty (Easy / Normal /
+  Hard / Expert), a qualifying-lap toggle and the championship round / points status,
 - graphics presets (Low / Medium / High / Ultra) and an audio volume slider with a mute button.
 
 Garage state is saved in `localStorage` under `velocity.garage.v1` (including weather, time of day /
@@ -241,12 +316,16 @@ src/
   systems/      LapTimer (laps, sectors, validity, best lap per circuit),
                 EndlessRun (distance, time, top speed, crashes, resets, score, best run),
                 Weather (7 weather types, blending, endless random walk), TimeOfDay (sun position,
-                clock formatting), Audio (Web Audio synthesis), Damage (damage / tyre wear),
-                Graphics (Low / Medium / High / Ultra presets)
+                clock formatting), Audio + EngineAudio (Web Audio synthesis, per-car engine
+                voices), Damage (damage / tyre wear), Graphics (Low / Medium / High / Ultra),
+                RacingLine (racing line + speed profile), AiDriver (AI control, traffic,
+                recovery), RaceSession (RaceDirector: grid, lights, laps, gaps, penalties,
+                results, championship save)
   ui/           Hud, GarageUI
   game/         Game (orchestrator), DriveSession (drive scene, themes, weather, time of day,
                 headlights, effects, audio, cameras)
-  dev/          carTests.ts and trackTests.ts + autopilot.ts (headless tests, not in the bundle)
+  dev/          carTests.ts, trackTests.ts, raceTests.ts + autopilot.ts (headless tests, not in
+                the bundle)
 docs/
   CHECKLIST.md  Spec status per brief section and test results
 ```

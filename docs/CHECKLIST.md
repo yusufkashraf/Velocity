@@ -1,7 +1,168 @@
 # Velocity feature checklist
 
 Status values: **Done**, **Partial**, **Not started**.
-Last updated: end of the Phase 7 turn (weather, day/night, visuals, audio, damage, settings).
+Last updated: Phase 8 turn (per-car engine voices, AI opponents, race modes).
+
+## 13. Phase 8 deliverable (per-car engine voices, AI opponents, race modes)
+
+### 13.1 Per-car engine voices and audio measurement
+
+Each car has its own Web Audio voice (`src/systems/EngineAudio.ts`, `ENGINE_VOICES`): firing
+frequency = rpm / 60 × cylinders / 2, plus 0.5× lope, 2× hard square, 3× scream, 0.25× sub, a
+1.013× detuned buzz and a 1.5× rasp through an asymmetric waveshaper, a low-pass and exhaust /
+intake resonance peaks. Induction hiss, turbo whistle (Hikari RS), overrun crackle / backfire pops
+on lift-off and high-rpm exhaust rasp sit on top. Drive, brightness and level follow the car's
+torque curve and redline.
+
+Measured with `measureEngineVoice` (the real live graph rendered in an `OfflineAudioContext`, 1.4 s,
+Hann-windowed 32,768-point FFT, full throttle, 14 / 55 / 95 % of redline):
+
+| Car (voice) | Redline | 14 % rpm: firing / dominant (order) | 55 % rpm: firing / dominant (order) | 95 % rpm: firing / dominant (order) | Centroid Hz 14 / 55 / 95 % | Energy > 1 kHz 14 / 55 / 95 % | RMS 14 / 55 / 95 % |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Aurelia V10 (V10 scream) | 8500 | 99 / 100 Hz (1×) | 390 / 779 Hz (2×, 3× −1.0 dB) | 673 / 2019 Hz (3×, 2× −1.9 dB) | 505 / 1784 / 2263 | 0.15 / 0.74 / 0.97 | 0.079 / 0.146 / 0.225 |
+| Kestrel R (flat-six howl) | 7200 | 50 / 26 Hz (0.5×) | 198 / 891 Hz (4×, 1× −3.9 dB) | 342 / 1026 Hz (3×, 2× −8.3 dB) | 260 / 1105 / 1484 | 0.07 / 0.38 / 0.83 | 0.077 / 0.139 / 0.232 |
+| Hikari RS (turbocharged inline-four) | 7100 | 33 / 8 Hz (0.25×) | 130 / 131 Hz (1×) | 225 / 674 Hz (3×, 2× −2.6 dB) | 189 / 833 / 1373 | 0.05 / 0.27 / 0.52 | 0.071 / 0.116 / 0.178 |
+| Vanguard V8 (deep lopey V8) | 6400 | 60 / 15 Hz (0.25×, 0.5× −2.6 dB) | 235 / 59 Hz (0.25×, 0.5× −0.8 dB) | 405 / 608 Hz (1.5×, 1× −0.3 dB) | 117 / 517 / 845 | 0.02 / 0.15 / 0.31 | 0.084 / 0.130 / 0.207 |
+| Zephyr S (raspy inline-four) | 7500 | 35 / 70 Hz (2×) | 138 / 275 Hz (2×) | 238 / 475 Hz (2×, 3× −2.5 dB) | 280 / 952 / 1654 | 0.07 / 0.33 / 0.61 | 0.064 / 0.104 / 0.159 |
+| Sovereign GT (smooth GT V8) | 7200 | 67 / 16 Hz (0.25×) | 264 / 264 Hz (1×) | 456 / 456 Hz (1×) | 129 / 522 / 947 | 0.03 / 0.14 / 0.35 | 0.086 / 0.128 / 0.194 |
+
+How to read it: the Aurelia is the brightest car (dominant 3rd order, centroid 2,263 Hz, 97 % of its
+energy above 1 kHz at the top), the Kestrel howls on the 1.5× / 3× orders, the Hikari is the
+dullest at the bottom (turbo four) with a 3rd-order top, the Vanguard has the strongest 0.25× / 0.5×
+(sub / lope) content and the lowest centroid (845 Hz at 95 %), the Zephyr is dominated by its 2nd
+order, and the Sovereign stays on the clean 1× firing order. **I cannot listen**: these numbers
+show the voices really differ in pitch, dominant order and brightness, but whether they sound
+"aggressive" or "right for the car" is a human judgement. Overrun crackle / backfire is triggered
+on lift-off in `EngineSynth.update` (per-voice level 0.45–1.0); it was not re-measured offline this
+turn.
+
+### 13.2 Race modes: status against the brief
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| AI drivers follow a real racing line on each of the five circuits | Done | `RacingLine.ts`: corridor relaxation of the centreline offset (out-in-out), then a speed profile from corner curvature with braking and acceleration sweeps. `AiDriver.ts` steers with pure pursuit along the line. Table below |
+| AI drive with real car physics, slow for corners, take a line, defend, recover when off | Done | Same `Car` class, inputs and tyres as the player; speed planned over the braking distance; follows at a speed-scaled gap, passes on straights (2.6 m offset), covers the inside when chased, keeps a car's width when alongside. Off / stuck: reverse with lock, drive back, and only then a counted reset onto the line (6 s). No grip cheating. Rough in traffic: see 13.8 |
+| Easy / normal / hard / expert scale pace, consistency and mistakes; report the pace spread | Done | Pace 0.85 / 0.91 / 0.96 / 0.99, consistency 0.014 / 0.008 / 0.0045 / 0.002, mistake chance 0.9 / 0.5 / 0.24 / 0.08, aggression 0.1 / 0.45 / 0.75 / 1.0. Measured spread: 10.6–15.8 % over a solo lap, 13.3 % on the race winner's time (tables below) |
+| Race modes: single race with grid start, sprint, championship over 5 circuits with points | Done | Single 3 laps, sprint 1 lap, championship 5 rounds x 2 laps (Coast, Alpine, Forest, Desert, Urban), points 10-8-6-5-4-3, saved as `velocity.champ.v1`. Free practice is kept. Garage block RACE MODE + `DRIVE →`; results screen has Race again / Next round / New season / Garage |
+| Qualifying lap option | Done | Qualifying lap: on = one timed lap alone, then simulated AI times (`lineEstimate / (pace × skill) × 0.985 + 1.15 s`) set the grid fastest first. AI times are simulated, not driven |
+| Start lights on the grid | Done | 5 red lights in a pod, 0.9 s then 0.75 s apart, all out = GO (measured GO at 6.08 s); player and AI are held on the handbrake during the countdown and the player may rev; the lap timer starts at GO |
+| Positions, live standings, lap and gap timing, lap count | Done | Unwrapped progress positions, leader / ahead gaps in seconds (distance / average pace) or laps, live standings panel, lap x / y, current / last / best lap |
+| Simple penalty for cutting the track | Done | Beyond kerbs + 0.6 m for more than 0.35 s in one excursion = +1 s, added to the finish time; HUD banner `TRACK LIMITS · +1 s PENALTY` for 3 s; one penalty per excursion. Verified in tests and in races |
+| Collisions between cars work with existing physics | Done | All cars are Rapier rigid bodies with the existing colliders and `Car` physics; car-to-car contacts happen in the race tests (first-lap incidents) |
+| AI respect weather and time of day; no pit stops | Done | The race uses the garage weather and clock; AI speed targets scale with `sqrt(grip)` and the car weather grip; no pit stops, fuel or tyres by design |
+| HUD and results screen; circuit lap timing and endless mode intact | Done | Race panel, lights, banners and results overlay; free practice keeps the lap timer; endless modes re-checked in the browser after the change (road present, race null) |
+| No full main menu; six cars, garage, circuits, endless, weather, audio, damage, saves not broken | Done | No menu added. Typecheck and `npm run build` pass; garage save key unchanged (three new fields `raceMode`, `difficulty`, `qualifying` with defaults); free practice, endless and qualifying flows exercised in the browser |
+| `docs/CHECKLIST.md`, `README.md` updated; build passes | Done | This section; `npm run build` passes (only the known Rapier chunk-size warning) |
+
+### 13.3 Racing line per circuit
+
+| Circuit | Samples | Spacing | Length | Line offset range | Line speed min / max | Min corner radius | Lap estimate | Build time |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Pacific Coastal Highway | 960 | 2.15 m | 2066 m | −4.75 … +4.46 m | 116 / 215 km/h | 120 m | 50.3 s | 5 ms |
+| Alpine Mountain Pass | 840 | 2.00 m | 1681 m | −4.10 … +4.10 m | 43 / 162 km/h | 16 m | 73.8 s | 4 ms |
+| Forest Technical Circuit | 720 | 1.12 m | 804 m | −3.70 … +3.70 m | 45 / 101 km/h | 18 m | 46.5 s | 4 ms |
+| Desert Canyon Sprint | 900 | 3.17 m | 2857 m | −5.15 … +5.15 m | 95 / 165 km/h | 80 m | 80.4 s | 4 ms |
+| Urban Night Circuit | 760 | 2.36 m | 1795 m | −3.90 … +3.90 m | 47 / 118 km/h | 20 m | 92.4 s | 4 ms |
+
+Line defaults: lateral acceleration 8.2 m/s², braking 5.8 m/s², acceleration 3.3 m/s², vMax 90 m/s,
+520 relaxation passes.
+
+### 13.4 Difficulty spread (solo AI laps, Sovereign GT, 2 laps, seed 777, average lap seconds)
+
+| Circuit | Easy | Normal | Hard | Expert | Easy vs Expert |
+| --- | --- | --- | --- | --- | --- |
+| Pacific Coastal Highway | 58.996 | 55.521 | 53.567 | 52.888 | +11.5 % |
+| Alpine Mountain Pass | 82.513 | 78.017 | 75.129 | 73.929 | +11.6 % |
+| Forest Technical Circuit | 51.254 | 47.713 | 45.433 | 44.246 | +15.8 % |
+| Desert Canyon Sprint | 93.425 | 87.975 | 85.096 | 84.463 | +10.6 % |
+| Urban Night Circuit | 105.187 | 97.779 | 93.400 | 92.033 | +14.3 % |
+
+0 resets and 0 off-track in all 20 runs. Mistakes per run (easy / normal / hard / expert): Alpine
+4 / 4 / 1 / 0, Forest 5 / 4 / 2 / 0, Urban 13 / 7 / 3 / 1, Coast and Desert 0. Hard and Expert are
+close on pace (2.4 % apart on Coast); the bigger difference is consistency and mistakes.
+
+### 13.5 Full race tests
+
+Headless, 2 laps, Normal, Sovereign GT (the player, driven by a Normal AI in the test), grid: AI in
+roster order, player P6. `runRace` in `src/dev/raceTests.ts`.
+
+| Circuit | Finish order (total time or gap; best lap) | Spread | DNF | AI resets | AI recoveries | AI off-track | Penalties |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Coast | 1 M. SATO 113.3 (55.69); 2 R. VEGA +0.392 (54.60); 3 K. MENSAH +4.550 (56.38); 4 A. NOVAK +6.567 (57.07); 5 YOU +6.958 (57.07); 6 L. DUVAL +20.625 (55.98) | 20.6 s | 0 | 1 | 3 | 2.74 s | 1 |
+| Alpine | 1 R. VEGA 155.1 (76.61); 2 L. DUVAL +4.433 (78.65); 3 M. SATO +5.275 (79.00); 4 K. MENSAH +7.558 (79.87); 5 A. NOVAK +9.633 (79.91); 6 YOU +31.850 (77.69) | 31.9 s | 0 | 0 | 0 | 0 | 0 |
+| Forest | 1 R. VEGA 96.4 (47.53); 2 M. SATO +2.183 (48.33); 3 L. DUVAL +5.950 (48.42); 4 K. MENSAH +10.475 (48.95); 5 YOU +11.542 (47.59); 6 A. NOVAK +28.425 (48.77) | 28.4 s | 0 | 1 | 3 | 0 | 0 |
+| Desert | 1 R. VEGA 173.1 (85.98); 2 L. DUVAL +6.208 (88.70); 3 M. SATO +8.308 (88.52); 4 K. MENSAH +12.375 (89.11); 5 YOU +27.075 (97.60); 6 A. NOVAK +29.783 (90.63) | 29.8 s | 0 | 1 | 2 | 2.82 s | 4 (player 3) |
+| Urban | 1 R. VEGA 192.4 (95.92); 2 M. SATO +3.125 (97.32); 3 L. DUVAL +5.775 (98.41); 4 K. MENSAH +7.725 (98.65); 5 A. NOVAK +10.825 (100.66); 6 YOU +18.367 (97.52) | 18.4 s | 0 | 0 | 0 | 0 | 0 |
+
+R. Vega (Aurelia V10, the quickest car) won four of five. YOU lost 20–30 s on the first lap on
+Alpine and Desert in first-lap traffic; the AI-driven test player is a rough driver in a pack (13.8).
+Every race: 6/6 classified, 1 reset or fewer, at most 3 recoveries and 0–3 s off-track in total.
+
+Race-level difficulty spread (Coast, 2 laps, winner's total time, AI drivers + AI-driven player):
+
+| Difficulty | Winner | Winner time | Easy vs Expert | Best laps (incl. test player) | AI incidents |
+| --- | --- | --- | --- | --- | --- |
+| Easy | R. VEGA | 117.5 s | +13.3 % | 57.86–61.16 s | 0 resets, 0 recoveries, 0 off-track, 0 penalties |
+| Normal | M. SATO | 113.3 s | | 54.60–57.07 s | 1 reset, 3 recoveries, 2.74 s off, 1 penalty |
+| Hard | R. VEGA | 106.1 s | | 51.98–57.74 s | 0 resets, 1.05 s off, 1 penalty |
+| Expert | R. VEGA | 103.7 s | | 50.78–56.10 s | 0 resets, 3.24 s off, 1 penalty |
+
+(The AI-driven player's time also differs per difficulty row; the winner is an AI car in all four.)
+
+### 13.6 Start lights, grid, penalties, qualifying, championship, HUD
+
+| Check | Result |
+| --- | --- |
+| Start lights (`runRace` trace) | Lights 0 → 1 → 2 → 3 → 4 → 5 at 0.91 / 1.66 / 2.41 / 3.16 / 3.91 s, all out at 6.08 s (GO); cars at 0 km/h on the handbrake until GO; trace `0123450` in every race test; countdown screenshot reviewed (2 lights, `GET READY`, standings 1–6) |
+| Grid order and physical grid | R. VEGA, M. SATO, L. DUVAL, A. NOVAK, K. MENSAH, YOU; pole is furthest ahead (indices on Alpine: pole 17 (21.5 m past the line), ..., YOU 7 (2 m)). An inverted grid (P6 ahead of pole) was found in the browser and fixed in `placeOnGrid` |
+| Track-limit penalty (`testPenalty`) | Coast: first penalty at 11.55 s, 2 penalties by 19.5 s, flash `TRACK LIMITS · +1 s PENALTY`; Alpine: first at 17.25 s; Forest: the full-throttle car stopped 0.24 m past the limit before a 0.35 s excursion, no penalty in that run. 1–4 penalties per race occurred on Coast, Forest and Desert |
+| Qualifying and points (`testQualifyingAndPoints`) | Player 55.2 s → grid ai1, ai2, player, ai3, ai4, ai5, player P3, points 10 / 8 / 6 / 5 / 4 / 3; player 59.5 s → P6 |
+| Qualifying flow in the browser | Single + Qualifying on, Forest, Hard: 1-car 1-lap run, lap 46.32 s, then a 3-lap race started with grid YOU (pole), VEGA, SATO, DUVAL, NOVAK, MENSAH and a fresh countdown |
+| Championship flow in the browser | Championship round 1 (Coast, 2 laps): `P4 FINISH`, 5/6 classified, points 10-8-6-5-4-3 with DNF 0, standings shown, `NEXT ROUND · ALPINE MOUNTAIN PASS →` started round 2 on Alpine with 2 laps and the default grid; championship saved after the round |
+| Race HUD mid-race screenshot | Position 5/6, race time 0:15.833, current lap, live gaps +0.651 / +1.768 / +4.094, standings 1–6 with YOU highlighted |
+| Results screen screenshot | Table (pos, driver, car, time / gap, best lap, pen, pts), player row highlighted, champion table, `RACE AGAIN` / `GARAGE` (sprint) and `NEXT ROUND` / `GARAGE` (championship) |
+| Free practice and endless after the change | Garage → Free practice: no race, lap timer running; Endless: road built, race null; back to circuit: race null |
+
+### 13.7 Frame cost with a full grid (Forest, countdown, 1028×693 viewport, software GL)
+
+Solo (free practice) vs a 6-car grid on the same frame, best of 5 `g.render` calls per row:
+
+| Preset | Solo: draw calls / triangles / render ms | Full grid: draw calls / triangles / render ms | Grid adds |
+| --- | --- | --- | --- |
+| Low | 115 / 62,252 / 0.6 | 375 / 73,326 / 2.2 | +260 calls, +11.1 k tris, +1.6 ms |
+| Medium | 130 / 94,232 / 0.9 | 415 / 107,950 / 2.9 | +285 calls, +13.7 k tris, +2.0 ms |
+| High | 130 / 94,232 / 1.0 | 415 / 107,950 / 3.9 | +285 calls, +13.7 k tris, +2.9 ms |
+| Ultra | 130 / 94,232 / 0.8 | 435 / 109,070 / 2.1 | +305 calls, +14.8 k tris, +1.3 ms |
+
+The grid roughly triples draw calls (each AI car is a full `CarModel`: body parts, wheels, discs,
+calipers, shadow blob) and adds about 12–16 % triangles. Render times come from the software-rendered
+cloud browser (no reliable ordering, no frame-rate claim); draw calls and triangles are the
+comparable numbers. AI physics and control cost sits in the fixed step, not in these numbers: a
+2-lap Coast race (about 4,400 fixed steps with 6 cars) ran headless in 4.4 s wall.
+
+### 13.8 Rough parts and skipped
+
+- **First-lap traffic is rough.** Cars can lose 10–30 s on lap 1 in a pack (Forest P6 +19 s, Coast
+  P5 +26 s, Alpine test player +32 s), and the AI-driven test player caused most of its own
+  incidents. Earlier drafts had start-line pile-ups; fixed with a speed-scaled following gap, a
+  corrected corridor clamp for the lane shift (the corridor limit is absolute, the shift is relative
+  to the line), a 3 s launch-lane hold and a two-sided alongside rule. The start is still the
+  weakest part. Second laps and the AI field are clean.
+- **Cars are not equal.** The Aurelia V10 and Kestrel R are much quicker than the Hikari RS and
+  Zephyr S, so the spread over two laps is 18–32 s and R. Vega (Aurelia) usually wins. The roster is
+  fixed (no car swap or catch-up balancing).
+- **The AI is not a human.** Pace budgeting is optimistic at Expert on the twisty circuits (the
+  understeer safety and mistakes mask it), and the qualifying AI times are derived from the line
+  estimate, not from driven laps.
+- **Penalty test on Forest** did not trigger in the headless full-throttle run (the car stopped just
+  outside the limit); the penalty logic itself is verified on Coast and Alpine and in races.
+- **DNF rule**: a car not finished 25 s after the player finishes is classified DNF with 0 points.
+  No DNF occurred in the last runs, but a slow car in a long race can hit it.
+- **Skipped by design**: pit stops, fuel, tyres per race, safety car, rolling starts, ghost /
+  replay, race settings for laps or AI count (fixed: 3 laps single, 1 lap sprint, 2 laps
+  championship), a full main menu (Phase 9), engine audio for AI cars (only the player car has it),
+  a live delta and minimap, championship history beyond the current season.
+- **Audio**: cannot be listened to in this environment; only the spectrum measurements above.
 
 ## 12. Phase 6–7 deliverable (weather, day/night, visuals, audio, damage, settings)
 
@@ -144,9 +305,9 @@ Last updated: end of the Phase 7 turn (weather, day/night, visuals, audio, damag
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| AI opponents | Not started | |
-| Practice, Time Trial, Race modes | Partial | Free drive with lap timing on the five circuits; three endless modes (Highway, Mountain, Scenic) reached from the garage |
-| Premium UI, menus, track/car select, garage, pause, results, settings, rebinding, gamepad | Partial | Garage overlay, in-race HUD, weather / time-of-day pickers and graphics / audio settings are done. Full main menu, pause, results, rebinding and gamepad are not started |
+| AI opponents | Done | Five named AI drivers in the other five cars on a generated racing line, four difficulty levels, traffic (follow / pass / defend / alongside), recovery; see section 13. Rough in first-lap traffic |
+| Practice, Time Trial, Race modes | Done | Free practice, Single race (3 laps), Sprint (1 lap) and Championship (5 rounds x 2 laps, points) on the five circuits, plus a qualifying-lap option; three endless modes (Highway, Mountain, Scenic) reached from the garage. No dedicated Time Trial / ghost |
+| Premium UI, menus, track/car select, garage, pause, results, settings, rebinding, gamepad | Partial | Garage overlay, in-race HUD, weather / time-of-day pickers, graphics / audio settings, race mode / difficulty / qualifying controls and the race results screen are done. Full main menu (Phase 9), pause and key rebinding / gamepad are not started |
 | Every button works | Done | All garage buttons, cards, sliders and toggles were clicked in the browser test and changed the state (including the new preset, volume and mute controls) |
 
 ## 7. Performance and saves
@@ -586,7 +747,7 @@ renderer state, draw calls and triangles.
 
 - Terrain materials are still flat vertex colours (no detail texture) and the asphalt has no normal map.
 - No reflections on wet road / water, no SSAO, bloom or cascaded shadows; "post effects" is a CSS vignette overlay.
-- Audio is synthesised placeholder character (one engine timbre for all cars, one squeal band, no reverb / panning); needs one key press or click before it starts.
+- Audio is synthesised placeholder character (one engine timbre for all cars at the time of Phase 7, one squeal band, no reverb / panning); needs one key press or click before it starts. Per-car engine voices replaced the single timbre in the Phase 8 turn (section 13).
 - Damage visuals use three fixed dent spots, one windscreen overlay and dimmed headlights; damage resets with each new run.
 - Tyre wear is one combined value for all four wheels.
 
@@ -662,3 +823,10 @@ renderer state, draw calls and triangles.
 24. The garage's GRAPHICS & AUDIO block sits below Time of day; on narrow windows the left column
     scrolls, so the presets and mute control can be below the fold. Preset buttons are compact
     (10 px labels) to fit four options in the column.
+25. Race starts are the roughest part of Phase 8: first-lap traffic can cost the AI-driven player
+    10-30 s and there is the odd recovery (see 13.8). The AI field is clean on lap 2 and beyond.
+26. Cars are not balanced: the Aurelia V10 usually wins, the Zephyr S is the slowest, and the
+    two-lap spread is 18-32 s. Qualifying AI times are simulated from the line estimate, not driven.
+27. Audio is synthesised: the per-car voices differ measurably (dominant order, centroid, high
+    energy share) but no listening test was possible, and only the player car has engine audio
+    (AI cars are silent apart from the shared ambience / impacts).
