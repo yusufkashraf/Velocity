@@ -2058,7 +2058,7 @@ export class DriveSession {
             this.mirrors.group.visible = true;
             this.fx.group.visible = true;
             this.carFx.group.visible = true;
-            this.ambient.group.visible = this.ambient.active;
+            this.ambient.group.visible = this.ambient.groupVisible;
             this.roadFx.group.visible = true;
             this.debris.group.visible = true;
             this.ghost.setVisible(this.ghostBaseVisible);

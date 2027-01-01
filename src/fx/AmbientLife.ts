@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CenterSample } from '../tracks/centerline';
+import { civilianGeometry, CIVILIAN_COLOURS } from '../vehicles/carBody';
 
 /**
  * Ambient life: cheap, pooled and switchable (user setting + graphics preset).
@@ -86,6 +87,8 @@ export class AmbientLife {
 
   private traffic: Traffic[] = [];
   private trafficMesh: THREE.InstancedMesh | null = null;
+  /** Parked civilian vehicles (hatchbacks / saloons / vans) around the circuit paddock and verges */
+  private civs: Array<{ kind: string; mesh: THREE.InstancedMesh; total: number }> = [];
 
   constructor() {
     this.group.name = 'ambient';
@@ -202,14 +205,8 @@ export class AmbientLife {
         yaw: 0,
       });
     }
-    const tg = new THREE.BoxGeometry(1.9, 1.25, 4.4);
-    tg.translate(0, 0.65, 0);
-    const tg2 = new THREE.BoxGeometry(1.6, 0.8, 2.2);
-    tg2.translate(0, 1.5, -0.2);
-    const merged = mergeTwo(tg, tg2);
-    tg.dispose();
-    tg2.dispose();
-    const tm = new THREE.MeshStandardMaterial({ color: 0xb8bcc2, roughness: 0.5, metalness: 0.3 });
+    const merged = civilianGeometry('hatch');
+    const tm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.25 });
     const tmesh = new THREE.InstancedMesh(merged, tm, TRAFFIC_N);
     tmesh.frustumCulled = false;
     tmesh.name = 'distantTraffic';
@@ -220,6 +217,72 @@ export class AmbientLife {
     this.group.add(tmesh);
     this.trafficMesh = tmesh;
     this.disposables.push(merged, tm, tmesh);
+  }
+
+  /** Parked civilian vehicles: a few low-detail instanced kinds placed outside the barrier. */
+  private buildCivilians(t: AmbientTrack): void {
+    const N = t.sampleCount;
+    // mix: car-park hatchbacks and saloons, a couple of vans and lorries, one bus
+    const plan: Array<[string, number]> = [['hatch', 6], ['saloon', 4], ['van', 3], ['truck', 2], ['bus', 1]];
+    let k = 0;
+    for (const [kind, want] of plan) {
+      const geo = civilianGeometry(kind as 'hatch');
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.18 });
+      const slots: Array<{ x: number; y: number; z: number; yaw: number; col: number }> = [];
+      for (let i = 0; i < want; i++, k++) {
+        // Deterministic spread around the lap. Coast land side is positive lateral (the side
+        // away from the sea); other circuits use both verges. Set back from the barrier so
+        // they read as a paddock car park and can never sit on the racing surface.
+        const idx = Math.floor(((k * 0.618 + 0.07) % 1) * N) % N;
+        const s = t.samples[idx];
+        const s2 = t.samples[(idx + 3) % N];
+        const side = t.theme === 'coast' ? 1 : k % 2 === 0 ? 1 : -1;
+        const lat = side * (t.halfWidth + t.barrierOffset + 5.2 + (k % 2) * 2.4);
+        const y0 = t.yAt(idx, lat);
+        if (!isFinite(y0) || Math.abs(y0 - s.y) > 5) continue;
+        if (Math.abs(lat) < t.halfWidth + t.barrierOffset + 1.5) continue;
+        const x = s.x + s.rx * lat;
+        const z = s.z + s.rz * lat;
+        const yaw = Math.atan2(s2.x - s.x, s2.z - s.z) + (side > 0 ? 0 : Math.PI);
+        slots.push({ x, y: y0, z, yaw, col: CIVILIAN_COLOURS[k % CIVILIAN_COLOURS.length] });
+      }
+      if (!slots.length) { geo.dispose(); mat.dispose(); continue; }
+      const mesh = new THREE.InstancedMesh(geo, mat, slots.length);
+      mesh.name = 'parkedCivilians';
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.frustumCulled = false;
+      const p = new THREE.Vector3();
+      const q = new THREE.Quaternion();
+      const sc = new THREE.Vector3(1, 1, 1);
+      for (let i = 0; i < slots.length; i++) {
+        const c = slots[i];
+        p.set(c.x, c.y, c.z);
+        q.setFromAxisAngle(_up, c.yaw);
+        _m.compose(p, q, sc);
+        mesh.setMatrixAt(i, _m);
+        mesh.setColorAt(i, new THREE.Color(c.col));
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.count = 0;
+      this.group.add(mesh);
+      this.civs.push({ kind, mesh, total: slots.length });
+      this.disposables.push(geo, mat, mesh);
+    }
+  }
+
+  private clearCivilians(): void {
+    for (const c of this.civs) {
+      const mesh = c.mesh;
+      this.group.remove(mesh);
+      const geo = mesh.geometry;
+      const mat = mesh.material;
+      this.disposables = this.disposables.filter((d) => d !== mesh && d !== geo && d !== mat);
+      geo.dispose();
+      (mat as THREE.Material).dispose();
+    }
+    this.civs = [];
   }
 
   private clearCoast(): void {
@@ -249,8 +312,10 @@ export class AmbientLife {
     this.clearCoast();
     this.track = track;
     this.coast = !!track && track.theme === 'coast';
+    this.clearCivilians();
     if (track && this.coast) this.buildCoast(track);
-    this.group.visible = this.enabled && this.presetOn && !!track;
+    if (track) this.buildCivilians(track);
+    this.applyVisibility();
     if (track && this.birdMesh) {
       // Fresh flock centre near the car's start position
       const s = track.samples[0];
@@ -260,12 +325,38 @@ export class AmbientLife {
 
   setEnabled(on: boolean): void {
     this.enabled = on;
-    this.group.visible = on && this.presetOn && !!this.track;
+    this.applyVisibility();
   }
 
   setPreset(on: boolean): void {
     this.presetOn = on;
-    this.group.visible = this.enabled && on && !!this.track;
+    this.applyVisibility();
+  }
+
+  /**
+   * Visibility rule: the full ambient life (birds, boats, foam, highway traffic) only runs when
+   * the preset and the user setting allow it. Parked civilian vehicles are cheap instanced
+   * meshes and stay visible even on Low with a reduced count so the world still feels alive.
+   */
+  private applyVisibility(): void {
+    const on = this.enabled && !!this.track;
+    this.group.visible = on;
+    const full = on && this.presetOn;
+    for (const m of [this.birdMesh, this.hullMesh, this.sailMesh, this.foamMesh, this.trafficMesh]) {
+      if (m) m.visible = full;
+    }
+    for (const c of this.civs) {
+      if (!c.mesh) continue;
+      c.mesh.visible = on;
+      // Low keeps a few hatchbacks / a saloon around so the scene still feels alive
+      const lowN = c.kind === 'hatch' ? Math.min(4, c.total) : c.kind === 'saloon' || c.kind === 'van' ? Math.min(1, c.total) : 0;
+      c.mesh.count = this.presetOn ? c.total : lowN;
+    }
+  }
+
+  /** Visible while the ambient group is on (mirror pass hides / restores it). */
+  get groupVisible(): boolean {
+    return this.enabled && !!this.track;
   }
 
   get active(): boolean {
@@ -383,6 +474,7 @@ export class AmbientLife {
       boats: this.boats.length,
       foam: this.foams.length,
       traffic: this.traffic.length,
+      civilians: this.civs.reduce((n, c) => n + c.mesh.count, 0),
     };
   }
 
@@ -401,47 +493,6 @@ export class AmbientLife {
     this.sailMesh = null;
     this.foamMesh = null;
     this.trafficMesh = null;
+    this.civs = [];
   }
-}
-
-function mergeTwo(a: THREE.BufferGeometry, b: THREE.BufferGeometry): THREE.BufferGeometry {
-  const pa = a.getAttribute('position');
-  const pb = b.getAttribute('position');
-  const na = a.getAttribute('normal');
-  const nb = b.getAttribute('normal');
-  const ua = a.getAttribute('uv');
-  const ub = b.getAttribute('uv');
-  const out = new THREE.BufferGeometry();
-  const pos = new Float32Array((pa.count + pb.count) * 3);
-  pos.set(pa.array as Float32Array, 0);
-  pos.set(pb.array as Float32Array, pa.count * 3);
-  const nor = new Float32Array((pa.count + pb.count) * 3);
-  if (na) nor.set(na.array as Float32Array, 0);
-  if (nb) nor.set(nb.array as Float32Array, pa.count * 3);
-  const uv = new Float32Array((pa.count + pb.count) * 2);
-  if (ua) uv.set(ua.array as Float32Array, 0);
-  if (ub) uv.set(ub.array as Float32Array, pa.count * 2);
-  const ia = a.getIndex();
-  const ib = b.getIndex();
-  const idx = new Uint16Array((ia ? ia.count : pa.count) + (ib ? ib.count : pb.count));
-  let o = 0;
-  if (ia) {
-    for (let k = 0; k < ia.count; k++) idx[o + k] = ia.getX(k);
-    o += ia.count;
-  } else {
-    for (let k = 0; k < pa.count; k++) idx[o + k] = k;
-    o += pa.count;
-  }
-  if (ib) {
-    for (let k = 0; k < ib.count; k++) idx[o + k] = ib.getX(k) + pa.count;
-    o += ib.count;
-  } else {
-    for (let k = 0; k < pb.count; k++) idx[o + k] = pa.count + k;
-    o += pb.count;
-  }
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  out.setIndex(new THREE.BufferAttribute(idx, 1));
-  return out;
 }

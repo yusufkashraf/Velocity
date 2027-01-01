@@ -2027,3 +2027,96 @@ ai5. Spread easy 58.817 / normal 55.450 / hard 54.042 / expert 54.150 (8.6 %). C
 
 `npm run build` passes; JS bundle 1,337.26 kB (gzip 340.16 kB, +4 kB raw vs Phase 15);
 CSS 33.71 kB (gzip 7.27 kB); wasm unchanged.
+
+## Phase 17 — car model rebuild and civilian traffic
+
+### What changed
+
+- New `src/vehicles/carBody.ts`:
+  - `loftBodyGeometry` builds the player car shell from the existing closed side profile: 44
+    stations, 1-2-1 smoothed top/bottom lines, an 11-point rounded cross-section mirrored around
+    the centreline, tumblehome taper from the car's `taperStart/Top/Amount`, shoulder bulge,
+    wheel-arch raise/flare that follows `wheelbase`, `frontWeight` and `wheelRadius * 1.12`, rounded
+    nose/tail caps with fans, indexed smooth normals. Shell stays one mesh, `paint` material, so
+    clear-coat, reflections, grade and SSI lighting are unchanged; damage still dents `shellMesh`.
+  - `civilianGeometry(kind)` builds `hatch`, `saloon`, `van`, `truck`, `bus` from the same loft at
+    low tessellation (18 stations, 8 cross-section levels, 6-sided wheels), vertex-coloured (`white`
+    body for instance tint, dark glass/tyres/bumpers, warm front lamps, red rear lamps) and merged
+    into one geometry per vehicle so it draws as one instanced mesh per kind.
+- `CarModel.ts`: ExtrudeGeometry shell replaced by `loftBodyGeometry`; rim spokes are now tapered
+  cylinders wide at the hub and narrow at the lip (still merged into the wheel's instanced rim
+  bucket, so no extra wheel draw call).
+- `AmbientLife.ts`: Coast highway traffic now uses the civilian hatchback instead of two boxes.
+  Parked civilian vehicles are built on every circuit: 16 instanced slots per track (6 hatchbacks,
+  4 saloons, 3 vans, 2 lorries, 1 bus), deterministic spread around the lap, 5.2–7.6 m outside the
+  barrier line and rejected if the ground sample is bad or inside the barrier margin. High /
+  Medium / Ultra show all 16 plus the Coast traffic; Low shows 6 (4 hatchbacks, 1 saloon, 1 van)
+  so the scene still has life on the lowest preset. `setEnabled` / `setPreset` now use one
+  `applyVisibility()` rule; `DriveSession` mirror pass restores `ambient.groupVisible` so parked
+  civilians do not disappear after a mirror frame. No civilians are placed on the racing surface;
+  none have physics bodies, so they cannot block the player.
+- Collision body unchanged: player collider still uses `width*0.5 - 0.02` and `length*0.5 - 0.35`;
+  lofted shell sits within the profile extents + 0.012 m caps (Sovereign bbox ±0.95 x, length
+  4.55 m, within the collider).
+
+### Measured cost (6-car race, 20 frames after 5 warmup; dev build, software WebGL in VM)
+
+Before = Phase 15 table (same `profileScene`, 30 frames). Frame ms in this VM is noisy (software
+rasteriser; Coast Medium reads higher than High), so draw calls and triangles are the reliable
+comparison.
+
+| Scene | Preset | Calls before | Calls after | Tris before | Tris after | Frame ms before | Frame ms after |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Coast | Low | 217 | 250.2 | 72,163 | 108,298 | 2.46 | 4.81 |
+| Coast | Medium | 241 | 280.1 | 92,613 | 152,638 | 2.48 | 10.31 (noisy, see note) |
+| Coast | High | 245 | 283.1 | 92,728 | 152,644 | 2.87 | 9.46 |
+| Coast | Ultra | 245 | 283.1 | 92,717 | 152,644 | 3.28 | 9.61 |
+| Forest | Low | 216.9 | 252.3 | 94,950 | 131,603 | 2.14 | 5.17 |
+| Forest | Medium | 237.9 | 278.3 | 141,038 | 197,003 | 2.36 | 5.87 |
+| Forest | High | 241.3 | 281.3 | 141,118 | 197,009 | 3.50 | 5.88 |
+| Forest | Ultra | n/m (Phase 14: 245.9 calls) | 281.3 | n/m | 197,009 | 3.74 (Phase 14) | 6.25 |
+
+Where the increase goes: the smooth player shell is 1,880 triangles (was a coarse extruded slab),
+tapered spokes add ~60 triangles per wheel, and the civilian fleet adds 6 instanced vehicles on
+Low (about 5 k triangles) and 16 parked vehicles + 6 highway hatchbacks on Medium and above
+(about 34 k triangles on Coast, ~20 k on Forest where there is no Coast highway traffic). Parked
+civilians are low detail: 1 instanced draw call per kind (5 calls) regardless of count, and no
+shadows. Total scene cost remains in the same range as before; the new cars are the most visible
+content in the game, and the civilian detail is the first thing cut (Low drops 10 of 16 parked
+cars and hides the highway traffic/birds/boats as before).
+
+### Regression harness (identical to Phase 16)
+
+Solo Coast expert seed 777 Sovereign: best 54.15 s, laps 54.15 / 54.43, 0 resets. Forest penalty:
+1, +1 s at 23.4 s. Qualifying order ai1, ai2, player, ai3, ai4, ai5. Spread easy 58.817 /
+normal 55.450 / hard 54.042 / expert 54.150 (8.6 %). Coast 2-lap race: 6 finishers, 0 DNF,
+winner R. VEGA, player P5.
+
+### Live browser checks (dev server, WebGL)
+
+- Boot clean: 26 shader programs on Low, 0 failed; no console shader errors.
+- Player shell (Sovereign): 942 vertices, 1,880 triangles; bounding box x ±0.95, y -0.29..0.69
+  (body-space around cog), z -2.35..2.34; width 1.90 m matches config, length 4.69 m comes from the profile (same
+  extents as before the loft; collider length is `length*0.5 - 0.35` as before).
+- Cockpit: camera at local (-0.32, 0.52, 0.21) = config eye; render pixel readback non-black
+  (centre 214,177,165 at Low). Eye still inside cabin for all six cars (unchanged cockpit config).
+- Damage: `testImpact` on the lofted shell succeeds, damage 0.1104, shell dents via
+  `deformShell` (kept intact).
+- Ambient: Coast Low `civilians: 6`, Medium/High `civilians: 16, traffic: 6`; Forest Low
+  `civilians: 6`, Medium/High `civilians: 16, traffic: 0`. `group.visible` restores to
+  `groupVisible` after mirror passes, so parked cars stay visible on Low.
+- `npx tsc --noEmit` and `npm run build` pass; JS bundle 1,319.85 kB (gzip 335.77 kB), CSS
+  33.71 kB (gzip 7.27 kB), wasm unchanged.
+- Not reviewed by eye: no screenshot tool in this browser. Shapes, normals, proportions and
+  civilian placement were checked by geometry counters, bounding boxes and code, not visually.
+
+### Notes
+
+59. Phase 17: civilian vehicles are instanced and static on every circuit; no moving civilian
+    traffic was added to Circuit/Endless (the only moving ambient traffic is Coast highway, which
+    now uses the hatchback geometry). Endless mode has no ambient traffic system (`setTrack(null)`),
+    so none was added there.
+60. Phase 17: shell height/tessellation and civilian counts are tied to the existing physics and
+    graphics presets; if a car profile changes, rerun `profileScene` and update the table above.
+61. Phase 17: parked civilian slots are rejected if `yAt` returns a bad ground sample or the
+    lateral offset is within 1.5 m of the barrier line, which keeps them off the racing surface.

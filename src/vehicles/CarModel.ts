@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { loftBodyGeometry } from './carBody';
 import { makeContactShadowTexture, drawCrackCanvas } from '../fx/Textures';
 import type { Car } from './Car';
 import type { CarConfig, RimStyle } from './CarConfig';
@@ -312,38 +313,17 @@ export class CarModel {
     D.push(paint, headMat, this.brakeMat);
 
     // ---------- Body shell ----------
-    const shape = new THREE.Shape();
-    body.profile.forEach(([z, y], i) => {
-      const sx = -z;
-      const sy = y - cog;
-      if (i === 0) shape.moveTo(sx, sy);
-      else shape.lineTo(sx, sy);
-    });
-    shape.closePath();
-
+    // Smooth lofted shell: closed side profile x rounded cross-sections, wheel-arch flaring and
+    // a shoulder line, so the paint reads as curved panels rather than an extruded slab.
     const bodyDepth = cfg.width - 0.14;
-    const bodyGeo = new THREE.ExtrudeGeometry(shape, {
-      depth: bodyDepth,
-      bevelEnabled: true,
-      bevelThickness: 0.035,
-      bevelSize: 0.035,
-      bevelSegments: 2,
-      curveSegments: 4,
+    const bodyGeo = loftBodyGeometry({
+      width: cfg.width,
+      wheelbase: cfg.wheelbase,
+      frontWeight: cfg.frontWeight,
+      wheelRadius: cfg.wheelRadius,
+      cogHeight: cog,
+      body,
     });
-    bodyGeo.translate(0, 0, -bodyDepth / 2);
-    bodyGeo.rotateY(Math.PI / 2);
-
-    // Taper the greenhouse toward the roof (tumblehome)
-    const pos = bodyGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const yAbove = pos.getY(i) + cog;
-      if (yAbove > body.taperStart) {
-        const t = clamp((yAbove - body.taperStart) / (body.taperTop - body.taperStart), 0, 1);
-        pos.setX(i, pos.getX(i) * (1 - body.taperAmount * t));
-      }
-    }
-    pos.needsUpdate = true;
-    bodyGeo.computeVertexNormals();
     const shell = new THREE.Mesh(bodyGeo, paint);
     shell.castShadow = true;
     shell.receiveShadow = true;
@@ -857,8 +837,9 @@ export class CarModel {
         hub.position.x = w2 * 0.28;
         outer.add(hub);
         const count = opt.wheelStyle === 'star' ? 5 : 10;
-        const spokeGeo = push(new THREE.BoxGeometry(width * 0.32, r * 0.52, count === 5 ? 0.075 : 0.04));
-        spokeGeo.translate(0, r * 0.36, 0);
+        // Tapered spoke: wide at the hub, narrow at the rim lip, sitting in the wheel plane
+        const spokeGeo = push(new THREE.CylinderGeometry(count === 5 ? 0.022 : 0.016, count === 5 ? 0.05 : 0.032, r * 0.54, 6));
+        spokeGeo.translate(0, r * 0.37, 0);
         for (let k = 0; k < count; k++) {
           const holder = new THREE.Group();
           holder.rotation.x = (k / count) * Math.PI * 2;

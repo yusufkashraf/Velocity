@@ -1,3 +1,39 @@
+# Velocity — Release notes (Phase 17, car models and civilian traffic)
+
+## Overview
+
+Velocity is a browser racing sim (Circuit, Race, Endless, Garage, PWA, benchmark, ghost, delta,
+telemetry, mirrors, weather, damage, AI opponents, autopilot, time trial) on Rapier physics and a
+Three.js renderer.
+
+Phase 17 rebuilds the cars and adds background civilian traffic:
+
+- **Player cars**: all six player bodies are now smooth lofted shells (side profile × rounded
+  cross-sections, tapered greenhouse, wheel arches that follow the wheel radius, shoulder line,
+  rounded nose and tail) instead of extruded boxes. Proportions follow each archetype: Aurelia V10
+  mid-engine supercar, Kestrel R rear-engine flat-six coupe, Hikari RS AWD turbo saloon, Vanguard
+  V8 American muscle coupe, Zephyr S light front-drive track car, Sovereign GT front-engine GT.
+  Rims get tapered spokes; lights, grille, splitter, diffuser, wing, mirrors, exhausts, discs and
+  calipers remain, and paint/clear-coat, glass tint, trim, chrome, rubber and SSS lighting are
+  unchanged. Damage dents still hit the shell, and cockpit eye positions are unchanged.
+- **Civilian vehicles**: new family (hatchback, saloon, van, small lorry, bus) from the same
+  parametric loft at low detail, one instanced vertex-coloured mesh per kind with dull colour
+  variations. Parked outside the barrier around every circuit; Low shows 6, Medium and above show
+  16, and the Coast highway traffic now uses the hatchback model. No physics bodies, never on the
+  racing surface.
+- **Cost** (6-car race, before → after): Coast Low 217 → 250 draws, 72,163 → 108,298 triangles;
+  Coast High 245 → 283, 92,728 → 152,644; Forest Low 216.9 → 252.3, 94,950 → 131,603;
+  Forest High 241.3 → 281.3, 141,118 → 197,009. Low preset keeps ambient life cheap (6 parked
+  civilians, reduced housekeeping traffic hidden as before). Full table in `README.md` and
+  `docs/CHECKLIST.md`.
+- **No regressions**: regression harness numbers are identical to Phase 16 (solo 54.15 s, spread
+  8.6 %, race winner R. VEGA, player P5); `tsc` and build pass; JS bundle 1,319.85 kB
+  (gzip 335.77 kB).
+- **Skipped / rough**: no screenshot tool, so the new shapes were not reviewed by eye; the
+  civilian fleet is static, and moving civilian traffic was not added to Circuit or Endless
+  (Coast highway is the only moving ambient traffic). Civilian glass and wheels are simplified
+  background detail.
+
 # Velocity — Release notes (Phase 15, rendering realism)
 
 ## What the game is now

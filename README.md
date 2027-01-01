@@ -857,6 +857,44 @@ Numbers:
   expert 54.150 (8.6 %); 2-lap Coast race all 6 finish, 0 DNF, winner R. VEGA, player P5.
 - `npx tsc --noEmit` and `npm run build` pass.
 
+
+## Car models and civilian traffic (Phase 17)
+
+- **Player cars**: all six bodies are now smooth lofted parametric shells (side profile × rounded
+  cross-sections, tapered greenhouse, wheel-arch flare, shoulder line, rounded nose and tail)
+  instead of extruded slabs. Wheels get tapered spokes; paints, glass tint, trim, chrome, discs,
+  calipers, lights, wings, exhausts and damage dents are unchanged. Each car keeps its name and
+  role: Aurelia V10 (mid-engine V10 supercar, Lamborghini Huracán / Ferrari 488 type), Kestrel R
+  (rear-engine flat-six coupe, Porsche 911 type), Hikari RS (AWD turbo saloon, Mitsubishi
+  Lancer Evolution / Subaru WRX type), Vanguard V8 (American muscle coupe, Ford Mustang /
+  Dodge Challenger type), Zephyr S (light front-drive track car, Mazda MX-5 / Honda S660 type),
+  Sovereign GT (front-engine GT, Aston Martin DB11 / BMW 8 Series type).
+- **Civilian vehicles**: family hatchback, saloon, van, small lorry and bus built from the same
+  loft system at low detail, one instanced mesh per kind, vertex-coloured with a few dull paint
+  variations. They appear parked outside the barrier around every circuit (paddock/verge car
+  parks) and the existing Coast highway traffic now uses the hatchback. Low shows 6 parked
+  vehicles (4 hatchbacks, 1 saloon, 1 van); Medium/High/Ultra show 16 (6 hatchbacks, 4 saloons,
+  3 vans, 2 lorries, 1 bus) plus the Coast highway traffic. They have no physics bodies and
+  never sit on the racing surface.
+- **Measured cost** (6-car race, dev build, software WebGL in VM; before → after):
+  Coast Low 217 → 250 calls, 72,163 → 108,298 tris, 2.46 → 4.81 ms;
+  Coast Medium 241 → 280, 92,613 → 152,638, 2.48 → 10.31 ms (noisy);
+  Coast High 245 → 283, 92,728 → 152,644, 2.87 → 9.46 ms;
+  Coast Ultra 245 → 283, 92,717 → 152,644, 3.28 → 9.61 ms;
+  Forest Low 216.9 → 252.3, 94,950 → 131,603, 2.14 → 5.17 ms;
+  Forest Medium 237.9 → 278.3, 141,038 → 197,003, 2.36 → 5.87 ms;
+  Forest High 241.3 → 281.3, 141,118 → 197,009, 3.50 → 5.88 ms;
+  Forest Ultra 281.3 calls, 197,009 tris, 6.25 ms (Phase 14 3.74 ms). Frame time is noisy on this
+  software renderer; calls and triangles are the stable comparison.
+- **Not regressed**: regression harness identical (solo 54.15 s, penalty +1 s at 23.4 s, grid
+  ai1/ai2/player/ai3/ai4/ai5, spread 8.6 %, 6 finishers, winner R. VEGA, player P5). Damage and
+  cockpit eye positions work with the new shells. `tsc --noEmit` and `npm run build` pass; JS
+  bundle 1,319.85 kB (gzip 335.77 kB).
+- **Rough / skipped**: no screenshot tool, so the new bodies were not reviewed by eye (checked by
+  geometry counts, bounding boxes and render readback). Civilian fleet is static (no moving
+  traffic added to Circuit/Endless; Endless has no ambient traffic system). Civilian glass is a
+  single dark band per vehicle and wheels are simple cylinders, since they are background props.
+
 ### Rough / skipped
 
 - No screenshot tool in this test browser: the rebuilt cockpit, wheel flip and font look were
