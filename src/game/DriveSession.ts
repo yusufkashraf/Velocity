@@ -11,7 +11,7 @@ import { EndlessRoad } from '../tracks/EndlessRoad';
 import { EndlessRun } from '../systems/EndlessRun';
 import { getEndlessDef, type EndlessModeId } from '../tracks/endlessModes';
 import { DEFAULT_CIRCUIT_ID, getCircuitDef, type TrackPalette } from '../tracks/circuits';
-import { ChaseCamera } from '../cameras/ChaseCamera';
+import { ChaseCamera, type CameraFeel } from '../cameras/ChaseCamera';
 import { LapTimer } from '../systems/LapTimer';
 import {
   blendWeather,
@@ -259,6 +259,13 @@ export class DriveSession {
 
   private cfg!: CarConfig;
   private cameraFov = 58;
+  // ---- Feel: rumble + camera shake inputs ----
+  private rumbleStrong = 0;
+  private rumbleWeak = 0;
+  private rumblePulseS = 0;
+  private rumblePulseW = 0;
+  private rumblePulseMs = 0;
+  private kerbLevel = 0;
   private sampleIdx = 0;
   private lateral = 0;
   private simTime = 0;
@@ -959,7 +966,7 @@ export class DriveSession {
         return;
       }
     }
-    if (input.consumePress('KeyC')) {
+    if (input.consumePress('KeyC') || input.consumePress('PadY')) {
       const count = this.road ? 4 : CAMERA_NAMES.length;
       this.cameraMode = ((this.cameraMode + 1) % count) as CameraMode;
     }
@@ -969,9 +976,9 @@ export class DriveSession {
       brake: input.brake,
       steer: input.steer,
       handbrake: input.handbrake,
-      shiftUp: input.consumePress('KeyE'),
-      shiftDown: input.consumePress('KeyQ'),
-      toggleAuto: input.consumePress('KeyM'),
+      shiftUp: input.isPadShiftUp() || input.consumePress('KeyE'),
+      shiftDown: input.isPadShiftDown() || input.consumePress('KeyQ'),
+      toggleAuto: input.consumePress('KeyM') || input.consumePress('PadBack'),
     };
     this.throttleHeld = input.throttle > 0.1;
 
@@ -998,6 +1005,10 @@ export class DriveSession {
       const strength = Math.min(1, this.impactAcc / 22);
       this.condition.addImpact(strength);
       this.audio.impact(strength);
+      this.chase.addShake(0.18 + strength * 0.9);
+      this.rumblePulseS = Math.max(this.rumblePulseS, Math.min(1, 0.35 + strength * 0.65));
+      this.rumblePulseW = Math.max(this.rumblePulseW, Math.min(1, 0.25 + strength * 0.5));
+      this.rumblePulseMs = Math.max(this.rumblePulseMs, 140 + strength * 160);
       this.impactAcc = 0;
     }
     // Tyre wear builds with distance and sliding; both damage and wear trim grip slightly.
@@ -1021,11 +1032,13 @@ export class DriveSession {
     const t = this.car.body.translation();
     if (this.road) {
       this.updateEndless(dt, t.x, t.y, t.z);
+      this.updateRumble(dt, null);
       return;
     }
     const idx = this.track.nearestSample(t.x, t.z, this.sampleIdx);
     this.sampleIdx = idx;
     this.lateral = this.track.lateralAt(t.x, t.z, idx).lateral;
+    this.updateRumble(dt, this.track);
     if (this.race) {
       // The player's lap timer only runs once the lights are out
       if (this.race.state !== 'countdown') {
@@ -1039,6 +1052,79 @@ export class DriveSession {
     } else {
       this.timer.update(dt, idx, this.lateral);
     }
+  }
+
+  /**
+   * Rumble sources: tyre slip (weak), kerbs and rough surfaces (weak + strong), impacts
+   * (pulse, set in fixedUpdate). Also gives the camera its kerb shake level.
+   */
+  private updateRumble(dt: number, track: Track | null): void {
+    let slip = 0;
+    let rough = 0;
+    let gravel = 0;
+    for (const w of this.car.wheels) {
+      if (!w.contact) continue;
+      const sid = w.surface.id;
+      if (sid === 'asphalt') {
+        slip = Math.max(slip, Math.abs(w.slipAngle) * 1.0, Math.abs(w.slipRatio) * 0.75);
+        if (Math.abs(w.brakeT) > 0.8 && Math.abs(w.omega) < 2) slip = Math.max(slip, 0.7);
+      } else if (sid !== 'wall') {
+        if (sid === 'grass' || sid === 'snow') rough = Math.max(rough, 1);
+        else gravel = Math.max(gravel, sid === 'sand' ? 1 : 0.7);
+      }
+    }
+    // Kerbs: the wheels sit on the striped band just outside the asphalt edge
+    let kerb = 0;
+    if (track && this.car.speedAbs > 3) {
+      const absLat = Math.abs(this.lateral);
+      const hw = track.halfWidth;
+      const kw = track.kerbWidth;
+      if (absLat > hw - 0.1 && absLat <= hw + kw + 0.05) {
+        kerb = Math.min(1, (absLat - (hw - 0.1)) / 0.25) * Math.min(1, (hw + kw + 0.05 - absLat) / 0.2);
+      } else if (absLat > hw + kw + 0.05) {
+        gravel = Math.max(gravel, 1);
+      }
+    }
+    // Smooth quickly so the rumble does not flicker between steps
+    const a = 1 - Math.exp(-dt * 22);
+    this.kerbLevel += (kerb - this.kerbLevel) * a;
+    const speedK = Math.min(1, this.car.speedAbs / 30);
+    const slide = Math.max(0, slip - 0.16);
+    const slipW = Math.min(1, slide / 0.55) * (0.35 + 0.45 * speedK);
+    const roughS = rough * (0.12 + 0.28 * speedK);
+    const gravelS = gravel * (0.22 + 0.4 * speedK);
+    const kerbW = this.kerbLevel * (0.25 + 0.45 * speedK);
+    const kerbS = this.kerbLevel * 0.25 * speedK;
+    // Body slide / handbrake at speed adds a little weak rumble
+    const targetW = Math.min(1, Math.max(slipW, gravelS, kerbW));
+    const targetS = Math.min(1, Math.max(roughS, gravelS * 0.7, kerbS, slipW * 0.25));
+    const b = 1 - Math.exp(-dt * 18);
+    this.rumbleWeak += (targetW - this.rumbleWeak) * b;
+    this.rumbleStrong += (targetS - this.rumbleStrong) * b;
+  }
+
+  /** Current rumble levels (strong, weak 0..1). */
+  getRumble(): { strong: number; weak: number } {
+    return { strong: this.rumbleStrong, weak: this.rumbleWeak };
+  }
+
+  /** Returns one pending impact rumble pulse, or null. Clears it. */
+  consumeRumblePulse(): { strong: number; weak: number; ms: number } | null {
+    if (this.rumblePulseMs <= 0) return null;
+    const p = { strong: this.rumblePulseS, weak: this.rumblePulseW, ms: this.rumblePulseMs };
+    this.rumblePulseS = 0;
+    this.rumblePulseW = 0;
+    this.rumblePulseMs = 0;
+    return p;
+  }
+
+  /** Camera feel options (stiffness, distance, shake, dynamic FOV, pull). */
+  setCameraFeel(feel: Partial<CameraFeel>): void {
+    this.chase.setFeel(feel);
+  }
+
+  getCameraFeel(): CameraFeel {
+    return { ...this.chase.feel };
   }
 
   /** Sparks when the body scrapes a barrier (wall colliders in contact while moving). */
@@ -1172,9 +1258,11 @@ export class DriveSession {
     }
 
     if (mode <= 1) {
+      const endActive = this.road !== null;
+      const kerbShake = endActive ? 0 : this.kerbLevel * Math.min(1, this.car.speedAbs / 25);
       this.chase.mode = mode;
       this.chase.setFov(this.cameraFov);
-      this.chase.update(frameDt, this.carPos, this.carQuat, this.car.speed, braking);
+      this.chase.update(frameDt, this.carPos, this.carQuat, this.car.speed, braking, kerbShake);
       this.cameraFov = camera.fov;
     } else if (mode === 4 && this.circuitLive) {
       // Circuit overview: fixed camera framing the whole loop
@@ -1398,6 +1486,8 @@ export class DriveSession {
       esc: this.car.escActive,
       setup: { ...this.car.setup },
       cameraMode: this.cameraMode,
+      cameraFov: +this.cameraFov.toFixed(2),
+      cameraFeel: this.chase.feel,
       // Lap timing is disabled while an endless mode runs.
       lap: endActive ? 0 : this.timer.lap,
       currentLap: endActive ? 0 : this.timer.current,
@@ -1406,6 +1496,9 @@ export class DriveSession {
       sector1: endActive ? null : this.timer.sector1,
       sector2: endActive ? null : this.timer.sector2,
       splitsLast: (endActive ? [null, null, null] : [...this.timer.splitsLast]) as [number | null, number | null, number | null],
+      sectorBest: (endActive ? [null, null, null] : [...this.timer.sectorBest]) as [number | null, number | null, number | null],
+      lastDelta: endActive ? null : this.timer.lastDelta,
+      rumble: { strong: +this.rumbleStrong.toFixed(3), weak: +this.rumbleWeak.toFixed(3), kerb: +this.kerbLevel.toFixed(3) },
       invalid: endActive ? false : this.timer.invalid,
       invalidReason: endActive ? '' : this.timer.invalidReason,
       lastValid: endActive ? true : this.timer.lastValid,

@@ -24,6 +24,67 @@ export interface CarCustomization {
 
 export type PlayMode = 'circuit' | 'endless';
 
+/** Controls, camera and accessibility settings (saved with the garage state). */
+export interface ControlsSettings {
+  /** Gamepad stick dead zone 0..0.4 */
+  steerDeadZone: number;
+  /** Gamepad stick sensitivity 0.5..1.5 */
+  steerSensitivity: number;
+  /** Keyboard steering ramps in and out instead of snapping */
+  keyboardSmoothing: boolean;
+  /** Rumble strength 0..1 */
+  vibration: number;
+}
+
+export interface CameraSettings {
+  /** Camera stiffness 0.5..1.6 (how fast the chase camera follows) */
+  stiffness: number;
+  /** Camera distance 0.8..1.3 */
+  distance: number;
+  /** Shake amount 0..1.5 (0 = off) */
+  shake: number;
+}
+
+export const DEFAULT_CONTROLS: ControlsSettings = {
+  steerDeadZone: 0.12,
+  steerSensitivity: 1,
+  keyboardSmoothing: true,
+  vibration: 0.7,
+};
+
+export const DEFAULT_CAMERA: CameraSettings = {
+  stiffness: 1,
+  distance: 1,
+  shake: 1,
+};
+
+export interface AccessibilitySettings {
+  /** Speed-based field of view change (default on) */
+  dynamicFov: boolean;
+  /** Camera pull on hard braking / acceleration (default on) */
+  cameraPull: boolean;
+  /** Show the circuit minimap (default on) */
+  minimap: boolean;
+  /** Show the key / button hints (default on) */
+  hints: boolean;
+  /** HUD scale 0.85..1.25 */
+  hudScale: number;
+  /** High-contrast HUD (brighter panels and text) */
+  highContrast: boolean;
+  /** Reduce motion: no camera shake, no pull, no dynamic field of view */
+  reduceMotion: boolean;
+}
+
+export const DEFAULT_ACCESSIBILITY: AccessibilitySettings = {
+  dynamicFov: true,
+  cameraPull: true,
+  minimap: true,
+  hints: true,
+  hudScale: 1,
+  highContrast: false,
+  reduceMotion: false,
+};
+
 export interface GarageState {
   selectedCarId: string;
   circuitId: string;
@@ -48,6 +109,12 @@ export interface GarageState {
   difficulty: DifficultyId;
   /** Qualifying lap before single / sprint races */
   qualifying: boolean;
+  /** Gamepad, keyboard and vibration settings */
+  controls: ControlsSettings;
+  /** Chase camera feel */
+  camera: CameraSettings;
+  /** FOV, pull, minimap, hints, HUD scale, contrast, reduce motion */
+  accessibility: AccessibilitySettings;
 }
 
 export const RIM_STYLES: Array<{ id: RimStyle; name: string }> = [
@@ -128,6 +195,9 @@ export class GarageStore {
       raceMode: 'free',
       difficulty: 'normal',
       qualifying: false,
+      controls: { ...DEFAULT_CONTROLS },
+      camera: { ...DEFAULT_CAMERA },
+      accessibility: { ...DEFAULT_ACCESSIBILITY },
     };
   }
 
@@ -170,6 +240,29 @@ export class GarageStore {
         base.difficulty = parsed.difficulty;
       }
       if (typeof parsed.qualifying === 'boolean') base.qualifying = parsed.qualifying;
+      const pc = parsed.controls as Partial<ControlsSettings> | undefined;
+      if (pc && typeof pc === 'object') {
+        if (typeof pc.steerDeadZone === 'number' && isFinite(pc.steerDeadZone)) base.controls.steerDeadZone = clamp(pc.steerDeadZone, 0, 0.4);
+        if (typeof pc.steerSensitivity === 'number' && isFinite(pc.steerSensitivity)) base.controls.steerSensitivity = clamp(pc.steerSensitivity, 0.5, 1.5);
+        if (typeof pc.keyboardSmoothing === 'boolean') base.controls.keyboardSmoothing = pc.keyboardSmoothing;
+        if (typeof pc.vibration === 'number' && isFinite(pc.vibration)) base.controls.vibration = clamp(pc.vibration, 0, 1);
+      }
+      const pcm = parsed.camera as Partial<CameraSettings> | undefined;
+      if (pcm && typeof pcm === 'object') {
+        if (typeof pcm.stiffness === 'number' && isFinite(pcm.stiffness)) base.camera.stiffness = clamp(pcm.stiffness, 0.5, 1.6);
+        if (typeof pcm.distance === 'number' && isFinite(pcm.distance)) base.camera.distance = clamp(pcm.distance, 0.8, 1.3);
+        if (typeof pcm.shake === 'number' && isFinite(pcm.shake)) base.camera.shake = clamp(pcm.shake, 0, 1.5);
+      }
+      const pa = parsed.accessibility as Partial<AccessibilitySettings> | undefined;
+      if (pa && typeof pa === 'object') {
+        if (typeof pa.dynamicFov === 'boolean') base.accessibility.dynamicFov = pa.dynamicFov;
+        if (typeof pa.cameraPull === 'boolean') base.accessibility.cameraPull = pa.cameraPull;
+        if (typeof pa.minimap === 'boolean') base.accessibility.minimap = pa.minimap;
+        if (typeof pa.hints === 'boolean') base.accessibility.hints = pa.hints;
+        if (typeof pa.hudScale === 'number' && isFinite(pa.hudScale)) base.accessibility.hudScale = clamp(pa.hudScale, 0.85, 1.25);
+        if (typeof pa.highContrast === 'boolean') base.accessibility.highContrast = pa.highContrast;
+        if (typeof pa.reduceMotion === 'boolean') base.accessibility.reduceMotion = pa.reduceMotion;
+      }
       if (parsed.cars && typeof parsed.cars === 'object') {
         for (const cfg of CARS) {
           base.cars[cfg.id] = sanitizeCustomization(cfg, (parsed.cars as Record<string, unknown>)[cfg.id]);

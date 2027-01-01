@@ -46,6 +46,10 @@ export class LapTimer {
   sector2: number | null = null;
   /** Last completed lap's three sector times */
   splitsLast: [number | null, number | null, number | null] = [null, null, null];
+  /** Best sector times seen on this circuit (persisted; personal bests, not tied to a lap) */
+  sectorBest: [number | null, number | null, number | null] = [null, null, null];
+  /** Last valid lap minus the previous best (negative = faster) */
+  lastDelta: number | null = null;
   /** True when the current lap has already been invalidated */
   invalid = false;
   invalidReason = '';
@@ -72,10 +76,12 @@ export class LapTimer {
   private readonly s1At: number;
   private readonly s2At: number;
   private readonly storageKey: string;
+  private readonly sectorKey: string;
   private readonly persist: boolean;
 
   constructor(opts: LapTimerOptions) {
     this.storageKey = `velocity.best.${opts.trackId}`;
+    this.sectorKey = `velocity.sectors.${opts.trackId}`;
     this.persist = opts.persist ?? true;
     this.n = opts.sampleCount;
     this.spacing = opts.spacing;
@@ -87,6 +93,33 @@ export class LapTimer {
     this.prevIdx = 0;
     this.pos = 0;
     this.loadBest();
+    this.loadSectors();
+  }
+
+  private loadSectors(): void {
+    if (!this.persist) return;
+    try {
+      const raw = localStorage.getItem(this.sectorKey);
+      if (!raw) return;
+      const arr = JSON.parse(raw) as unknown;
+      if (Array.isArray(arr) && arr.length === 3) {
+        for (let i = 0; i < 3; i++) {
+          const v = arr[i];
+          this.sectorBest[i] = typeof v === 'number' && isFinite(v) && v > 0 ? v : null;
+        }
+      }
+    } catch {
+      // ignore bad data
+    }
+  }
+
+  private saveSectors(): void {
+    if (!this.persist) return;
+    try {
+      localStorage.setItem(this.sectorKey, JSON.stringify(this.sectorBest));
+    } catch {
+      // ignore
+    }
   }
 
   private loadBest(): void {
@@ -130,6 +163,7 @@ export class LapTimer {
     this.sector1 = null;
     this.sector2 = null;
     this.splitsLast = [null, null, null];
+    this.lastDelta = null;
     this.s1Done = false;
     this.s2Done = false;
     this.offTrackTime = 0;
@@ -235,10 +269,23 @@ export class LapTimer {
       ];
       if (this.lastValid) {
         this.validLaps++;
+        this.lastDelta = this.best !== null ? lapTime - this.best : null;
         if (this.best === null || lapTime < this.best) {
           this.best = lapTime;
           this.saveBest();
         }
+        // Sector personal bests (only from valid laps with all three splits)
+        let changed = false;
+        for (let i = 0; i < 3; i++) {
+          const st = this.splitsLast[i];
+          if (st === null || st <= 0) continue;
+          const b = this.sectorBest[i];
+          if (b === null || st < b) {
+            this.sectorBest[i] = st;
+            changed = true;
+          }
+        }
+        if (changed) this.saveSectors();
       } else {
         this.invalidLaps++;
       }

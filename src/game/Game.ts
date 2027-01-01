@@ -4,11 +4,23 @@ import { Input } from '../engine/Input';
 import { FixedLoop } from '../engine/FixedLoop';
 import { DriveSession, FIXED_DT, CAMERA_NAMES } from './DriveSession';
 import { GarageScene, GARAGE_CAMERAS } from '../garage/GarageScene';
-import { GarageStore, type CarCustomization } from '../garage/GarageStore';
+import {
+  GarageStore,
+  type CarCustomization,
+  type ControlsSettings,
+  type CameraSettings,
+  type AccessibilitySettings,
+} from '../garage/GarageStore';
 import { getCarSpecs } from '../garage/performance';
 import { GarageUI, type GarageUIHandlers } from '../ui/GarageUI';
 import { GRAPHICS_DEFS, graphicsDef, isGraphicsPreset } from '../systems/Graphics';
 import { Hud } from '../ui/Hud';
+import { MenuUI, type MenuScreen, type MenuValues } from '../ui/MenuUI';
+import {
+  DEFAULT_CONTROLS,
+  DEFAULT_CAMERA,
+  DEFAULT_ACCESSIBILITY,
+} from '../garage/GarageStore';
 import { getCarConfig } from '../vehicles/cars';
 import type { CarModelOptions } from '../vehicles/CarModel';
 import type { CarSetup, RimStyle } from '../vehicles/CarConfig';
@@ -50,7 +62,16 @@ export class Game {
   private garageRoot!: HTMLElement;
   private hudRoot!: HTMLElement;
   private resultsEl!: HTMLElement;
-  mode: 'drive' | 'garage' = 'drive';
+  mode: 'menu' | 'drive' | 'garage' | 'paused' = 'menu';
+  private menuUI!: MenuUI;
+  private menuRoot!: HTMLElement;
+  private pauseRoot!: HTMLElement;
+  private loadingEl!: HTMLElement;
+  private loadingText!: HTMLElement;
+  /** True while a loading screen is up between the menu and the track */
+  private busy = false;
+  /** Loading screen hold time (ms); 0 in automated tests */
+  loadDelayMs = 420;
   // ---- Race state (results screen, championship) ----
   private resultsShown = false;
   private champ: ChampionshipState = newChampionship();
@@ -59,6 +80,7 @@ export class Game {
 
   private dragging = false;
   private lastPointerX = 0;
+  private lastDevice = '';
   private readonly onResize = () => this.resize();
 
   constructor(private readonly canvas: HTMLCanvasElement) {}
@@ -96,6 +118,7 @@ export class Game {
     this.drive.setTime(this.store.state.timeOfDay, this.store.state.timeCycle);
     this.drive.setAudioSettings(this.store.state.audioVolume, this.store.state.audioMuted);
     this.applyGraphics();
+    this.applyFeelSettings();
     // Restore the saved endless mode (the init above always starts on the saved circuit)
     if (this.store.state.playMode === 'endless') {
       this.drive.setEndless(this.store.state.endlessModeId);
@@ -125,8 +148,18 @@ export class Game {
       setQualifying: (on) => this.setQualifying(on),
       resetChampionship: () => this.resetChampionship(),
       drive: () => this.closeGarage(),
+      toMenu: () => this.garageToMenu(),
     };
     this.garageUI = new GarageUI(this.garageRoot, this.store, handlers);
+    this.menuRoot = document.getElementById('menu-root')!;
+    this.pauseRoot = document.getElementById('pause-root')!;
+    this.loadingEl = document.getElementById('loading')!;
+    this.loadingText = document.getElementById('loading-text')!;
+    this.menuUI = new MenuUI(this.menuRoot, this.pauseRoot, {
+      action: (a, v) => this.onMenuAction(a, v),
+      set: (k, v) => this.onMenuSet(k, v),
+    });
+    document.body.dataset.device = 'keyboard';
 
     // Pointer drag rotates the turntable
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
@@ -143,6 +176,7 @@ export class Game {
       (dt) => this.fixedUpdate(dt),
       (alpha, frameDt) => this.render(alpha, frameDt),
     );
+    this.toMenu();
   }
 
   start(): void {
@@ -158,6 +192,8 @@ export class Game {
     window.removeEventListener('keydown', this.onAudioGesture);
     window.removeEventListener('pointerdown', this.onAudioGesture);
     this.resultsEl?.removeEventListener('click', this.onResultsClick);
+    window.clearTimeout(this.loadTimer);
+    this.menuUI?.dispose?.();
     this.input?.dispose();
     this.garageUI?.dispose?.();
     this.drive?.dispose();
@@ -169,49 +205,500 @@ export class Game {
   // Mode switching
   // ---------------------------------------------------------------------------------------------
 
+  /** Open the garage from the menu or from the drive view. */
   openGarage(): void {
-    if (this.mode === 'garage') return;
+    if (this.mode === 'garage' || this.busy) return;
     this.drive.setAudioActive(false);
     // Sync the live car setup (e.g. gearbox mode toggled with M while driving) into the saved state
-    const tel = this.drive.getTelemetry();
-    const live = this.store.get(tel.carId);
-    live.setup = { ...tel.setup };
-    this.store.save();
+    if (this.mode === 'drive' || this.mode === 'paused') {
+      const tel = this.drive.getTelemetry();
+      const live = this.store.get(tel.carId);
+      live.setup = { ...tel.setup };
+      this.store.save();
+    }
 
     this.mode = 'garage';
+    this.menuUI.hideMenu();
+    this.menuUI.hidePause();
+    this.hideResults();
     this.garageRoot.classList.remove('hidden');
     this.hudRoot.classList.add('hud-hidden');
+    document.body.classList.remove('in-menu');
     const cfg = getCarConfig(this.store.state.selectedCarId);
     const custom = this.store.get(cfg.id);
     this.garage.setCar(cfg, this.modelOptions(custom));
     this.garage.setCameraPreset(this.store.state.cameraAngle);
     this.garage.setAutoRotate(this.store.state.autoRotate);
     this.garageUI.refresh();
+    this.input.clearPresses();
   }
 
+  /** Leave the garage and start driving what the saved settings ask for. */
   closeGarage(): void {
-    if (this.mode === 'drive') return;
+    if (this.mode !== 'garage' && this.mode !== 'menu' && this.mode !== 'paused') return;
     this.mode = 'drive';
     this.drive.setAudioActive(true);
     this.garageRoot.classList.add('hidden');
+    this.menuUI.hideMenu();
+    this.menuUI.hidePause();
+    document.body.classList.remove('in-menu');
     this.hudRoot.classList.remove('hud-hidden');
-    const cfg = getCarConfig(this.store.state.selectedCarId);
+    this.input.clearPresses();
+    this.loadDriveScene();
+  }
+
+  /** Sync the live scene with the saved car, circuit / endless mode, weather and time, then start. */
+  private loadDriveScene(): void {
+    const s = this.store.state;
+    const cfg = getCarConfig(s.selectedCarId);
     const custom = this.store.get(cfg.id);
-    if (this.store.state.playMode === 'endless') {
+    if (s.playMode === 'endless') {
       this.drive.clearRace();
-      this.drive.setEndless(this.store.state.endlessModeId);
-      this.drive.setWeather(this.store.state.weather, true);
-      this.drive.setTime(this.store.state.timeOfDay, this.store.state.timeCycle);
+      this.drive.setEndless(s.endlessModeId);
+      this.drive.setWeather(s.weather, true);
+      this.drive.setTime(s.timeOfDay, s.timeCycle);
       this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
       this.drive.cameraMode = 0;
     } else {
-      this.drive.setCircuit(this.store.state.circuitId);
-      this.drive.setWeather(this.store.state.weather, true);
-      this.drive.setTime(this.store.state.timeOfDay, this.store.state.timeCycle);
+      this.drive.setCircuit(s.circuitId);
+      this.drive.setWeather(s.weather, true);
+      this.drive.setTime(s.timeOfDay, s.timeCycle);
       this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
       this.drive.cameraMode = 0;
       this.startDrive();
     }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Menu, pause and loading flow
+  // ---------------------------------------------------------------------------------------------
+
+  /** Back to the main menu (from pause, garage or results). */
+  toMenu(): void {
+    this.hideResults();
+    this.hideLoading();
+    this.busy = false;
+    this.mode = 'menu';
+    this.drive.setAudioActive(false);
+    this.enterMenuUi();
+    this.input?.clearPresses();
+    this.menuUI?.showMain();
+    if (this.menuUI) this.refreshMenu(true);
+  }
+
+  private enterMenuUi(): void {
+    this.hudRoot?.classList.add('hud-hidden');
+    this.garageRoot?.classList.add('hidden');
+    document.body.classList.add('in-menu');
+  }
+
+  /** Freeze the drive session and show the pause menu. */
+  pause(): void {
+    if (this.mode !== 'drive' || this.resultsShown || this.busy) return;
+    this.mode = 'paused';
+    this.drive.setAudioActive(false);
+    this.input.clearPresses();
+    this.menuUI.setValues(this.menuValues());
+    this.menuUI.showPause();
+  }
+
+  /** Resume from the pause menu. */
+  resume(): void {
+    if (this.mode !== 'paused') return;
+    this.mode = 'drive';
+    this.menuUI.hidePause();
+    this.drive.setAudioActive(true);
+    this.input.clearPresses();
+  }
+
+  /** Restart the current session from the grid (pause menu). */
+  private restartSession(): void {
+    if (this.mode !== 'paused') return;
+    this.mode = 'drive';
+    this.menuUI.hidePause();
+    this.hideResults();
+    this.drive.setAudioActive(true);
+    this.input.clearPresses();
+    this.loadDriveScene();
+  }
+
+  private showLoading(text: string): void {
+    if (!this.loadingEl) return;
+    if (this.loadingText) this.loadingText.textContent = text;
+    this.loadingEl.classList.remove('hidden');
+    this.loadingEl.classList.remove('done');
+  }
+
+  private hideLoading(): void {
+    this.loadingEl?.classList.add('hidden');
+    this.loadingEl?.classList.add('done');
+  }
+
+  private loadTimer = 0;
+
+  /** Start the saved session with a short loading screen (from the main menu). */
+  private launchDrive(): void {
+    if (this.busy) return;
+    this.busy = true;
+    const s = this.store.state;
+    const what =
+      s.playMode === 'endless'
+        ? getEndlessDef(s.endlessModeId).name
+        : `${getCircuitDef(s.circuitId).name} · ${raceModeDef(s.raceMode).label}`;
+    this.showLoading(`Loading ${what}…`);
+    this.input.clearPresses();
+    const go = () => {
+      this.loadTimer = 0;
+      if (!this.busy) return;
+      this.busy = false;
+      this.hideLoading();
+      this.mode = 'drive';
+      this.menuUI.hideMenu();
+      this.menuUI.hidePause();
+      this.hideResults();
+      document.body.classList.remove('in-menu');
+      this.garageRoot.classList.add('hidden');
+      this.hudRoot.classList.remove('hud-hidden');
+      this.drive.setAudioActive(true);
+      this.input.clearPresses();
+      this.loadDriveScene();
+    };
+    if (this.loadDelayMs <= 0) go();
+    else this.loadTimer = window.setTimeout(go, this.loadDelayMs);
+  }
+
+  /** Main-menu "QUICK RACE": single race on the selected circuit. */
+  startQuickRace(): void {
+    const s = this.store.state;
+    s.playMode = 'circuit';
+    s.raceMode = 'single';
+    this.store.save();
+    if (this.mode === 'drive' || this.mode === 'paused') {
+      this.mode = 'drive';
+      this.menuUI.hidePause();
+      this.hudRoot.classList.remove('hud-hidden');
+      this.loadDriveScene();
+      return;
+    }
+    this.launchDrive();
+  }
+
+  /** Main-menu "CHAMPIONSHIP": resume or start the saved season. */
+  startChampionship(): void {
+    const s = this.store.state;
+    s.playMode = 'circuit';
+    s.raceMode = 'championship';
+    const c = loadChampionship();
+    if (c.done) saveChampionship(newChampionship());
+    this.store.save();
+    if (this.mode === 'drive' || this.mode === 'paused') {
+      this.mode = 'drive';
+      this.menuUI.hidePause();
+      this.hudRoot.classList.remove('hud-hidden');
+      this.loadDriveScene();
+      return;
+    }
+    this.launchDrive();
+  }
+
+  /** Main-menu "FREE PRACTICE" on the selected circuit. */
+  startPractice(): void {
+    const s = this.store.state;
+    s.playMode = 'circuit';
+    s.raceMode = 'free';
+    this.store.save();
+    this.launchDrive();
+  }
+
+  /** Start an endless mode from the menu. */
+  startEndless(id: string): void {
+    if (!isEndlessId(id)) return;
+    const s = this.store.state;
+    s.playMode = 'endless';
+    s.endlessModeId = getEndlessDef(id).id;
+    this.store.save();
+    this.drive.setEndless(s.endlessModeId);
+    this.launchDrive();
+  }
+
+  /** Values shown in the menu, pause menu, settings and about screens. */
+  private menuValues(): MenuValues {
+    const s = this.store.state;
+    const cfg = getCarConfig(s.selectedCarId);
+    const champ = loadChampionship();
+    const champMode = raceModeDef('championship');
+    let bestLap: number | null = null;
+    try {
+      const raw = localStorage.getItem(`velocity.best.${s.circuitId}`);
+      if (raw) {
+        const v = Number(raw);
+        if (isFinite(v) && v > 0) bestLap = v;
+      }
+    } catch {
+      bestLap = null;
+    }
+    let sessionLine = `${cfg.name} · ${getCircuitDef(s.circuitId).name}`;
+    if (this.drive) {
+      const t = this.drive.getTelemetry();
+      if (t.race) {
+        sessionLine = `${raceModeDef(t.race.mode).label} · ${t.circuitName} · lap ${t.race.lap}/${t.race.laps} · P${t.race.position}`;
+      } else if (t.endless) {
+        sessionLine = `${t.endless.modeName} · score ${t.endless.score} · ${Math.round(t.endless.distanceM)} m`;
+      } else {
+        sessionLine = `Free practice · ${t.carName} · ${t.circuitName}`;
+      }
+    }
+    return {
+      carId: cfg.id,
+      carName: cfg.name,
+      circuitId: s.circuitId,
+      circuitName: getCircuitDef(s.circuitId).name,
+      bestLap,
+      difficulty: s.difficulty,
+      qualifying: s.qualifying,
+      graphics: s.graphics,
+      weather: s.weather,
+      timeOfDay: s.timeOfDay,
+      timeCycle: s.timeCycle,
+      audioVolume: s.audioVolume,
+      audioMuted: s.audioMuted,
+      steerDeadZone: s.controls.steerDeadZone,
+      steerSensitivity: s.controls.steerSensitivity,
+      keyboardSmoothing: s.controls.keyboardSmoothing,
+      vibration: s.controls.vibration,
+      cameraStiffness: s.camera.stiffness,
+      cameraDistance: s.camera.distance,
+      cameraShake: s.camera.shake,
+      dynamicFov: s.accessibility.dynamicFov,
+      cameraPull: s.accessibility.cameraPull,
+      minimap: s.accessibility.minimap,
+      hints: s.accessibility.hints,
+      hudScale: s.accessibility.hudScale,
+      highContrast: s.accessibility.highContrast,
+      reduceMotion: s.accessibility.reduceMotion,
+      champRound: champ.round,
+      champRounds: champMode.rounds,
+      champPoints: champ.points[PLAYER_ID] ?? 0,
+      champDone: champ.done,
+      device: this.input.device,
+      padConnected: this.input.padConnected,
+      padId: this.input.padId,
+      sessionLine,
+    };
+  }
+
+  /** Refresh the open menu / pause screen with fresh values (no re-render unless asked). */
+  private refreshMenu(rerender = false): void {
+    if (!this.menuUI) return;
+    if (!this.menuUI.menuOpen && !this.menuUI.pauseOpen) return;
+    this.menuUI.setValues(this.menuValues());
+    if (rerender) this.menuUI.rerender();
+    else this.menuUI.sync();
+  }
+
+  private onMenuAction(action: string, val?: string): void {
+    if (action.startsWith('screen:')) {
+      this.menuUI.showScreen(action.slice(7) as MenuScreen);
+      return;
+    }
+    switch (action) {
+      case 'quick':
+        this.startQuickRace();
+        break;
+      case 'championship':
+        this.startChampionship();
+        break;
+      case 'practice':
+        this.startPractice();
+        break;
+      case 'endless':
+        if (val) this.startEndless(val);
+        break;
+      case 'garage':
+        this.openGarage();
+        break;
+      case 'back':
+        this.menuBack();
+        break;
+      case 'pick-circuit':
+        if (val) {
+          this.selectCircuit(val);
+          this.menuUI.setValues(this.menuValues());
+          this.menuUI.showScreen('circuit');
+          this.menuUI.focusNav(`circ-${val}`);
+        }
+        break;
+      case 'pick-car':
+        if (val) {
+          this.selectCar(val);
+          this.menuUI.setValues(this.menuValues());
+          this.menuUI.showScreen('car');
+          this.menuUI.focusNav(`car-${val}`);
+        }
+        break;
+      case 'resume':
+        this.resume();
+        break;
+      case 'restart':
+        this.restartSession();
+        break;
+      case 'options':
+        this.menuUI.openPauseSettings();
+        break;
+      case 'quit':
+        this.toMenu();
+        break;
+      case 'reset-settings':
+        this.resetFeelSettings();
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** BACK on menu / pause / settings screens. */
+  private menuBack(): void {
+    if (this.mode === 'paused') {
+      if (this.menuUI.showingSettings) this.menuUI.closePauseSettings();
+      else this.resume();
+      return;
+    }
+    if (this.mode === 'garage') {
+      this.garageToMenu();
+      return;
+    }
+    if (this.mode === 'menu' && this.menuUI.screen !== 'main') {
+      this.menuUI.showScreen('main');
+    }
+  }
+
+  /** Leave the garage without driving (BACK). */
+  private garageToMenu(): void {
+    if (this.mode !== 'garage') return;
+    this.mode = 'menu';
+    this.drive.setAudioActive(false);
+    this.garageRoot.classList.add('hidden');
+    this.enterMenuUi();
+    this.input.clearPresses();
+    this.menuUI.setValues(this.menuValues());
+    this.menuUI.showMain();
+  }
+
+  private onMenuSet(key: string, value: number | string | boolean): void {
+    switch (key) {
+      case 'graphics':
+        this.setGraphics(String(value));
+        break;
+      case 'weather':
+        this.setWeather(String(value));
+        break;
+      case 'timeOfDay':
+        this.setTimeOfDay(Number(value));
+        break;
+      case 'timeCycle':
+        this.setTimeCycle(Boolean(value));
+        break;
+      case 'audioVolume':
+        this.setAudioVolume(Number(value));
+        break;
+      case 'audioMuted':
+        this.setAudioMuted(Boolean(value));
+        break;
+      case 'steerDeadZone':
+        this.setControlSettings({ steerDeadZone: Number(value) });
+        break;
+      case 'steerSensitivity':
+        this.setControlSettings({ steerSensitivity: Number(value) });
+        break;
+      case 'keyboardSmoothing':
+        this.setControlSettings({ keyboardSmoothing: Boolean(value) });
+        break;
+      case 'vibration':
+        this.setControlSettings({ vibration: Number(value) });
+        break;
+      case 'cameraStiffness':
+        this.setCameraSettings({ stiffness: Number(value) });
+        break;
+      case 'cameraDistance':
+        this.setCameraSettings({ distance: Number(value) });
+        break;
+      case 'cameraShake':
+        this.setCameraSettings({ shake: Number(value) });
+        break;
+      case 'dynamicFov':
+        this.setAccessibilitySettings({ dynamicFov: Boolean(value) });
+        break;
+      case 'cameraPull':
+        this.setAccessibilitySettings({ cameraPull: Boolean(value) });
+        break;
+      case 'minimap':
+        this.setAccessibilitySettings({ minimap: Boolean(value) });
+        break;
+      case 'hints':
+        this.setAccessibilitySettings({ hints: Boolean(value) });
+        break;
+      case 'hudScale':
+        this.setAccessibilitySettings({ hudScale: Number(value) });
+        break;
+      case 'highContrast':
+        this.setAccessibilitySettings({ highContrast: Boolean(value) });
+        break;
+      case 'reduceMotion':
+        this.setAccessibilitySettings({ reduceMotion: Boolean(value) });
+        break;
+      default:
+        break;
+    }
+    this.refreshMenu(false);
+  }
+
+  /** Put controls, camera and accessibility back to their defaults (saved). */
+  resetFeelSettings(): void {
+    this.store.state.controls = { ...DEFAULT_CONTROLS };
+    this.store.state.camera = { ...DEFAULT_CAMERA };
+    this.store.state.accessibility = { ...DEFAULT_ACCESSIBILITY };
+    this.store.save();
+    this.applyFeelSettings();
+    this.garageUI.refresh();
+    this.refreshMenu(false);
+    this.menuUI.flash('Settings reset to defaults');
+  }
+
+  /** Keyboard / gamepad navigation for the menu and pause screens. */
+  private menuKeys(): void {
+    const i = this.input;
+    const up = i.consumePress('ArrowUp') || i.consumePress('KeyW') || i.consumePress('PadUp');
+    const down = i.consumePress('ArrowDown') || i.consumePress('KeyS') || i.consumePress('PadDown');
+    const left = i.consumePress('ArrowLeft') || i.consumePress('KeyA') || i.consumePress('PadLeft');
+    const right = i.consumePress('ArrowRight') || i.consumePress('KeyD') || i.consumePress('PadRight');
+    const ok =
+      i.consumePress('Enter') ||
+      i.consumePress('NumpadEnter') ||
+      i.consumePress('Space') ||
+      i.consumePress('PadA');
+    const back = i.consumePress('Escape') || i.consumePress('Backspace') || i.consumePress('PadB');
+    const start = i.consumePress('KeyP') || i.consumePress('PadStart');
+    if (this.mode === 'garage') {
+      if (back || start) this.garageToMenu();
+      return;
+    }
+    if (this.mode === 'paused') {
+      if (back || start) {
+        if (this.menuUI.showingSettings) this.menuUI.closePauseSettings();
+        else this.resume();
+        return;
+      }
+    } else if (this.mode === 'menu') {
+      if (back || start) {
+        this.menuBack();
+        return;
+      }
+    }
+    if (up) this.menuUI.navDir(-1);
+    else if (down) this.menuUI.navDir(1);
+    else if (left) this.menuUI.navLateral(-1);
+    else if (right) this.menuUI.navLateral(1);
+    else if (ok) this.menuUI.activate();
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -467,6 +954,83 @@ export class Game {
     this.garageUI.refresh();
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // Feel settings: controls, camera, accessibility
+  // ---------------------------------------------------------------------------------------------
+
+  /** Push the saved control, camera and accessibility settings into input, camera and DOM. */
+  private applyFeelSettings(): void {
+    const s = this.store.state;
+    const c = s.controls;
+    const cam = s.camera;
+    const a = s.accessibility;
+    this.input.setConfig({
+      steerDeadZone: c.steerDeadZone,
+      steerSensitivity: c.steerSensitivity,
+      keyboardSmoothing: c.keyboardSmoothing,
+      vibration: c.vibration,
+    });
+    const reduce = a.reduceMotion;
+    this.drive.setCameraFeel({
+      stiffness: cam.stiffness,
+      distance: cam.distance,
+      shake: reduce ? 0 : cam.shake,
+      dynamicFov: a.dynamicFov && !reduce,
+      pull: a.cameraPull && !reduce,
+    });
+    this.applyUiSettings();
+  }
+
+  /** HUD scale, high contrast, minimap / hint visibility (DOM classes and CSS variables). */
+  private applyUiSettings(): void {
+    const a = this.store.state.accessibility;
+    const body = document.body;
+    body.classList.toggle('high-contrast', a.highContrast);
+    body.classList.toggle('hints-off', !a.hints);
+    body.classList.toggle('minimap-off', !a.minimap);
+    if (this.hudRoot) this.hudRoot.style.setProperty('--hud-scale', String(a.hudScale));
+    const map = document.getElementById('map-panel');
+    if (map) map.classList.toggle('hidden', !a.minimap);
+  }
+
+  /** Gamepad dead zone, sensitivity, keyboard smoothing and vibration strength (saved). */
+  setControlSettings(partial: Partial<ControlsSettings>): void {
+    const c = this.store.state.controls;
+    if (typeof partial.steerDeadZone === 'number' && isFinite(partial.steerDeadZone)) c.steerDeadZone = Math.max(0, Math.min(0.4, partial.steerDeadZone));
+    if (typeof partial.steerSensitivity === 'number' && isFinite(partial.steerSensitivity)) c.steerSensitivity = Math.max(0.5, Math.min(1.5, partial.steerSensitivity));
+    if (typeof partial.keyboardSmoothing === 'boolean') c.keyboardSmoothing = partial.keyboardSmoothing;
+    if (typeof partial.vibration === 'number' && isFinite(partial.vibration)) c.vibration = Math.max(0, Math.min(1, partial.vibration));
+    this.store.save();
+    this.applyFeelSettings();
+    this.garageUI.refresh();
+  }
+
+  /** Camera stiffness, distance and shake (saved). */
+  setCameraSettings(partial: Partial<CameraSettings>): void {
+    const c = this.store.state.camera;
+    if (typeof partial.stiffness === 'number' && isFinite(partial.stiffness)) c.stiffness = Math.max(0.5, Math.min(1.6, partial.stiffness));
+    if (typeof partial.distance === 'number' && isFinite(partial.distance)) c.distance = Math.max(0.8, Math.min(1.3, partial.distance));
+    if (typeof partial.shake === 'number' && isFinite(partial.shake)) c.shake = Math.max(0, Math.min(1.5, partial.shake));
+    this.store.save();
+    this.applyFeelSettings();
+    this.garageUI.refresh();
+  }
+
+  /** Accessibility options: dynamic FOV, camera pull, minimap, hints, HUD scale, contrast, reduce motion. */
+  setAccessibilitySettings(partial: Partial<AccessibilitySettings>): void {
+    const a = this.store.state.accessibility;
+    if (typeof partial.dynamicFov === 'boolean') a.dynamicFov = partial.dynamicFov;
+    if (typeof partial.cameraPull === 'boolean') a.cameraPull = partial.cameraPull;
+    if (typeof partial.minimap === 'boolean') a.minimap = partial.minimap;
+    if (typeof partial.hints === 'boolean') a.hints = partial.hints;
+    if (typeof partial.hudScale === 'number' && isFinite(partial.hudScale)) a.hudScale = Math.max(0.85, Math.min(1.25, partial.hudScale));
+    if (typeof partial.highContrast === 'boolean') a.highContrast = partial.highContrast;
+    if (typeof partial.reduceMotion === 'boolean') a.reduceMotion = partial.reduceMotion;
+    this.store.save();
+    this.applyFeelSettings();
+    this.garageUI.refresh();
+  }
+
   /** Push the saved graphics preset into the renderer, HUD vignette and the drive session. */
   private applyGraphics(): void {
     const def = graphicsDef(this.store.state.graphics);
@@ -603,21 +1167,52 @@ export class Game {
   }
 
   private fixedUpdate(dt: number): void {
-    if (this.input.consumePress('KeyG')) {
-      this.toggleGarage();
+    this.input.poll(dt);
+    if (this.input.device !== this.lastDevice) {
+      this.lastDevice = this.input.device;
+      document.body.dataset.device = this.lastDevice;
+      // Controller detected or swapped: refresh the menu hints and controller status
+      if (this.mode === 'menu' || this.mode === 'paused') this.refreshMenu(false);
+    }
+    if (this.busy) {
+      this.input.clearPresses();
       return;
     }
     if (this.mode === 'drive') {
+      // Start / P / Esc pauses (the results screen handles its own buttons)
+      if (!this.resultsShown && (this.input.consumePress('Escape') || this.input.consumePress('KeyP') || this.input.consumePress('PadStart'))) {
+        this.pause();
+        return;
+      }
+      if (this.input.consumePress('KeyG')) {
+        this.toggleGarage();
+        return;
+      }
       if (this.input.consumePress('KeyT') && !this.drive.isRace && !this.drive.isQualifying) {
         this.cycleCircuit();
         return;
       }
       this.drive.fixedUpdate(dt, this.input);
+      return;
     }
+    this.menuKeys();
   }
 
   private render(alpha: number, frameDt: number): void {
-    if (this.mode === 'drive') {
+    if (this.mode === 'menu' || this.mode === 'paused') {
+      // The track stays as a backdrop behind the menu / pause overlay
+      this.drive.render(alpha, frameDt);
+    } else if (this.mode === 'drive') {
+      this.renderDrive(alpha, frameDt);
+    } else {
+      this.garage.render(frameDt);
+    }
+    this.feedRumble();
+    this.input.endFrame();
+  }
+
+  private renderDrive(alpha: number, frameDt: number): void {
+    {
       this.drive.render(alpha, frameDt);
       const t = this.drive.getTelemetry();
       const rt = t.race;
@@ -685,10 +1280,19 @@ export class Game {
         t.endless,
         raceHud,
       );
-    } else {
-      this.garage.render(frameDt);
     }
-    this.input.endFrame();
+  }
+
+  /** Feed continuous rumble and impact pulses from the drive session to the gamepad. */
+  private feedRumble(): void {
+    if (this.mode === 'drive' && !this.resultsShown) {
+      const r = this.drive.getRumble();
+      this.input.setRumble(r.strong, r.weak);
+      const p = this.drive.consumeRumblePulse();
+      if (p) this.input.pulseRumble(p.strong, p.weak, p.ms);
+    } else {
+      this.input.setRumble(0, 0);
+    }
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -701,6 +1305,7 @@ export class Game {
       ...this.drive.getTelemetry(),
       audio: this.drive.getAudioState(),
       graphics: { ...this.drive.getGraphicsState(), presets: Object.keys(GRAPHICS_DEFS) },
+      input: { ...this.input.getState(), rumbleState: this.input.getRumbleState() },
       mode: this.mode,
       garage: this.getGarageState(),
     };
@@ -725,6 +1330,14 @@ export class Game {
       raceMode: s.raceMode,
       difficulty: s.difficulty,
       qualifying: s.qualifying,
+      controls: { ...s.controls },
+      camera: { ...s.camera },
+      accessibility: { ...s.accessibility },
+      device: this.input.device,
+      padConnected: this.input.padConnected,
+      menuScreen: this.menuUI?.screen ?? 'main',
+      paused: this.mode === 'paused',
+      busy: this.busy,
       championship: loadChampionship(),
       yaw: this.garage.getYaw(),
     };

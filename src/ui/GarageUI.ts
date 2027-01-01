@@ -32,6 +32,7 @@ export interface GarageUIHandlers {
   setQualifying(on: boolean): void;
   resetChampionship(): void;
   drive(): void;
+  toMenu?(): void;
 }
 
 const hex = (c: number): string => '#' + c.toString(16).padStart(6, '0');
@@ -61,6 +62,7 @@ export class GarageUI {
         <div class="garage-brand"><span class="brand-mark">VELOCITY</span><span class="garage-tag">GARAGE</span></div>
         <div class="garage-cams" id="garage-cams"></div>
         <div class="garage-actions">
+          <button class="btn ghost" id="garage-back" type="button">MENU</button>
           <button class="btn ghost" id="garage-auto" type="button">Auto-rotate</button>
           <button class="btn primary" id="garage-drive" type="button">DRIVE <span class="arrow">→</span></button>
         </div>
@@ -127,6 +129,7 @@ export class GarageUI {
 
     this.autoBtn.addEventListener('click', () => this.handlers.setAutoRotate(!this.store.state.autoRotate));
     this.driveBtn.addEventListener('click', () => this.handlers.drive());
+    root.querySelector('#garage-back')?.addEventListener('click', () => this.handlers.toMenu?.());
 
     const tSlider = root.querySelector<HTMLInputElement>('#time-slider');
     const tVal = root.querySelector<HTMLElement>('#time-val');

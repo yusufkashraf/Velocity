@@ -118,7 +118,7 @@
             <span class="pill" id="ind-trans">AUTO</span>
             <span class="pill cam" id="ind-cam">CHASE</span>
           </div>
-          <div class="keys glass">
+          <div class="keys glass" data-device="keyboard">
             <span><kbd>W</kbd><kbd>S</kbd> throttle / brake</span>
             <span><kbd>A</kbd><kbd>D</kbd> steer</span>
             <span><kbd>Space</kbd> handbrake</span>
@@ -128,6 +128,18 @@
             <span><kbd>T</kbd> circuit / mode</span>
             <span><kbd>R</kbd> reset</span>
             <span><kbd>G</kbd> garage</span>
+            <span><kbd>Esc</kbd> pause</span>
+          </div>
+          <div class="keys glass" data-device="gamepad">
+            <span><kbd>RT</kbd> throttle</span>
+            <span><kbd>LT</kbd> brake</span>
+            <span><kbd>L-stick</kbd> steer</span>
+            <span><kbd>A</kbd> handbrake</span>
+            <span><kbd>RB</kbd><kbd>LB</kbd> gears</span>
+            <span><kbd>Back</kbd> auto / manual</span>
+            <span><kbd>Y</kbd> camera</span>
+            <span><kbd>Start</kbd> pause</span>
+            <span><kbd>D-pad</kbd> menus</span>
           </div>
         </section>
 
@@ -152,6 +164,11 @@
 
         <div class="car-name" id="hud-car-name"></div>
         <div class="hud-conditions" id="hud-conditions"></div>
+
+        <!-- Circuit minimap -->
+        <section class="map-panel glass" id="map-panel">
+          <canvas id="minimap" width="220" height="220" aria-label="Circuit minimap"></canvas>
+        </section>
       </div>
 
       <!-- Race results overlay (shown when a race is finished) -->
@@ -176,8 +193,14 @@
       <!-- Garage overlay (shown in garage mode) -->
       <div id="garage" class="garage hidden"></div>
 
+      <!-- Main menu (shown on boot and from pause / garage / results) -->
+      <div id="menu-root" class="menu-root hidden"></div>
+      <!-- Pause menu + settings opened while paused -->
+      <div id="pause-root" class="pause-root hidden"></div>
+
       <div id="loading" class="loading">
         <div class="loading-inner">
+          <div class="brand-glow"></div>
           <div class="brand">VELOCITY</div>
           <div class="brand-sub">RACING SIMULATOR</div>
           <div class="loading-bar"><div class="loading-bar-fill"></div></div>
