@@ -2256,3 +2256,18 @@ Low may be reduced. Frame cost is no longer kept flat at the cost of realism.
     caching and lower-detail LODs are needed before the Low preset can stay cheap.
 66. Keep `npm run shots` in every later stage and read the PNGs; the harness hides the UI for
     garage shots and uses high preset, clear weather, 10.5 h.
+
+## Stage 2 (started)
+
+- [x] HUD, minimap and dashboard text visible in shots (bundled font + fontconfig for headless Chrome)
+- [x] Closed cabin shell with pillars, quarter panels and roof on player cars
+- [x] Front end integrated (tucked splitter, flush grille/intakes)
+- [x] Tail with shaped lamps, diffuser, integrated bumper
+- [x] Aerofoil wing with end plates and deck pylons
+- [x] Wider tyres, taller sidewall, visible rim lip
+- [x] Six distinct side profiles (bonnet, cabin position, roof, overhangs retuned)
+- [x] Small details: fuel flap, wipers, plate recess, tow hooks, vents, badge, roll hoop
+- [x] Gauge faces with printed ticks/numerals (cockpit)
+- [~] Civilian cars: closed cabin, larger wheels, housings added - still need cleaner bodies (boat-tail rear, bus windows)
+- [ ] Cockpit still needs a warmer sculpted interior pass (dash reads as boxes in shots)
+- [x] Civilian close-ups per kind per circuit in harness

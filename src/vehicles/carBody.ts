@@ -499,6 +499,74 @@ export function buildSideGlass(shape: CarShape, side: 1 | -1, zStart?: number, z
   return g;
 }
 
+/**
+ * Closed cabin shell: a solid painted canopy from the windscreen base over the roof to
+ * the rear glass base. It joins the lower body at the beltline, gives real A/B/C pillars
+ * and quarter panels, and forms the windscreen, roof and rear-window surface. Glass panes
+ * and rubber seals are laid onto it as overlays, so the cabin is never see-through.
+ */
+export function buildCabinShell(shape: CarShape): THREE.BufferGeometry {
+  const L = shapeLayout(shape);
+  const light = shape.detail === 'civilian';
+  const ws = shape.cabin.windshieldBase;
+  const rg = shape.cabin.rearGlassBase;
+  const stations = light ? 10 : 26;
+  const K = 11;
+  const crown = 0.024;
+  const edgeInset = light ? 0.035 : 0.048;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i <= stations; i++) {
+    const z = ws[0] + ((rg[0] - ws[0]) * i) / stations;
+    const topY = L.profileTop(z);
+    const yB = L.beltAt(z);
+    const yR = Math.max(yB + 0.01, topY - edgeInset);
+    for (let j = 0; j < K; j++) {
+      let x: number;
+      let y: number;
+      if (j <= 3) {
+        const t = j / 3;
+        x = L.beltHalf + (L.roofHalf - L.beltHalf) * t + 0.012 * Math.sin(Math.PI * t);
+        y = (yB - 0.07) + (yR - (yB - 0.07)) * t;
+        if (j === 0) x = L.beltHalf + 0.004;
+      } else if (j === 4) {
+        x = L.roofHalf * 0.5;
+        y = topY - crown * 0.25;
+      } else if (j === 5) {
+        x = 0;
+        y = topY;
+      } else if (j === 6) {
+        x = -L.roofHalf * 0.5;
+        y = topY - crown * 0.25;
+      } else {
+        const t = (10 - j) / 3;
+        x = -(L.beltHalf + (L.roofHalf - L.beltHalf) * t + 0.012 * Math.sin(Math.PI * t));
+        y = (yB - 0.07) + (yR - (yB - 0.07)) * t;
+        if (j === 10) x = -(L.beltHalf + 0.004);
+      }
+      pos.push(x, y, z);
+      uv.push(j / (K - 1), i / stations);
+    }
+    if (i > 0) {
+      const a = (i - 1) * K;
+      const b = i * K;
+      for (let j = 0; j < K - 1; j++) {
+        idx.push(a + j, a + j + 1, b + j);
+        idx.push(a + j + 1, b + j + 1, b + j);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  return g;
+}
+
 export interface ShapeGeos {
   lower: THREE.BufferGeometry;
   roof: THREE.BufferGeometry;
@@ -529,57 +597,119 @@ export function buildShapeGeos(shape: CarShape): ShapeGeos {
   const windscreen = buildWindscreen(shape);
   const rearGlass = buildRearGlass(shape);
 
-  // ---- Painted greenhouse frame (A/C pillars, roof rails, header) ----
+  // ---- Greenhouse: solid cabin shell (paint) + rubber seals around the glass ----
+  // The old painted tube frame is gone: pillars and quarter panels are part of the
+  // cabin shell, so the roof and sides are closed surfaces.
   const fp: THREE.BufferGeometry[] = [];
   const ft: THREE.BufferGeometry[] = [];
-  const seg = light ? 7 : 12;
-  for (const s of [-1, 1] as const) {
-    const wsX = s * L.beltHalf * 0.95;
-    const rfX = s * L.roofHalf;
-    // A-pillar
-    fp.push(tubeGeo([wsX, ws[1] + 0.015, ws[0] + 0.015], [rfX, rf[1] - 0.01, rf[0]], light ? 0.05 : 0.072, seg));
-    // C-pillar
-    const cRad = light ? 0.055 : 0.085;
-    fp.push(tubeGeo([rfX, rr[1] - 0.015, rr[0] - 0.005], [s * L.beltHalf * 0.95, rg[1] + 0.015, rg[0]], cRad, seg));
-    // roof rail
-    fp.push(tubeGeo([rfX, rf[1] - 0.02, rf[0] - 0.01], [s * L.roofHalf, rr[1] - 0.02, rr[0] + 0.01], light ? 0.04 : 0.058, seg));
-    // belt trim under the side glass
-    const bz0 = ws[0] + 0.06;
-    const bz1 = rg[0] - 0.06;
-    const mid = (bz0 + bz1) * 0.5;
-    ft.push(tubeGeo([s * (L.beltHalf + 0.006), L.beltAt(bz0) + 0.005, bz0], [s * (L.beltHalf + 0.006), L.beltAt(mid) + 0.005, mid], 0.012, 6));
-    ft.push(tubeGeo([s * (L.beltHalf + 0.006), L.beltAt(mid) + 0.005, mid], [s * (L.beltHalf + 0.006), L.beltAt(bz1) + 0.005, bz1], 0.012, 6));
-  }
-  // windscreen header and rear window header
-  fp.push(tubeGeo([-L.roofHalf, rf[1] - 0.02, rf[0] - 0.01], [L.roofHalf, rf[1] - 0.02, rf[0] - 0.01], light ? 0.04 : 0.06, seg));
-  fp.push(tubeGeo([-L.roofHalf, rr[1] - 0.02, rr[0] + 0.01], [L.roofHalf, rr[1] - 0.02, rr[0] + 0.01], light ? 0.035 : 0.055, seg));
-
-  // B-pillars / additional dividers
-  const pillarHits: Array<{ z: number; y: number }> = [];
-  if (shape.cabin.bPillar) {
-    const pz = shape.cabin.side.z;
-    pillarHits.push({ z: pz, y: L.roofEdge(pz) });
-  }
-  // Split explicit side windows with a pillar between them
-  if (shape.sideWindows && shape.sideWindows.length > 1) {
-    for (let i = 0; i < shape.sideWindows.length - 1; i++) {
-      const pz = (shape.sideWindows[i][1] + shape.sideWindows[i + 1][0]) * 0.5;
-      pillarHits.push({ z: pz, y: L.roofEdge(pz) });
+  const seg = light ? 5 : 8;
+  const sealR = light ? 0.016 : 0.017;
+  // windscreen seal (base, top/header, both A-pillar edges)
+  const wsHalfBase = L.beltHalf * 0.94;
+  ft.push(tubeGeo([-wsHalfBase, ws[1] + 0.01, ws[0]], [wsHalfBase, ws[1] + 0.01, ws[0]], sealR, seg));
+  ft.push(tubeGeo([-L.roofHalf, rf[1] + 0.006, rf[0] - 0.01], [L.roofHalf, rf[1] + 0.006, rf[0] - 0.01], sealR, seg));
+  for (const sgn of [-1, 1] as const) {
+    const n = light ? 2 : 4;
+    for (let k = 0; k < n; k++) {
+      const t0 = k / n;
+      const t1 = (k + 1) / n;
+      const px = (t: number): [number, number, number] => [
+        sgn * (wsHalfBase + (L.roofHalf - wsHalfBase) * t),
+        ws[1] + (rf[1] - ws[1]) * t + 0.008,
+        ws[0] + (rf[0] - ws[0]) * t + 0.004 * Math.sin(Math.PI * t),
+      ];
+      ft.push(tubeGeo(px(t0), px(t1), sealR, seg));
     }
   }
-  for (const p of pillarHits) {
-    for (const s of [-1, 1] as const) {
-      const xb = s * (L.beltHalf + 0.002);
-      const xt = s * (L.roofHalf - 0.006);
-      const yb = L.beltAt(p.z) + 0.01;
-      const yt = p.y - 0.02;
-      ft.push(tubeGeo([xb, yb, p.z], [xt, Math.max(yb + 0.05, yt), p.z], light ? 0.045 : 0.062, 6));
+  // rear glass seal
+  const rgHalf = L.beltHalf * 0.92;
+  ft.push(tubeGeo([-L.roofHalf, rr[1] + 0.006, rr[0] + 0.01], [L.roofHalf, rr[1] + 0.006, rr[0] + 0.01], sealR, seg));
+  ft.push(tubeGeo([-rgHalf, rg[1] + 0.01, rg[0]], [rgHalf, rg[1] + 0.01, rg[0]], sealR, seg));
+  for (const sgn of [-1, 1] as const) {
+    const n = light ? 2 : 4;
+    for (let k = 0; k < n; k++) {
+      const t0 = k / n;
+      const t1 = (k + 1) / n;
+      const px = (t: number): [number, number, number] => [
+        sgn * (L.roofHalf + (rgHalf - L.roofHalf) * t),
+        rr[1] + (rg[1] - rr[1]) * t + 0.008,
+        rr[0] + (rg[0] - rr[0]) * t - 0.004 * Math.sin(Math.PI * t),
+      ];
+      ft.push(tubeGeo(px(t0), px(t1), sealR, seg));
     }
   }
-  // windscreen base cowl trim
-  ft.push(tubeGeo([-L.beltHalf * 0.95, ws[1] + 0.008, ws[0]], [L.beltHalf * 0.95, ws[1] + 0.008, ws[0]], 0.024, 6));
-  // rear window base trim
-  ft.push(tubeGeo([-L.beltHalf * 0.9, rg[1] + 0.006, rg[0]], [L.beltHalf * 0.9, rg[1] + 0.006, rg[0]], 0.02, 6));
+  // side glass seals along the belt and the roof line of every pane
+  const sideRanges: Array<[number, number]> = shape.sideWindows ?? (
+    shape.cabin.bPillar
+      ? (() => {
+          const p0 = ws[0] + 0.1;
+          const pz = shape.cabin.side.z;
+          const p1 = rg[0] - 0.08;
+          return [[p0, pz - 0.022], [pz + 0.022, p1]] as Array<[number, number]>;
+        })()
+      : [[ws[0] + 0.1, rg[0] - 0.08]]
+  );
+  const sideTopY = (z: number): number => {
+    const bZ = rf[0] + 0.015;
+    const cZ = rr[0] - 0.015;
+    const dZ = rg[0] - 0.08;
+    const aZ = ws[0] + 0.1;
+    const sd = (sideRanges[0][0] + sideRanges[sideRanges.length - 1][1]) * 0.5;
+    if (z <= bZ) {
+      const t = clamp((z - aZ) / Math.max(0.01, bZ - aZ), 0, 1);
+      return L.beltAt(aZ) + 0.02 + (rf[1] - 0.035 - (L.beltAt(aZ) + 0.02)) * t;
+    }
+    if (z <= cZ) return L.roofEdge(z) - 0.012;
+    const t = clamp((z - cZ) / Math.max(0.01, dZ - cZ), 0, 1);
+    void sd;
+    return rr[1] - 0.035 + (L.beltAt(dZ) + 0.02 - (rr[1] - 0.035)) * t;
+  };
+  const sideX = (z: number, y: number): number => {
+    const yB = L.beltAt(z) + 0.012;
+    const yT = Math.max(yB + 0.03, sideTopY(z));
+    const t = clamp((y - yB) / Math.max(0.01, yT - yB), 0, 1);
+    const xb = L.beltHalf - 0.005;
+    const xt = L.roofHalf - 0.008;
+    return xb + (xt - xb) * t + 0.01 * Math.sin(Math.PI * t);
+  };
+  const paneRanges: Array<[number, number]> = shape.sideWindows ?? (
+    shape.cabin.bPillar
+      ? (() => {
+          const pz = shape.cabin.side.z;
+          const p0 = ws[0] + 0.1;
+          const p1 = rg[0] - 0.08;
+          return [[p0, pz - 0.045], [pz + 0.03, p1 - 0.02]] as Array<[number, number]>;
+        })()
+      : [[ws[0] + 0.1, rg[0] - 0.08]]
+  );
+  for (const sgn of [-1, 1] as const) {
+    for (const [z0, z1] of paneRanges) {
+      const steps = light ? 2 : 4;
+      const off = 0.014;
+      for (let k = 0; k < steps; k++) {
+        const za = z0 + ((z1 - z0) * k) / steps;
+        const zb = z0 + ((z1 - z0) * (k + 1)) / steps;
+        // belt line
+        ft.push(tubeGeo(
+          [sgn * (sideX(za, L.beltAt(za) + 0.02) + off), L.beltAt(za) + 0.018, za],
+          [sgn * (sideX(zb, L.beltAt(zb) + 0.02) + off), L.beltAt(zb) + 0.018, zb], sealR, seg));
+        // roof line of the pane
+        ft.push(tubeGeo(
+          [sgn * (sideX(za, sideTopY(za)) + off), sideTopY(za) - 0.008, za],
+          [sgn * (sideX(zb, sideTopY(zb)) + off), sideTopY(zb) - 0.008, zb], sealR, seg));
+      }
+      // front and rear edges of each pane
+      for (const z of [z0, z1]) {
+        const yb = L.beltAt(z) + 0.02;
+        const yt = Math.max(yb + 0.03, sideTopY(z)) - 0.008;
+        ft.push(tubeGeo(
+          [sgn * (sideX(z, yb) + off), yb, z],
+          [sgn * (sideX(z, yt) + off), yt, z], sealR, seg));
+      }
+    }
+  }
+  // cowl trim at the base of the windscreen and rear glass
+  ft.push(tubeGeo([-L.beltHalf * 0.95, ws[1] + 0.012, ws[0] + 0.005], [L.beltHalf * 0.95, ws[1] + 0.012, ws[0] + 0.005], light ? 0.014 : 0.02, 6));
 
   // ---- Arch lips and dark wheel wells ----
   const lips: THREE.BufferGeometry[] = [];
@@ -599,7 +729,20 @@ export function buildShapeGeos(shape: CarShape): ShapeGeos {
   }
 
   const mergeOr = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
-    const clean = parts.map((p) => ensureUv(p));
+    const clean = parts.map((p) => {
+      const g = ensureUv(p);
+      if (!g.getAttribute('normal')) g.computeVertexNormals();
+      for (const name of Object.keys(g.attributes)) {
+        if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
+      }
+      if (!g.index) {
+        const n = g.getAttribute('position').count;
+        const seq = new Uint32Array(n);
+        for (let i = 0; i < n; i++) seq[i] = i;
+        g.setIndex(new THREE.BufferAttribute(seq, 1));
+      }
+      return g;
+    });
     if (!clean.length) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
@@ -611,14 +754,20 @@ export function buildShapeGeos(shape: CarShape): ShapeGeos {
     return m ?? new THREE.BufferGeometry();
   };
 
+  // Cabin shell is the painted roof/pillars/quarter surfaces; roof is no longer a
+  // separate floating panel (kept as an empty geometry so the ShapeGeos shape holds).
+  const empty = new THREE.BufferGeometry();
+  empty.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+  empty.setAttribute('uv', new THREE.Float32BufferAttribute([], 2));
+  void fp;
   return {
     lower: buildLowerBody(shape),
-    roof: buildRoof(shape),
+    roof: empty,
     windscreen,
     rearGlass,
     sideL,
     sideR,
-    framePaint: mergeOr(fp),
+    framePaint: buildCabinShell(shape),
     frameTrim: mergeOr(ft),
     archLips: mergeOr(lips),
     wheelWells: mergeOr(wells),
@@ -736,7 +885,7 @@ const CIV_SPECS: Record<CivilianKind, CivSpec> = {
     const width = 1.74;
     const wheelbase = 2.51;
     const frontWeight = 0.6;
-    const wheelRadius = 0.31;
+    const wheelRadius = 0.335;
     const profile: Array<[number, number]> = [
       [-1.98, 0.3], [-1.99, 0.56], [-1.94, 0.74], [-1.78, 0.86], [-1.1, 0.93],
       [-1.05, 0.94], [-0.46, 1.41], [0.72, 1.45], [1.33, 1.09], [1.86, 1.0],
@@ -747,7 +896,7 @@ const CIV_SPECS: Record<CivilianKind, CivSpec> = {
       side: { z: 0.12, y: 1.2, len: 1.9, h: 0.42 }, bPillar: true,
     };
     return {
-      width, wheelbase, frontWeight, wheelRadius, wheelWidth: 0.2,
+      width, wheelbase, frontWeight, wheelRadius, wheelWidth: 0.225,
       wheelZFront: -wheelbase * (1 - frontWeight), wheelZRear: wheelbase * frontWeight,
       shape: civShape(width, profile, cabin, wheelbase, frontWeight, wheelRadius, { taperStart: 0.92, taperTop: 1.45, taperAmount: 0.17, roofHalf: 0.6 }),
       headY: 0.72, tailY: 0.9,
@@ -757,7 +906,7 @@ const CIV_SPECS: Record<CivilianKind, CivSpec> = {
     const width = 1.82;
     const wheelbase = 2.82;
     const frontWeight = 0.53;
-    const wheelRadius = 0.33;
+    const wheelRadius = 0.36;
     const profile: Array<[number, number]> = [
       [-2.3, 0.3], [-2.31, 0.58], [-2.26, 0.76], [-2.08, 0.87], [-1.44, 0.93],
       [-1.38, 0.94], [-0.72, 1.4], [0.4, 1.42], [1.02, 1.06], [1.5, 1.02],
@@ -768,7 +917,7 @@ const CIV_SPECS: Record<CivilianKind, CivSpec> = {
       side: { z: -0.2, y: 1.2, len: 2.1, h: 0.4 }, bPillar: true,
     };
     return {
-      width, wheelbase, frontWeight, wheelRadius, wheelWidth: 0.22,
+      width, wheelbase, frontWeight, wheelRadius, wheelWidth: 0.25,
       wheelZFront: -wheelbase * (1 - frontWeight), wheelZRear: wheelbase * frontWeight,
       shape: civShape(width, profile, cabin, wheelbase, frontWeight, wheelRadius, { taperStart: 0.92, taperTop: 1.44, taperAmount: 0.16, roofHalf: 0.62 }),
       headY: 0.74, tailY: 0.82,
@@ -778,7 +927,7 @@ const CIV_SPECS: Record<CivilianKind, CivSpec> = {
     const width = 2.0;
     const wheelbase = 3.22;
     const frontWeight = 0.52;
-    const wheelRadius = 0.36;
+    const wheelRadius = 0.39;
     const profile: Array<[number, number]> = [
       [-2.55, 0.34], [-2.56, 0.62], [-2.5, 0.88], [-2.34, 1.0], [-2.2, 1.04],
       [-1.55, 2.2], [2.25, 2.24], [2.48, 2.2], [2.55, 2.0], [2.56, 0.42], [2.42, 0.34],
@@ -788,7 +937,7 @@ const CIV_SPECS: Record<CivilianKind, CivSpec> = {
       side: { z: -1.6, y: 1.55, len: 0.55, h: 0.6 },
     };
     return {
-      width, wheelbase, frontWeight, wheelRadius, wheelWidth: 0.24,
+      width, wheelbase, frontWeight, wheelRadius, wheelWidth: 0.27,
       wheelZFront: -wheelbase * (1 - frontWeight), wheelZRear: wheelbase * frontWeight,
       shape: civShape(width, profile, cabin, wheelbase, frontWeight, wheelRadius, {
         taperStart: 1.0, taperTop: 2.25, taperAmount: 0.06, roofHalf: 0.93, beltHalf: 0.96,
@@ -801,7 +950,7 @@ const CIV_SPECS: Record<CivilianKind, CivSpec> = {
     const width = 2.3;
     const wheelbase = 3.9;
     const frontWeight = 0.62;
-    const wheelRadius = 0.46;
+    const wheelRadius = 0.5;
     const profile: Array<[number, number]> = [
       [-3.4, 0.5], [-3.42, 0.82], [-3.38, 1.12], [-3.28, 1.28], [-2.92, 1.38],
       [-2.75, 1.44], [-2.46, 2.5], [-1.82, 2.6], [-1.7, 1.5], [-1.68, 1.02],
@@ -826,7 +975,7 @@ const CIV_SPECS: Record<CivilianKind, CivSpec> = {
     const width = 2.5;
     const wheelbase = 6.5;
     const frontWeight = 0.36;
-    const wheelRadius = 0.48;
+    const wheelRadius = 0.52;
     const profile: Array<[number, number]> = [
       [-5.2, 0.42], [-5.2, 2.55], [-5.05, 2.92], [-4.7, 3.0], [4.85, 3.0],
       [5.15, 2.92], [5.2, 2.55], [5.2, 0.42], [5.05, 0.36], [-5.05, 0.36],
@@ -877,10 +1026,10 @@ function civWheel(R: number, width: number, x: number, z: number, mirror: boolea
   const out: THREE.BufferGeometry[] = [];
   const parts: Array<{ geo: THREE.BufferGeometry; col: [number, number, number] }> = [];
   const tyre: [number, number, number] = [0.075, 0.08, 0.09];
-  const rim: [number, number, number] = [0.62, 0.65, 0.69];
+  const rim: [number, number, number] = [0.3, 0.32, 0.35];
   const dark: [number, number, number] = [0.08, 0.09, 0.11];
   const hw = width * 0.5;
-  const rimR = R * 0.64;
+  const rimR = R * 0.58;
   const prof: Array<[number, number]> = [
     [-hw * 0.8, rimR], [-hw, R * 0.62], [-hw * 0.97, R * 0.9], [-hw * 0.8, R * 0.99],
     [hw * 0.8, R * 0.99], [hw * 0.97, R * 0.9], [hw, R * 0.62], [hw * 0.8, rimR],
@@ -958,13 +1107,16 @@ export function civilianGeometry(kind: CivilianKind, paint?: number): THREE.Buff
   const frontZ = L.minZ;
   const rearZ = L.maxZ;
   // Bumpers
-  parts.push(partBox(sp.width * 0.92, 0.17, 0.14, 0, 0.42, frontZ + 0.02, trim));
-  parts.push(partBox(sp.width * 0.92, 0.17, 0.14, 0, 0.44, rearZ - 0.02, trim));
+  parts.push(partBox(sp.width * 0.9, 0.16, 0.09, 0, 0.42, frontZ + 0.075, trim));
+  parts.push(partBox(sp.width * 0.9, 0.15, 0.09, 0, 0.44, rearZ - 0.075, trim));
   // Headlights (with a dark surround), grille and number plate
   for (const sx of [-1, 1]) {
     parts.push(partBox(0.34, 0.13, 0.05, sx * sp.width * 0.33, sp.headY, frontZ - 0.005, lampF));
     parts.push(partBox(0.38, 0.17, 0.04, sx * sp.width * 0.33, sp.headY, frontZ + 0.012, trim));
-    parts.push(partBox(0.3, 0.14, 0.05, sx * sp.width * 0.35, sp.tailY, rearZ + 0.005, lampR));
+    parts.push(partBox(0.36, 0.19, 0.05, sx * sp.width * 0.35, sp.tailY, rearZ - 0.015, trim));
+    parts.push(partBox(0.3, 0.13, 0.04, sx * sp.width * 0.35, sp.tailY, rearZ + 0.004, lampR));
+    // side wrap of the tail lamp around the rear corner
+    parts.push(partBox(0.03, 0.1, 0.2, sx * (sp.width * 0.5 - 0.005), sp.tailY, rearZ - 0.12, lampR));
   }
   parts.push(partBox(sp.width * 0.42, 0.15, 0.05, 0, sp.headY - 0.16, frontZ - 0.005, dark));
   for (let k = 0; k < 3; k++) parts.push(partBox(sp.width * 0.36, 0.018, 0.025, 0, sp.headY - 0.21 + k * 0.045, frontZ - 0.03, trim));
@@ -991,12 +1143,35 @@ export function civilianGeometry(kind: CivilianKind, paint?: number): THREE.Buff
     }
   }
   // Wheels
-  const wxs = sp.width * 0.5 - sp.wheelWidth * 0.5 - 0.015;
+  const wVis = sp.wheelWidth * 1.14;
+  const wxs = sp.width * 0.5 - wVis * 0.5 - 0.012;
   for (const [z, mirror] of [[sp.wheelZFront, false], [sp.wheelZFront, true], [sp.wheelZRear, false], [sp.wheelZRear, true]] as Array<[number, boolean]>) {
-    for (const g of civWheel(sp.wheelRadius, sp.wheelWidth, mirror ? -wxs : wxs, z, mirror)) parts.push(g);
+    for (const g of civWheel(sp.wheelRadius, wVis, mirror ? -wxs : wxs, z, mirror)) parts.push(g);
   }
 
-  const merged = mergeGeometries(parts, false);
+  // Normalise every part (position/normal/uv/color, indexed) so the merge never fails.
+  const norm = parts.map((g) => {
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) {
+      const n = g.getAttribute('position').count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+    }
+    if (!g.getAttribute('color')) {
+      const n = g.getAttribute('position').count;
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+    }
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== 'position' && name !== 'normal' && name !== 'uv' && name !== 'color') g.deleteAttribute(name);
+    }
+    if (!g.index) {
+      const n = g.getAttribute('position').count;
+      const seq = new Uint32Array(n);
+      for (let i = 0; i < n; i++) seq[i] = i;
+      g.setIndex(new THREE.BufferAttribute(seq, 1));
+    }
+    return g;
+  });
+  const merged = mergeGeometries(norm, false);
   for (const p of parts) p.dispose();
   if (merged && paint !== undefined) {
     const c = new THREE.Color(paint);

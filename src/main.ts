@@ -24,6 +24,11 @@ async function boot(): Promise<void> {
   const loadingText = document.getElementById('loading-text');
 
   try {
+    // The HUD, banner and canvas text use the bundled Barlow font; wait for it so the first
+    // frames (and headless screenshots) never show empty text.
+    if (document.fonts && document.fonts.load) {
+      await Promise.all(['400', '600', '700', '800'].map((w) => document.fonts.load(`${w} 16px "Barlow Semi Condensed"`).catch(() => [])));
+    }
     const game = new Game(canvas);
     await game.init();
     game.start();

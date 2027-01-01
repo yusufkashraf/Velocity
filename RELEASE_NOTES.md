@@ -162,3 +162,24 @@ Full numbers: `docs/CHECKLIST.md` Phase 15. Short summary: `README.md` Phase 15.
 - **Planar reflection** for wet tarmac and sea: needs an extra half-res scene pass, mirrored
   camera and road/sea material work; did not fit the frame budget on Medium and was not finished
   in this pass. Wet tarmac keeps its existing puddle gloss look.
+
+## Stage 2 - Car bodies, civilians, cockpit and screenshot text
+
+- Screenshot HUD text: the headless Chromium in the build VM had no fonts at all, so DOM and
+  canvas text rendered empty. Barlow Semi Condensed (SIL OFL) is now bundled in
+  `src/assets/fonts/`, wired through `@font-face`, preloaded before the game starts, and the
+  screenshot harness sets `FONTCONFIG_FILE=scripts/fonts.conf`. HUD, minimap and dashboard
+  readouts show text in `docs/shots`.
+- Player cars: closed cabin shell (roof, A/B/C pillars, quarter panels, waistline) replaces the
+  tube roll cage; glass sits in rubber seals; front end is flush with tucked splitter and
+  recessed grille/intakes; tail has wraparound lamps, diffuser fins, integrated bumper and
+  exhausts; wings are aerofoils with end plates and deck pylons; wider tyres with taller
+  sidewalls and rim lip; shut lines are thin grooves; fuel flaps, wipers, plate recess, tow
+  hooks, vents, badge and roll hoops added. All six profiles retuned.
+- Wheels, steering, mirrors, damage/detachable parts and the cockpit camera still use the same
+  part registry and part names.
+- Cockpit: printed canvas gauge faces with ticks/numbers and red zones on 3D bezels.
+- Civilian cars: closed cabin, framed glass, larger wheels flush in the arches, tucked
+  bumpers, tail lamps with housings and corner wrap, neutral rim colour so the traffic tint
+  only affects paint. Harness now takes side and 3/4 close-ups of all five kinds per circuit.
+- Physics, AI and race logic are untouched.

@@ -65,6 +65,8 @@ console.log('Serving', DIST, 'at', url);
 fs.mkdirSync(OUT, { recursive: true });
 
 const browser = await chromium.launch({
+  // Use the bundled fonts so HUD text renders even on a machine with no system fonts.
+  env: { ...process.env, FONTCONFIG_FILE: path.join(ROOT, 'scripts', 'fonts.conf') },
   args: [
     '--no-sandbox',
     '--use-gl=angle',
@@ -203,6 +205,29 @@ if (want('circuit') || only?.some((o) => CIRCUITS.includes(o))) {
     });
     await page.waitForTimeout(150);
     await shot(`${circuit}_civilians`);
+    // Close-up of every civilian kind from the side and from a 3/4 view.
+    for (const kind of ['hatch', 'saloon', 'van', 'truck', 'bus']) {
+      for (const [suffix, angOff] of [['side', Math.PI / 2], ['34', 2.35]]) {
+        const ok = await page.evaluate(({ kind, angOff }) => {
+          const g = window.__velocity;
+          const amb = g.drive.ambient;
+          const slot = amb.civPose(kind);
+          if (!slot) return false;
+          const V = g.drive.scene.position.constructor;
+          const cam = g.drive.chase.camera;
+          const ang = slot.yaw + angOff;
+          cam.position.set(slot.x + Math.sin(ang) * 8.5, slot.y + 1.8, slot.z + Math.cos(ang) * 8.5);
+          cam.lookAt(new V(slot.x, slot.y + 0.75, slot.z));
+          cam.fov = 46;
+          cam.updateProjectionMatrix();
+          g.renderer.render(g.drive.scene, cam);
+          return true;
+        }, { kind, angOff });
+        if (!ok) continue;
+        await page.waitForTimeout(120);
+        await shot(`${circuit}_civ_${kind}_${suffix}`);
+      }
+    }
     // Highway traffic close-up (coastal highway) from the land side.
     if (circuit === 'coast') {
       await page.evaluate(() => {

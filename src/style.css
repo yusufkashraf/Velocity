@@ -1,3 +1,32 @@
+@font-face {
+  font-family: 'Barlow Semi Condensed';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./assets/fonts/barlow-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Barlow Semi Condensed';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('./assets/fonts/barlow-600.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Barlow Semi Condensed';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./assets/fonts/barlow-700.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Barlow Semi Condensed';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('./assets/fonts/barlow-800.woff2') format('woff2');
+}
+
 :root {
   --bg: #07090d;
   --panel: rgba(9, 12, 17, 0.62);
@@ -8,8 +37,9 @@
   --danger: #ff3b30;
   --warn: #ffb020;
   /* Clean offline system sans; timers and speeds use the same face with tabular numbers */
-  --font: 'Segoe UI', 'Segoe UI Variable Text', system-ui, -apple-system, 'Helvetica Neue', Arial, 'Noto Sans', 'Liberation Sans', sans-serif;
-  --mono: 'Segoe UI', 'Segoe UI Variable Text', system-ui, -apple-system, 'Helvetica Neue', Arial, 'Noto Sans', 'Liberation Sans', sans-serif;
+  /* Bundled offline font (Barlow Semi Condensed, SIL OFL): HUD text renders even on a machine with no system fonts */
+  --font: 'Barlow Semi Condensed', 'Segoe UI', system-ui, -apple-system, Arial, 'Liberation Sans', sans-serif;
+  --mono: 'Barlow Semi Condensed', 'Segoe UI', system-ui, -apple-system, Arial, 'Liberation Sans', sans-serif;
 }
 
 * {
