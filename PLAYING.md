@@ -78,8 +78,9 @@ Back automatic / manual, Start pause. Menus: D-pad or left stick, A select, B ba
 - **Garage** – car and circuit select, paint, wheels, setup, assists, race mode, difficulty,
   weather, time of day, graphics, audio and cameras.
 - **Settings** (main menu and pause → Options) – graphics preset, **Auto quality**, resolution
-  scale, weather, time, audio, controls, camera, accessibility (HUD scale, high contrast, ghost
-  car, telemetry overlay).
+  scale, weather, time, colour look (Auto / Neutral / Warm / Cool / Cinematic), motion blur
+  (High and Ultra only, off by default), audio, controls, camera, accessibility (HUD scale, high
+  contrast, ghost car, telemetry overlay).
 - **Hot-lap tools** – ghost car (Best lap / Off), live delta in the lap and race panels, and the
   telemetry overlay (`V`).
 

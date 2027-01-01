@@ -5,6 +5,7 @@ import { SURFACES, type SurfaceDef } from '../engine/Surface';
 import { getCircuitDef, type TrackDef } from './circuits';
 import { buildCenterline, type CenterSample } from './centerline';
 import { TracksideDetail } from './TracksideDetail';
+import { fbm2D, NOISE_GLSL } from '../fx/noise';
 
 export { type CenterSample };
 
@@ -117,6 +118,17 @@ export class Track {
   };
   private readonly swayAmps: Array<{ value: number }> = [];
   private swayMeshCount = 0;
+  /** Terrain splatting / baked erosion detail (Medium and up) */
+  private terrainGeo: THREE.BufferGeometry | null = null;
+  private terrainPosOrig: Float32Array | null = null;
+  private terrainPosEroded: Float32Array | null = null;
+  private readonly terrainDetailU = { value: 0 };
+  /** Subsurface wrap lighting on foliage (0..1) */
+  private readonly sssU = {
+    level: { value: 0 },
+    sunDir: { value: new THREE.Vector3(0, 1, 0) },
+    sunK: { value: 1 },
+  };
   trackside: TracksideDetail | null = null;
   private readonly fixedBodies: RAPIER.RigidBody[] = [];
   private readonly terrainCell: number;
@@ -552,23 +564,150 @@ export class Track {
     const nz = this.tnz;
     const positions = new Float32Array(nx * nz * 3);
     const colors = new Float32Array(nx * nz * 3);
+    const sediment = new Float32Array(nx * nz);
+    const slopeAttr = new Float32Array(nx * nz);
     const indices = new Uint32Array((nx - 1) * (nz - 1) * 6);
     const cBase = new THREE.Color(pal.groundColor);
     const cAccent = new THREE.Color(pal.groundAccent);
     const cSnow = new THREE.Color(0xf2f6fb);
     const tmp = new THREE.Color();
     const waterY = this.def.waterY ?? -50;
+    const cell = this.terrainCell;
 
+    // ---- Baked hydraulic erosion (visual only; the physics collider keeps the base heights) ----
+    const orig = this.terrainHeights;
+    const ero = new Float32Array(orig);
+    const sedMap = new Float32Array(orig.length);
+    {
+      const rng = mulberry32(9187 + this.id.length * 31);
+      const drops = Math.min(9000, nx * nz * 2);
+      const maxSteps = 24;
+      const inertia = 0.25;
+      const capacityK = 4.0;
+      const minCap = 0.01;
+      const erodeK = 0.28;
+      const depositK = 0.28;
+      const evaporate = 0.02;
+      const gravity = 4.0;
+      const sample = (px: number, pz: number, arr: Float32Array): number => {
+        const gx = (px - this.tx0) / cell;
+        const gz = (pz - this.tz0) / cell;
+        const ix = Math.floor(gx);
+        const iz = Math.floor(gz);
+        if (ix < 0 || iz < 0 || ix >= nx - 1 || iz >= nz - 1) return NaN;
+        const fx = gx - ix;
+        const fz = gz - iz;
+        const a = arr[iz * nx + ix];
+        const b = arr[iz * nx + ix + 1];
+        const c = arr[(iz + 1) * nx + ix];
+        const d = arr[(iz + 1) * nx + ix + 1];
+        return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
+      };
+      for (let d = 0; d < drops; d++) {
+        let px = this.tx0 + rng() * (nx - 1) * cell;
+        let pz = this.tz0 + rng() * (nz - 1) * cell;
+        let dirX = 0;
+        let dirZ = 0;
+        let speed = 1;
+        let water = 1;
+        let sedimentCarried = 0;
+        for (let step = 0; step < maxSteps; step++) {
+          const gx = (px - this.tx0) / cell;
+          const gz = (pz - this.tz0) / cell;
+          const ix = Math.floor(gx);
+          const iz = Math.floor(gz);
+          if (ix < 1 || iz < 1 || ix >= nx - 2 || iz >= nz - 2) break;
+          const fx = gx - ix;
+          const fz = gz - iz;
+          const h = sample(px, pz, ero);
+          if (Number.isNaN(h)) break;
+          const hx = sample(px + 1, pz, ero) - sample(px - 1, pz, ero);
+          const hz = sample(px, pz + 1, ero) - sample(px, pz - 1, ero);
+          dirX = dirX * inertia - hx * (1 - inertia) * 0.5;
+          dirZ = dirZ * inertia - hz * (1 - inertia) * 0.5;
+          const dl = Math.hypot(dirX, dirZ);
+          if (dl < 1e-5) {
+            const a = rng() * Math.PI * 2;
+            dirX = Math.cos(a);
+            dirZ = Math.sin(a);
+          } else {
+            dirX /= dl;
+            dirZ /= dl;
+          }
+          const nx2 = px + dirX;
+          const nz2 = pz + dirZ;
+          const hNew = sample(nx2, nz2, ero);
+          if (Number.isNaN(hNew)) break;
+          const dh = hNew - h;
+          const cap = Math.max(-dh * speed * water * capacityK, minCap);
+          if (sedimentCarried > cap || dh > 0) {
+            const amount = dh > 0 ? Math.min(dh, sedimentCarried) : (sedimentCarried - cap) * depositK;
+            const dep = Math.max(0, amount);
+            const k = iz * nx + ix;
+            const w00 = (1 - fx) * (1 - fz);
+            const w10 = fx * (1 - fz);
+            const w01 = (1 - fx) * fz;
+            const w11 = fx * fz;
+            ero[k] += dep * w00;
+            ero[k + 1] += dep * w10;
+            ero[k + nx] += dep * w01;
+            ero[k + nx + 1] += dep * w11;
+            sedMap[k] += dep * w00;
+            sedMap[k + 1] += dep * w10;
+            sedMap[k + nx] += dep * w01;
+            sedMap[k + nx + 1] += dep * w11;
+            sedimentCarried -= dep;
+          } else {
+            const er = Math.min((cap - sedimentCarried) * erodeK, -dh);
+            if (er > 0) {
+              const k = iz * nx + ix;
+              const w00 = (1 - fx) * (1 - fz);
+              const w10 = fx * (1 - fz);
+              const w01 = (1 - fx) * fz;
+              const w11 = fx * fz;
+              ero[k] -= er * w00;
+              ero[k + 1] -= er * w10;
+              ero[k + nx] -= er * w01;
+              ero[k + nx + 1] -= er * w11;
+              sedimentCarried += er;
+            }
+          }
+          speed = Math.sqrt(Math.max(0, speed * speed - dh * gravity));
+          water *= 1 - evaporate;
+          px = nx2;
+          pz = nz2;
+        }
+      }
+    }
+
+    const posEroded = new Float32Array(nx * nz * 3);
     let p = 0;
     let ci = 0;
     for (let j = 0; j < nz; j++) {
       for (let i = 0; i < nx; i++) {
-        const x = this.tx0 + i * this.terrainCell;
-        const z = this.tz0 + j * this.terrainCell;
-        const h = this.terrainHeights[j * nx + i];
-        positions[p++] = x;
-        positions[p++] = h;
-        positions[p++] = z;
+        const x = this.tx0 + i * cell;
+        const z = this.tz0 + j * cell;
+        const k = j * nx + i;
+        const h = orig[k];
+        positions[p] = x;
+        positions[p + 1] = h;
+        positions[p + 2] = z;
+        // Slope from the base height grid
+        const hl = orig[j * nx + Math.max(0, i - 1)];
+        const hr = orig[j * nx + Math.min(nx - 1, i + 1)];
+        const hd = orig[Math.max(0, j - 1) * nx + i];
+        const hu = orig[Math.min(nz - 1, j + 1) * nx + i];
+        const slope = Math.hypot((hr - hl) / (2 * cell), (hu - hd) / (2 * cell));
+        // Eroded visual height: clamped erosion + procedural gully detail on slopes
+        let d = Math.max(-0.55, Math.min(0.22, ero[k] - h));
+        const rough = (fbm2D(x * 0.35, z * 0.35) - 0.5) * 0.22 + (fbm2D(x * 1.3 + 7.1, z * 1.3 + 3.7) - 0.5) * 0.07;
+        d += rough * Math.min(1, slope * 2.6);
+        posEroded[p] = x;
+        posEroded[p + 1] = h + d;
+        posEroded[p + 2] = z;
+        p += 3;
+        slopeAttr[k] = clamp01(slope * 2.2);
+        sediment[k] = clamp01(sedMap[k] * 1.6 + Math.max(0, -d) * 0.9);
 
         const noise = vnoise(x * 0.08, z * 0.08);
         tmp.copy(cBase).lerp(cAccent, clamp01((noise - 0.35) * 1.6));
@@ -601,13 +740,92 @@ export class Track {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aSediment', new THREE.BufferAttribute(sediment, 1));
+    geo.setAttribute('aSlope', new THREE.BufferAttribute(slopeAttr, 1));
     geo.setIndex(new THREE.BufferAttribute(indices, 1));
     geo.computeVertexNormals();
+    this.terrainPosOrig = positions;
+    this.terrainPosEroded = posEroded;
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1.0, metalness: 0.0 });
+    const detailU = this.terrainDetailU;
+    mat.customProgramCacheKey = () => 'velocity-terrain-splat';
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uSplat = detailU;
+      shader.vertexShader =
+        'attribute float aSediment; attribute float aSlope; varying vec3 vWPos; varying float vSed; varying float vSlope;\n' +
+        shader.vertexShader
+          .replace(
+            '#include <begin_vertex>',
+            '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vSed = aSediment; vSlope = aSlope;',
+          );
+      shader.fragmentShader =
+        'uniform float uSplat; varying vec3 vWPos; varying float vSed; varying float vSlope;\n' +
+        NOISE_GLSL +
+        shader.fragmentShader.replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          if (uSplat > 0.001) {
+            vec3 base = diffuseColor.rgb;
+            float n1 = vFbm(vWPos.xz * 0.12);
+            float n2 = vFbm(vWPos.xz * 0.95 + 5.3);
+            float micro = vFbm(vWPos.xz * 4.3 + 1.7);
+            float ridges = vRidged(vWPos.xz * 1.7 + 9.1);
+            // Rock on steep slopes, with ridged procedural breakup
+            float rock = smoothstep(0.34, 0.68, vSlope + (n1 - 0.5) * 0.28 + (ridges - 0.5) * 0.18);
+            vec3 rockCol = mix(vec3(0.27, 0.26, 0.25), vec3(0.47, 0.44, 0.40), n2) * (0.82 + 0.36 * micro);
+            // Dark damp sediment lines in gullies and at slope feet
+            float sed = smoothstep(0.12, 0.68, vSed + (n1 - 0.5) * 0.22);
+            vec3 sedCol = mix(vec3(0.20, 0.16, 0.11), vec3(0.36, 0.29, 0.20), n2) * (0.62 + 0.38 * micro);
+            // Gravel patches by procedural noise
+            float gravel = smoothstep(0.60, 0.80, vFbm(vWPos.xz * 0.36 + 11.0)) * (1.0 - rock * 0.55);
+            vec3 gravelCol = mix(vec3(0.44, 0.41, 0.37), vec3(0.62, 0.58, 0.52), micro);
+            base = mix(base, gravelCol, gravel * 0.5);
+            base = mix(base, sedCol, sed * 0.7);
+            base = mix(base, rockCol, rock * 0.82);
+            base *= 0.80 + 0.40 * micro;
+            diffuseColor.rgb = mix(diffuseColor.rgb, base, uSplat);
+          }`,
+        );
+    };
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     this.group.add(mesh);
+    this.terrainGeo = geo;
     this.disposables.push(geo, mat);
+  }
+
+  /** Toggle the baked erosion mesh and ground material splatting (Medium and up). */
+  setDetail(on: boolean): void {
+    const geo = this.terrainGeo;
+    const attr = geo?.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (geo && attr && this.terrainPosOrig && this.terrainPosEroded) {
+      const target = on ? this.terrainPosEroded : this.terrainPosOrig;
+      const cur = attr.array as Float32Array;
+      let same = true;
+      for (let i = 1; i < cur.length; i += 3) {
+        if (cur[i] !== target[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (!same) {
+        cur.set(target);
+        attr.needsUpdate = true;
+        geo.computeVertexNormals();
+      }
+    }
+    this.terrainDetailU.value = on ? 1 : 0;
+  }
+
+  /** Subsurface wrap lighting base level for foliage materials (0 = off). */
+  setSubsurface(level: number): void {
+    this.sssU.level.value = Math.max(0, Math.min(1, level));
+  }
+
+  /** Sun direction and daylight factor for the foliage wrap lighting. */
+  setSunForSss(dir: THREE.Vector3, dayK: number, cloud: number): void {
+    this.sssU.sunDir.value.copy(dir);
+    this.sssU.sunK.value = (0.12 + 0.88 * dayK) * (1 - cloud * 0.45);
   }
 
   private buildTerrainCollider(): void {
@@ -821,9 +1039,23 @@ export class Track {
         shader.uniforms.uSwayCar = uCar;
         shader.uniforms.uSwayVel = uVel;
         shader.uniforms.uSwayAmp = amp;
+        shader.uniforms.uSSS = this.sssU.level;
+        shader.uniforms.uSSSunDir = this.sssU.sunDir;
+        shader.uniforms.uSSSunK = this.sssU.sunK;
         shader.vertexShader =
           'uniform float uSwayTime; uniform float uSwayAmp; uniform vec3 uSwayCar; uniform vec3 uSwayVel;\n' +
           shader.vertexShader.replace('#include <project_vertex>', SWAY_PROJECT);
+        shader.fragmentShader =
+          'uniform float uSSS; uniform float uSSSunK; uniform vec3 uSSSunDir;\n' +
+          shader.fragmentShader.replace(
+            '#include <lights_fragment_end>',
+            `#include <lights_fragment_end>
+            if (uSSS > 0.001) {
+              vec3 sunV = normalize((viewMatrix * vec4(uSSSunDir, 0.0)).xyz);
+              float back = clamp(dot(normalize(normal), -sunV), 0.0, 1.0);
+              reflectedLight.directDiffuse += uSSS * uSSSunK * back * back * vec3(0.30, 0.42, 0.14);
+            }`,
+          );
       };
       mat.needsUpdate = true;
     });

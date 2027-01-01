@@ -700,3 +700,76 @@ docs/
 
 See [docs/CHECKLIST.md](docs/CHECKLIST.md) for what is done, partial and not started, and for the
 per-car and per-circuit test results.
+
+## Advanced rendering realism (Phase 15)
+
+A look pass on the renderer, built in value order. Everything is inside existing shaders or one
+full-screen post pass; no new geometry draw calls except the one composite quad on Medium and up.
+Low is unchanged.
+
+**What was added**
+
+- **Physical sky (Rayleigh + Mie)** – the sky shader on Medium and up mixes a Rayleigh
+  (blue daylight) and Mie (warm horizon / sun glow) phase model from the real sun direction and
+  height, with sunset / blue-hour colours; clouds, stars and haze stay. Low keeps the old flat
+  gradient. Shader only, no texture uploads.
+- **Crepuscular rays + forward-scattering haze** – a 10-tap radial sun-shaft pass in the
+  composite plus sky-side shafts and haze that brightens near the sun. High and Ultra only,
+  hidden when the sun is behind the camera or heavily overcast.
+- **Colour grading** – an ACES-style filmic tone curve with exposure, contrast, saturation, lift
+  and gain inside the composite pass, with five looks: **Auto** (picked from time of day and
+  weather: night → Cinematic, dusk → Warm, cloud / rain / snow → Cool, else Neutral), **Neutral**,
+  **Warm**, **Cool**, **Cinematic**. Medium and up; Low keeps the old DOM tint overlay.
+- **Bloom** – the existing High / Ultra emissive bloom is kept as the bloom stage of the same
+  composite pass.
+- **Hydraulic erosion + texture splatting** – terrain heights get a baked-once droplet erosion
+  pass (up to 9,000 droplets, visual height array only; the physics collider is unchanged) and the
+  terrain shader blends rock, gravel, sediment lines and micro-noise by height, slope and eroded
+  sediment. Medium and up; Low restores the original smooth heights and plain material.
+- **Shared procedural noise** – `src/fx/noise.ts` holds the GLSL (hash, value noise, fBm,
+  ridged) and JS (value noise, fBm) used by the sky, terrain erosion, terrain detail and foliage.
+- **Subsurface scattering** – cheap wrap lighting after the light loop: backlit foliage (on
+  swaying trees) and car paint glow on the sun side. Medium and up.
+- **Motion blur** – light camera depth-reprojection blur against the previous frame's
+  view-projection, scaled by speed. Off by default in Settings; only runs on High / Ultra.
+
+**New settings** (saved in the garage/settings card, Graphics & World group)
+
+| Setting | Values | Default | Notes |
+| --- | --- | --- | --- |
+| Colour look | Auto, Neutral, Warm, Cool, Cinematic | Auto | Shader grade on Medium+; ignored (DOM tint kept) on Low |
+| Motion blur | On / Off | Off | Only active on High and Ultra |
+
+**Graphics preset contents (new fields)**
+
+| Feature | Low | Medium | High | Ultra |
+| --- | --- | --- | --- | --- |
+| `rayleigh` physical sky | off | on | on | on |
+| `splat` texture splatting + erosion | off | on | on | on |
+| `grade` shader colour grade | off | on | on | on |
+| `sss` wrap subsurface | 0 | 0.35 | 0.7 | 1.0 |
+| `bloom` (existing) | 0 | 0 | 0.55 | 0.9 |
+| `godRays` crepuscular rays | 0 | 0 | 0.55 | 0.9 |
+| `motionBlur` (cap; needs setting on) | off | off | on | on |
+
+**Measured cost** (profile helper, 30 frames, 11:00 clear, chase camera, test browser / software
+renderer; frame ms has ±20–35 % noise)
+
+- Low: draw calls identical to Phase 14 (Coast 2-car 85.7, 6-car 217; Forest 2-car 86.3, 6-car
+  216.9), post pass 0 ms, terrain erosion and splatting off. Low did not get slower
+  (Coast 2-car 1.38 ms vs 1.23 ms before; within noise).
+- Medium and up: +1 draw call (the composite quad; e.g. Coast 2-car 104.7 → 105.7) and the whole
+  composite (grade + bloom + rays + blur) costs **0.04–0.12 ms**; triangles within ±0.2 %.
+  Coast Medium 2-car 2.43 ms, 6-car 2.48 ms; Forest Medium 2-car 1.57 ms, 6-car 2.36 ms — all
+  under the 2.5 ms Medium budget.
+- Boot: 252.7 ms (Phase 14: 240–269 ms), drive scene build ~235 ms — erosion adds roughly
+  10–20 ms once on scene build; it runs on every preset but was not excluded from Low's boot
+  time. Frame cost on Low is unchanged.
+- Individual shader items (sky, splat, SSS) are inside the scene draw and their cost is below the
+  profiler's noise floor in this browser; they add no draw calls. Planar reflection was skipped.
+
+
+- Bundle: JS 1,316 kB (gzip 333 kB) → 1,333 kB (gzip 339 kB); wasm and CSS unchanged.
+
+See `docs/CHECKLIST.md` Phase 15 for the full before/after matrix, harness numbers and known
+issues (`RELEASE_NOTES.md` has the short player-facing summary).

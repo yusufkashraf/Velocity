@@ -1795,3 +1795,159 @@ every case and finishes the lap; full damage on all systems is deliberately hars
     `openGarage()` from the menu shows its loading-free panel after that build in one frame. The
     profiler overlay (F3) and the `profileScene` / `getProfile` / `getLoadProfile` helpers are
     developer tools and are not shown in the normal HUD.
+
+## Phase 15 tests (advanced rendering realism)
+
+### What was built
+
+- `src/fx/noise.ts` (new): shared GLSL `NOISE_GLSL` (hash, value noise, fBm, ridged) and JS
+  `valueNoise2D` / `fbm2D`; used by the sky, terrain erosion, terrain splat and foliage SSS.
+- `src/systems/Graphics.ts`: `ColourLook` type and new `GraphicsDef` fields `rayleigh`, `godRays`,
+  `grade`, `sss`, `splat`, `motionBlur` with per-preset values (table below). `bloom` unchanged.
+- `src/game/DriveSession.ts`: physical Rayleigh/Mie sky in the existing `SKY_FRAG` (`phys`,
+  `physSunDir`, `rayStrength`, `haze` uniforms), extra sky sun shafts when `rayStrength > 0.01`;
+  `refreshLook` feeds the real sun direction to sky and SSS; shader colour grade on Medium+ hides
+  the DOM `#grade` overlay (Low keeps it); composite passes grade/rays/motion-blur options; new
+  grade looks (`neutral`, `warm`, `cool`, `cinematic`) and auto pick (night → cinematic,
+  dusk → warm, cloud/rain/snow → cool, else neutral); `setEnvSettings` accepts `colourLook` and
+  `motionBlur`; `getGraphicsState` reports the new caps and active look.
+- `src/fx/PostFx.ts`: rewritten composite shader — exposure + ACES-style filmic tone curve +
+  contrast/saturation/lift/gain grade, 10-tap radial crepuscular rays, 6-tap depth-reprojection
+  motion blur, existing bloom and windscreen glass; scene target now has a depth texture. Same
+  public API.
+- `src/tracks/Track.ts`: terrain build runs a droplet hydraulic erosion pass (up to
+  `min(9000, nx*nz*2)` droplets, visual-only eroded height array, collider unchanged) and stores
+  `aSediment` / `aSlope`; custom terrain shader blends rock, gravel, sediment and micro-noise
+  (`uSplat`); `setDetail(on)` toggles splat and restores original smooth positions on Low;
+  `setSubsurface(level)` and `setSunForSss(dir, dayK, cloud)` wrap lighting added to the sway
+  foliage shader.
+- `src/vehicles/CarModel.ts`: paint `onBeforeCompile` wrap glow (`uSSS`, `uSSSunDir`, `uSSSunK`)
+  after the light loop; `setSubsurface(level)` and `setSunForSss(dir, dayK, cloud)`.
+- Settings: `colourLook` (Auto / Neutral / Warm / Cool / Cinematic, default Auto) and `motionBlur`
+  (default off) saved in `GarageState` with load validation, exposed in `MenuUI` Settings → Graphics
+  & World, wired through `Game.setColourLook` / `Game.setMotionBlur` / `menuValues` / `onMenuSet`
+  and `applyGraphics`.
+
+### Graphics preset contents (Phase 15)
+
+| Field | Low | Medium | High | Ultra |
+| --- | --- | --- | --- | --- |
+| `rayleigh` physical sky | false | true | true | true |
+| `splat` splatting + erosion | false | true | true | true |
+| `grade` shader colour grade | false | true | true | true |
+| `sss` wrap subsurface | 0 | 0.35 | 0.7 | 1 |
+| `bloom` (already present) | 0 | 0 | 0.55 | 0.9 |
+| `godRays` crepuscular rays | 0 | 0 | 0.55 | 0.9 |
+| `motionBlur` cap (needs setting on) | false | false | true | true |
+
+### Profile matrix (before Phase 15 = Phase 14 after; after = Phase 15)
+`profileScene` 30 frames + 8 warm-up, clear 11:00, chase camera, software test browser. Frame ms
+is noisy (±20–35 %); calls/tris are deterministic. `after` cells: frame ms / draw calls.
+`—` = not recorded in that pass.
+
+| Scene | Preset | Before frame / calls | After frame / calls | After: tris | After: post ms |
+| --- | --- | --- | --- | --- | --- |
+| Coast 2-car | Low | 1.23 / 85.7 | 1.38 / 85.7 | 60,753 | 0 |
+| Coast 6-car | Low | 2.97 / 217 | 2.46 / 217 | 72,163 | 0 |
+| Coast 2-car | Medium | 2.64 / 104.7 | 2.43 / 105.7 | 80,618 | 0.073 |
+| Coast 6-car | Medium | 2.87 / 241 | 2.48 / 241 | 92,613 | 0.043 |
+| Coast 2-car | High | — | 1.54 / 108.7 | 80,652 | 0.067 |
+| Coast 6-car | High | 2.95 / 245 | 2.87 / 245 | 92,728 | 0.120 |
+| Coast 2-car | Ultra | — | 1.60 / 108.7 | 80,638 | 0.050 |
+| Coast 6-car | Ultra | 4.00 / 245 | 3.28 / 245 | 92,717 | 0.063 |
+| Forest 2-car | Low | 1.39 / 86.1 | 1.53 / 86.3 | 83,565 | 0 |
+| Forest 6-car | Low | 3.84 / 216.9 | 2.14 / 216.9 | 94,950 | 0 |
+| Forest 2-car | Medium | 2.04 / 101.3 | 1.57 / 102.3 | 128,984 | 0.043 |
+| Forest 6-car | Medium | 3.00 / 236.9 | 2.36 / 237.9 | 141,038 | 0.047 |
+| Forest 2-car | High | 3.41 / 105.1 | 1.76 / 105.3 | 129,005 | 0.047 |
+| Forest 6-car | High | 2.82 / 241.3 | 3.50 / 241.3 | 141,118 | 0.053 |
+| Forest 2-car | Ultra | 2.31 / 106.3 | 2.26 / 106.3 | 129,214 | 0.060 |
+| Forest 6-car | Ultra | 3.74 / 245.9 | not measured | — | — |
+
+Other measured values: shadow draws unchanged (13 on 2-car, 18 on 6-car presets that cast);
+material / program switches within previous range; heap 43–69 MB across profiles (Phase 14
+after: same range); center-pixel readback non-black on every preset (avg ≈ 180/183/187 daytime
+sky, 150/140/53 road; Low 168/171/175). No failed shader programs in `renderer.info.programs`
+on any measured scene. Boot `getLoadProfile`: 252.7 ms total, drive scene 235 ms, heap 43.1 MB,
+62 programs / 195 geometries / 22 textures after all profiles (boot alone: 240–269 ms before).
+
+### Cost per item (measured vs attributed)
+
+| Item | Presets | Draw calls | Measured cost | Note |
+| --- | --- | --- | --- | --- |
+| Physical sky (Rayleigh/Mie) | Medium+ | +0 | inside scene; below noise floor | shader only; Low keeps old gradient |
+| Crepuscular rays + haze | High, Ultra | +0 | inside `render.post` 0.05–0.12 ms (with grade/bloom/blur) | off when sun behind camera / overcast |
+| Colour grade pass | Medium+ | +1 composite quad | 0.04–0.07 ms on Medium (Coast 0.073, Forest 0.043) | replaces DOM overlay on Medium+ |
+| Bloom | High, Ultra | unchanged | inside `render.post` | existing, unchanged |
+| Splatting + erosion | Medium+ | +0 | tris +0.2 %; boot ~+10–20 ms once | erosion baked once into visual heights |
+| Shared procedural noise | all | 0 | 0 at runtime | shared source for sky/terrain/foliage |
+| SSS wrap (foliage, paint) | Medium+ | +0 | inside scene; not separable | uniform + branch |
+| Motion blur | High, Ultra (off by default) | +0 | inside `render.post` (0.05–0.12 ms with everything) | only when speed > 0.02 threshold |
+| Planar reflection | — | — | skipped | see below |
+
+### Regression checks
+
+- `npx tsc --noEmit` passes; `npm run build` passes (bundle size checked below).
+- Solo Coast expert, 2 laps, seed 777, Sovereign: best 54.15 s, laps 54.15 / 54.43 s, 0 resets
+  (identical to Phase 12–14).
+- Penalty test (Forest): 1 penalty, +1 s at 23.4 s, flash `TRACK LIMITS · +1 s PENALTY`.
+- Qualifying and points (Sovereign): order `ai1, ai2, player, ai3, ai4, ai5`.
+- Difficulty spread (Coast, Sovereign, 2 laps, seed 777): easy 58.817, normal 55.450,
+  hard 54.042, expert 54.150, spread 8.6 %.
+- Race (`runRace('coast','sovereign',2)`): all 6 cars finish, 0 DNFs.
+- Settings: `setColourLook` / `setMotionBlur` update store, save and pass to the drive; active
+  look updates on the next rendered frame (Coast medium, 11:00 clear → `neutral`; warm /
+  cinematic / auto switch correctly); `motionBlur` state only becomes active on High / Ultra.
+- Whole-game review: boot to menu, drive profile on all presets, solo/race/penalty/quali harness
+  all ran in the browser; DOM/menu screens were not visually opened or screenshotted (no
+  screenshot tool in this test browser), so the Settings card layout with the two new rows was
+  not reviewed by eye. No change was made to menus outside adding two rows.
+
+### Rough in this phase (see also Known issues)
+
+- No screenshot tool: the physical sky, grade, rays, splatting, SSS and blur were checked by
+  shader compile success, draw-call / triangle / program counts, pixel readback colour and
+  state transitions, **not by eye**. Sky brightness, grade strength and ray intensity may need
+  tuning on a real GPU / monitor.
+- Erosion runs on scene build for every preset (including Low) before the saved preset is
+  applied; Low's frame cost and draw calls are unchanged, but Low's drive scene build includes
+  the ~10–20 ms erosion bake. Boot stays in the Phase 14 range (252.7 ms).
+- Per-item shader cost (sky, splat, SSS) is below the profiler noise floor on this test browser;
+  only the composite post pass could be timed on its own.
+- Forest Ultra 6-car profile was not captured (tab timing); Coast and Forest other 15 scenes are
+  in the table.
+- Auto colour look changes with time and weather, so switching look mid-race pops in one frame;
+  there is no gradual blend between looks.
+
+### Skipped or reduced, and why
+
+- **Planar reflection** (wet tarmac + sea) was skipped. It needs a second scene render per wet
+  frame (or per frame when sea is in view) to a half-res target, plus a mirrored camera, clipping,
+  and a reflective material path on road and sea; the profile budget on Medium (under 2.5 ms) and
+  the test browser's frame cost made it a High/Ultra-only item, and it was not finished in this
+  pass. Wet tarmac keeps its existing puddle gloss/reflection approximation.
+- Erosion droplets capped at 9,000 (and `2 × nx × nz`) to keep scene build under ~20 ms; no
+  thermal erosion / rock layer simulation.
+- Motion blur is camera reprojection only (not per-object vectors), capped and off by default.
+- No new texture assets: splatting and detail are procedural noise to keep memory and load
+  time flat.
+
+
+### Bundle size
+
+| Metric | Phase 14 | Phase 15 |
+| --- | --- | --- |
+| JS bundle | 1,316 kB (gzip 333 kB) | 1,333 kB (gzip 339 kB) |
+| wasm / CSS / HTML | 3,082 / 33.57 / 11.51 kB | unchanged |
+
+56. Phase 15: the physical sky, terrain splatting, foliage SSS and paint SSS are shader-only and
+    were not tuned against a real GPU; brightness and colour balance may look different on
+    hardware than the readback values suggest. Low keeps the old sky, grade overlay, terrain and
+    materials, except that terrain erosion is computed during scene build for all presets (only
+    the eroded heights are shown when `splat` is on; Low restores the original heights).
+57. Phase 15: motion blur reprojects scene depth with the previous frame's view-projection and
+    has no per-object velocity; fast lateral slides can smear at screen edges when it is on. It
+    is off by default and High/Ultra only.
+58. Phase 15: `profileScene` runs on the dev server with the profiler enabled, which adds wrapper
+    cost and makes single runs slow in this test browser (10 s+ for High/Ultra); timings are
+    averages over 30 frames and noisy. The shipped build is not affected by the profiler.

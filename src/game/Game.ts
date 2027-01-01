@@ -571,6 +571,8 @@ export class Game {
       reduceMotion: s.accessibility.reduceMotion,
       mirrors: s.accessibility.mirrorQuality,
       ambientLife: s.accessibility.ambientLife,
+      colourLook: s.colourLook,
+      motionBlur: s.motionBlur,
       ghost: s.accessibility.ghost,
       telemetry: s.accessibility.telemetry,
       resolutionScale: s.resolutionScale,
@@ -755,6 +757,12 @@ export class Game {
         break;
       case 'ambientLife':
         this.setAccessibilitySettings({ ambientLife: Boolean(value) });
+        break;
+      case 'colourLook':
+        this.setColourLook(String(value));
+        break;
+      case 'motionBlur':
+        this.setMotionBlur(Boolean(value));
         break;
       case 'ghost':
         this.setAccessibilitySettings({ ghost: String(value) === 'off' ? 'off' : 'best' });
@@ -1226,6 +1234,23 @@ export class Game {
     this.garageUI?.refresh();
   }
 
+  /** Colour grading look: auto or a fixed look, saved; applied to the next frame. */
+  setColourLook(v: string): void {
+    const look = v === 'neutral' || v === 'warm' || v === 'cool' || v === 'cinematic' ? v : 'auto';
+    this.store.state.colourLook = look;
+    this.store.save();
+    this.drive.setEnvSettings({ colourLook: look });
+    this.garageUI?.refresh();
+  }
+
+  /** Camera motion blur switch, saved; only active on High / Ultra. */
+  setMotionBlur(on: boolean): void {
+    this.store.state.motionBlur = !!on;
+    this.store.save();
+    this.drive.setEnvSettings({ motionBlur: !!on });
+    this.garageUI?.refresh();
+  }
+
   /** Master audio volume 0..1, saved. */
   setAudioVolume(v: number): void {
     if (!isFinite(v)) return;
@@ -1333,6 +1358,10 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(3, Math.min(window.devicePixelRatio || 1, def.pixelRatio) * scale));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.drive.setGraphics(def.id);
+    this.drive.setEnvSettings({
+      colourLook: this.store.state.colourLook,
+      motionBlur: this.store.state.motionBlur,
+    });
     const v = document.querySelector<HTMLElement>('.vignette');
     if (v) v.style.opacity = String(def.vignette);
   }
@@ -1885,6 +1914,8 @@ export class Game {
       controls: { ...s.controls },
       camera: { ...s.camera },
       accessibility: { ...s.accessibility },
+      colourLook: s.colourLook,
+      motionBlur: s.motionBlur,
       device: this.input.device,
       padConnected: this.input.padConnected,
       menuScreen: this.menuUI?.screen ?? 'main',

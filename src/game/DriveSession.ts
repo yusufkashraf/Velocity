@@ -27,7 +27,8 @@ import { Effects, type WheelFx } from '../fx/Effects';
 import { GameAudio } from '../systems/Audio';
 import { panelForBodyLocal, VehicleCondition, type HitInfo, type HitResult, type PanelId } from '../systems/Damage';
 import { DebrisSystem, type DetachedPartSpec } from '../systems/Debris';
-import { GRAPHICS_DEFS, type GraphicsDef, type MirrorQuality } from '../systems/Graphics';
+import { GRAPHICS_DEFS, type ColourLook, type GraphicsDef, type MirrorQuality } from '../systems/Graphics';
+import { NOISE_GLSL } from '../fx/noise';
 import { Profiler } from '../systems/Profiler';
 import { Mirrors } from '../fx/Mirrors';
 import { PostFx } from '../fx/PostFx';
@@ -105,36 +106,49 @@ const SKY_FRAG = /* glsl */ `
   uniform float grey;
   uniform float starPower;
   uniform float shaftPower;
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
-  float vnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-  }
-  float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 4; i++) {
-      v += a * vnoise(p);
-      p = p * 2.03 + vec2(17.1, 9.2);
-      a *= 0.5;
-    }
-    return v;
-  }
+  uniform float phys;
+  uniform vec3 physSunDir;
+  uniform float rayStrength;
+  uniform float haze;
+  ${NOISE_GLSL}
+  float hash21(vec2 p) { return vHash21(p); }
+  float vnoise(vec2 p) { return vNoise(p); }
+  float fbm(vec2 p) { return vFbm(p); }
   void main() {
     vec3 d = normalize(vDir);
     float h = d.y;
     vec3 col = mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55));
     col = mix(col, bottomColor, smoothstep(0.0, -0.22, h));
+    // Physical Rayleigh / Mie sky (Medium and up): sun height drives the colour, so dawn and
+    // dusk warm up, the horizon glows and blue hour falls off into a deep twilight blue.
+    if (phys > 0.5) {
+      vec3 sd = normalize(physSunDir);
+      float mu = dot(d, sd);
+      float sy = sd.y;
+      float sunUp = smoothstep(-0.12, 0.06, sy);
+      float vMass = min(1.0 / (max(h, 0.0) + 0.08), 12.0);
+      float sMass = min(1.0 / (max(sy, 0.0) + 0.08), 12.0);
+      vec3 betaR = vec3(5.8, 13.5, 33.1) * 0.075;
+      vec3 betaM = vec3(0.04, 0.038, 0.034);
+      vec3 transView = exp(-(betaR + betaM) * vMass);
+      vec3 transSun = exp(-(betaR + betaM) * sMass * 0.18);
+      float phaseR = 0.0596831 * (1.0 + mu * mu);
+      float g = 0.76;
+      float phaseM = 0.1193662 * ((1.0 - g * g) * (1.0 + mu * mu)) / ((2.0 + g * g) * pow(max(1.0 + g * g - 2.0 * g * mu, 0.0001), 1.5));
+      vec3 scatR = (1.0 - transView) * (betaR / (betaR + betaM));
+      vec3 scatM = (1.0 - exp(-betaM * vMass)) * phaseM * 2.4;
+      vec3 sunCol = vec3(1.0, 0.97, 0.92) * 24.0 * transSun;
+      vec3 sky = (scatR * (phaseR * 2.5 + 0.30) + scatM) * sunCol * 0.035;
+      // Twilight / blue hour floor and cool zenith when the sun is low
+      vec3 twi = vec3(0.015, 0.024, 0.055) * (0.45 + 0.55 * smoothstep(-0.25, 0.02, sy));
+      vec3 coolZenith = vec3(0.02, 0.05, 0.12) * clamp(1.0 - sy * 3.0, 0.0, 1.0) * smoothstep(0.08, 0.7, h);
+      vec3 physCol = sky * sunUp + twi * (1.0 - sunUp) + coolZenith * sunUp;
+      // Haze forward scattering near the sun (Mie lobe)
+      float hz = haze * (pow(max(mu, 0.0), 8.0) * 0.6 + pow(max(mu, 0.0), 48.0) * 0.9);
+      physCol += sunCol * hz * 0.018 * sunUp;
+      if (h < 0.0) physCol = mix(physCol, bottomColor * (0.25 + 0.75 * sunUp), smoothstep(0.0, -0.22, h));
+      col = physCol;
+    }
     // Stars (night)
     if (starPower > 0.01 && h > 0.02) {
       vec2 sp = d.xz / (d.y + 0.45) * 52.0;
@@ -168,6 +182,7 @@ const SKY_FRAG = /* glsl */ `
       float rays = fbm(vec2(a * 3.0 + 4.0, ang * 1.5)) * 0.62 + fbm(vec2(a * 7.0, ang * 0.7 + 3.0)) * 0.38;
       float smask = smoothstep(1.5, 0.12, ang) * smoothstep(0.015, 0.28, ang) * smoothstep(-0.03, 0.1, h);
       col += sunTint * shaftPower * rays * smask * 0.9;
+      if (rayStrength > 0.01) col += sunTint * rayStrength * pow(rays, 1.4) * smask * 1.2;
     }
     // Weather wash: desaturate and slightly darken
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
@@ -310,7 +325,20 @@ export class DriveSession {
   private gradeEl: HTMLElement | null = null;
   private gradeKey = '';
   private duskNow = 0;
-  private envUser: { mirrorQuality: MirrorQuality; ambientLife: boolean } = { mirrorQuality: 'real', ambientLife: true };
+  private envUser: { mirrorQuality: MirrorQuality; ambientLife: boolean; colourLook: ColourLook; motionBlur: boolean } = { mirrorQuality: 'real', ambientLife: true, colourLook: 'auto', motionBlur: false };
+  private readonly physSunDir = new THREE.Vector3(0, 1, 0);
+  private readonly curViewProj = new THREE.Matrix4();
+  private readonly invViewProj = new THREE.Matrix4();
+  private prevViewProj: THREE.Matrix4 | null = null;
+  private readonly _sunProj = new THREE.Vector3();
+  private readonly _camFwd = new THREE.Vector3();
+  private gradeLookNow = 'neutral';
+  private readonly gradePresets: Record<string, { exposure: number; contrast: number; saturation: number; lift: [number, number, number]; gain: [number, number, number]; tint: [number, number, number] }> = {
+    neutral: { exposure: 1.0, contrast: 1.04, saturation: 1.06, lift: [0, 0, 0], gain: [1, 1, 1], tint: [1, 1, 1] },
+    warm: { exposure: 1.0, contrast: 1.05, saturation: 1.10, lift: [0.012, 0.004, 0.0], gain: [1.05, 1.0, 0.93], tint: [1.05, 1.0, 0.93] },
+    cool: { exposure: 1.0, contrast: 1.06, saturation: 0.96, lift: [0.0, 0.004, 0.012], gain: [0.96, 1.0, 1.06], tint: [0.93, 1.0, 1.07] },
+    cinematic: { exposure: 0.98, contrast: 1.13, saturation: 0.92, lift: [0.0, 0.010, 0.022], gain: [1.05, 1.0, 0.94], tint: [1, 1, 1] },
+  };
   private lapsCarCounted = 0;
   // ---- Hot-lap tools (Phase 11): ghost, live delta, g-forces ----
   private ghost!: GhostCar;
@@ -415,6 +443,10 @@ export class DriveSession {
         grey: { value: 0 },
         starPower: { value: 0 },
         shaftPower: { value: 0 },
+        phys: { value: 0 },
+        physSunDir: { value: new THREE.Vector3(0, 1, 0) },
+        rayStrength: { value: 0 },
+        haze: { value: 0.35 },
       },
     });
     const skyGeo = new THREE.SphereGeometry(2600, 32, 16);
@@ -670,6 +702,14 @@ export class DriveSession {
     this.nightLevelNow = nightK;
     this.sunElevationNow = sun.elevation;
     this.sunDir.set(sun.dir[0], sun.dir[1], sun.dir[2]).normalize();
+    {
+      const hu = (this.timeHours - 6) / 12;
+      const hs = Math.sin(hu * Math.PI);
+      const hAlt = hs * 1.05;
+      const hSide = Math.cos(hu * Math.PI);
+      const hCos = Math.cos(Math.max(hAlt, 0.03));
+      this.physSunDir.set(hSide * hCos, Math.sin(hAlt), 0.36).normalize();
+    }
     const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
     // ---- Sky colours: day / night blend, dusk warmth, then weather grey ----
@@ -707,6 +747,10 @@ export class DriveSession {
     u.starPower.value = nightK * (1 - cloud) * 0.95;
     // Light shafts grow with fog thickness while the sun is up (clear air = no shafts)
     u.shaftPower.value = clamp01((1 - wx.fogScale) * 1.6) * (1 - cloud * 0.55) * (dayK * 0.85 + duskK * 0.45) * (1 - nightK);
+    u.phys.value = this.gfxDef.rayleigh ? 1 : 0;
+    (u.physSunDir.value as THREE.Vector3).copy(this.physSunDir);
+    u.rayStrength.value = this.gfxDef.godRays * (0.35 + 0.65 * clamp01((1 - wx.fogScale) * 1.6 + cloud * 0.5));
+    u.haze.value = 0.3 + 0.5 * (1 - wx.fogScale) + cloud * 0.25;
 
     // ---- Fog ----
     this._c1.copy(this.nightFogC).lerp(this.baseFog, dayK);
@@ -756,6 +800,8 @@ export class DriveSession {
       if (this.road) this.road.setWetness(wx.wetness);
       if (this.circuitLive && this.track) this.track.setWetness(wx.wetness);
     }
+    if (this.circuitLive && this.track) this.track.setSunForSss(this.sunDir, dayK, cloud);
+    if (this.model) this.model.setSunForSss(this.sunDir, dayK, cloud);
   }
 
   /** Switch to a circuit race: dispose any endless road, rebuild the track, timer and sky, then place the car on the grid. */
@@ -2027,18 +2073,63 @@ export class DriveSession {
       const bloomOn = this.gfxDef.bloom > 0;
       const glassOn = cockpit && this.windscreen.refractActive(cockpit);
       const aspect = this.renderer.domElement.width / Math.max(1, this.renderer.domElement.height);
-      if (glassOn || bloomOn) {
+      const gradeOn = this.gfxDef.grade;
+      const look = this.resolveGradeLook();
+      // Camera matrices for motion blur (previous frame's view-projection -> reprojection)
+      camera.updateMatrixWorld();
+      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+      this.curViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      this.invViewProj.copy(this.curViewProj).invert();
+      const blurAllowed = this.gfxDef.motionBlur && this.envUser.motionBlur;
+      const blurStrength = blurAllowed && this.prevViewProj ? Math.min(1, this.car.speedAbs / 55) * 0.75 : 0;
+      const blurOn = blurStrength > 0.02;
+      // Sun screen position and visibility for the crepuscular ray pass (High / Ultra)
+      const raysWanted = this.gfxDef.godRays > 0;
+      let sunUv: [number, number] = [0.5, 0.9];
+      let sunVis = 0;
+      if (raysWanted && this.physSunDir.y > -0.04) {
+        this._sunProj.copy(camera.position).addScaledVector(this.physSunDir, 1000).project(camera);
+        camera.getWorldDirection(this._camFwd);
+        if (this._sunProj.z < 1 && this._camFwd.dot(this.physSunDir) > 0) {
+          sunUv = [this._sunProj.x * 0.5 + 0.5, this._sunProj.y * 0.5 + 0.5];
+          sunVis =
+            Math.max(0, Math.min(1, (this.physSunDir.y + 0.02) / 0.14)) *
+            (1 - this.wx.cloud * 0.8) *
+            (1 - this.nightLevelNow);
+        }
+      }
+      const postOn = glassOn || bloomOn || gradeOn || (raysWanted && sunVis > 0.002) || blurOn;
+      if (postOn) {
         this.postFx.resize(this.renderer.domElement.width, this.renderer.domElement.height);
         this.postFx.beginScene(this.renderer);
         this.renderer.render(this.scene, camera);
         tR = this.lapProf('render.sceneSubmit', tR);
-        this.postFx.composite(this.renderer, { bloomOn, bloom: this.gfxDef.bloom, glassOn, aspect });
+        this.postFx.composite(this.renderer, {
+          bloomOn,
+          bloom: this.gfxDef.bloom,
+          glassOn,
+          aspect,
+          gradeOn,
+          grade: look,
+          exposure: this.exposureNow,
+          raysOn: raysWanted,
+          rayStrength: this.gfxDef.godRays * 0.85,
+          sunUv,
+          sunVis,
+          sunColor: [1.0, 0.86, 0.64],
+          blurOn,
+          blurStrength,
+          invViewProj: this.invViewProj,
+          prevViewProj: this.prevViewProj ?? undefined,
+        });
         tR = this.lapProf('render.post', tR);
       } else {
         this.renderer.render(this.scene, camera);
         tR = this.lapProf('render.sceneSubmit', tR);
         this.postFx.markIdle();
       }
+      if (!this.prevViewProj) this.prevViewProj = new THREE.Matrix4();
+      this.prevViewProj.copy(this.curViewProj);
       if (cockpit) this.windscreen.renderOverlay(this.renderer, cockpit);
       tR = this.lapProf('render.overlay', tR);
       perf.mainCalls = info.render.calls - c1;
@@ -2075,21 +2166,51 @@ export class DriveSession {
     if (this.circuitLive && this.track) {
       this.track.setReflections(g.reflections);
       this.track.setWetness(this.wx.wetness);
+      this.track.setDetail(g.splat);
+      this.track.setSubsurface(g.sss);
     }
     this.wetnessApplied = -1;
-    if (this.model) this.model.setPaintReflections(g.reflections);
+    if (this.model) {
+      this.model.setPaintReflections(g.reflections);
+      this.model.setSubsurface(g.sss);
+    }
   }
 
   /** User environment settings (mirror quality, ambient life). Saved by the game store. */
-  setEnvSettings(partial: { mirrorQuality?: MirrorQuality; ambientLife?: boolean }): void {
+  setEnvSettings(partial: { mirrorQuality?: MirrorQuality; ambientLife?: boolean; colourLook?: ColourLook; motionBlur?: boolean }): void {
     if (partial.mirrorQuality) this.envUser.mirrorQuality = partial.mirrorQuality;
     if (typeof partial.ambientLife === 'boolean') this.envUser.ambientLife = partial.ambientLife;
+    if (partial.colourLook) this.envUser.colourLook = partial.colourLook;
+    if (typeof partial.motionBlur === 'boolean') this.envUser.motionBlur = partial.motionBlur;
     this.applyEnvGraphics();
+  }
+
+  /** Resolve the active colour look: the chosen look, or one picked from time of day and weather. */
+  private resolveGradeLook(): { exposure: number; contrast: number; saturation: number; lift: [number, number, number]; gain: [number, number, number]; tint: [number, number, number] } {
+    let id = this.envUser.colourLook;
+    if (id === 'auto') {
+      if (this.nightLevelNow > 0.55) id = 'cinematic';
+      else if (this.duskNow > 0.4) id = 'warm';
+      else if (this.wx.cloud > 0.45 || this.wx.rain > 0.08 || this.wx.snow > 0.08) id = 'cool';
+      else id = 'neutral';
+    }
+    this.gradeLookNow = id;
+    return this.gradePresets[id] ?? this.gradePresets.neutral;
   }
 
   /** Colour grade overlay: warm at dusk, deep blue at night, cool and grey in cloud / rain, pale in snow. */
   private updateGrade(): void {
     const el = this.gradeEl;
+    const useShaderGrade = this.gfxDef.grade;
+    if (useShaderGrade) {
+      const g = this.resolveGradeLook();
+      const key = 'shader:' + g.exposure + ':' + g.contrast + ':' + g.saturation + ':' + g.tint.join(',');
+      if (key !== this.gradeKey) {
+        this.gradeKey = key;
+        if (el) el.style.display = 'none';
+      }
+      return;
+    }
     if (!el) return;
     const dayK = this.dayKNow;
     const nightK = this.nightLevelNow;
@@ -2264,6 +2385,14 @@ export class DriveSession {
       puddles: g.puddles,
       debris: g.debris,
       maxDebrisParts: g.maxDebrisParts,
+      rayleigh: g.rayleigh,
+      godRays: g.godRays,
+      grade: g.grade,
+      gradeLook: this.gradeLookNow,
+      colourLook: this.envUser.colourLook,
+      sss: g.sss,
+      splat: g.splat,
+      motionBlur: g.motionBlur && this.envUser.motionBlur,
     };
   }
 

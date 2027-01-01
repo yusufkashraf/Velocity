@@ -23,6 +23,8 @@ export interface MenuValues {
   difficulty: string;
   qualifying: boolean;
   graphics: string;
+  colourLook: string;
+  motionBlur: boolean;
   weather: string;
   timeOfDay: number;
   timeCycle: boolean;
@@ -112,6 +114,25 @@ const SETTINGS_GROUPS: Group[] = [
         label: 'Graphics preset',
         hint: 'Shadows, resolution, particles and view distance',
         options: GFX_ORDER.map((id) => ({ value: id, label: GFX_LABELS[id] ?? id })),
+      },
+      {
+        type: 'chips',
+        key: 'colourLook',
+        label: 'Colour look',
+        hint: 'Film grade: auto by time of day and weather, or fixed (shader grading on Medium and up)',
+        options: [
+          { value: 'auto', label: 'Auto' },
+          { value: 'neutral', label: 'Neutral' },
+          { value: 'warm', label: 'Warm' },
+          { value: 'cool', label: 'Cool' },
+          { value: 'cinematic', label: 'Cinematic' },
+        ],
+      },
+      {
+        type: 'toggle',
+        key: 'motionBlur',
+        label: 'Motion blur',
+        hint: 'Light camera speed blur; only on High and Ultra (off by default)',
       },
       {
         type: 'chips',

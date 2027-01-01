@@ -58,6 +58,12 @@ const ONE_SCALE = new THREE.Vector3(1, 1, 1);
 export class CarModel {
   readonly bodyGroup = new THREE.Group();
   private paintMat: THREE.MeshPhysicalMaterial | null = null;
+  /** Subsurface wrap glow on paint (Medium and up) */
+  private readonly paintSssU = {
+    level: { value: 0 },
+    sunDir: { value: new THREE.Vector3(0, 1, 0) },
+    sunK: { value: 1 },
+  };
   private ghostMats: THREE.Material[] = [];
   private ghostLook = false;
   private readonly tireMeshes: THREE.Mesh[] = [];
@@ -119,6 +125,17 @@ export class CarModel {
   }
 
   // ---------------------------------------------------------------------------------------------
+  /** Subsurface wrap glow level on the paint (0 = off, used on Medium and up). */
+  setSubsurface(level: number): void {
+    this.paintSssU.level.value = Math.max(0, Math.min(1, level));
+  }
+
+  /** Sun direction and daylight factor for the paint wrap glow. */
+  setSunForSss(dir: THREE.Vector3, dayK: number, cloud: number): void {
+    this.paintSssU.sunDir.value.copy(dir);
+    this.paintSssU.sunK.value = (0.12 + 0.88 * dayK) * (1 - cloud * 0.45);
+  }
+
   /** Reflections on car paint (clearcoat env-map boost): off on the Low preset. */
   setPaintReflections(on: boolean): void {
     if (!this.paintMat) return;
@@ -235,6 +252,23 @@ export class CarModel {
       envMapIntensity: 1.35,
     });
     this.paintMat = paint;
+    paint.customProgramCacheKey = () => 'velocity-paint-sss';
+    paint.onBeforeCompile = (shader) => {
+      shader.uniforms.uSSS = this.paintSssU.level;
+      shader.uniforms.uSSSunDir = this.paintSssU.sunDir;
+      shader.uniforms.uSSSunK = this.paintSssU.sunK;
+      shader.fragmentShader =
+        'uniform float uSSS; uniform float uSSSunK; uniform vec3 uSSSunDir;\n' +
+        shader.fragmentShader.replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+          if (uSSS > 0.001) {
+            vec3 sunV = normalize((viewMatrix * vec4(uSSSunDir, 0.0)).xyz);
+            float back = clamp(dot(normalize(normal), -sunV), 0.0, 1.0);
+            reflectedLight.directDiffuse += uSSS * uSSSunK * back * back * (diffuseColor.rgb * 0.45 + vec3(0.02, 0.02, 0.025));
+          }`,
+        );
+    };
     const glass = sharedMat('glass', () => new THREE.MeshPhysicalMaterial({
       color: 0x05080d,
       metalness: 0.25,

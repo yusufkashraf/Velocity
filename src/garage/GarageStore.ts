@@ -4,7 +4,7 @@ import { CIRCUITS, DEFAULT_CIRCUIT_ID } from '../tracks/circuits';
 import { ENDLESS_IDS, type EndlessModeId } from '../tracks/endlessModes';
 import { isWeatherId, type WeatherId } from '../systems/Weather';
 import type { DifficultyId, RaceModeId } from '../systems/RaceSession';
-import type { MirrorQuality } from '../systems/Graphics';
+import type { ColourLook, MirrorQuality } from '../systems/Graphics';
 
 export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
 export const GRAPHICS_PRESETS: Array<{ id: GraphicsPreset; label: string }> = [
@@ -128,6 +128,10 @@ export interface GarageState {
   graphics: GraphicsPreset;
   /** Resolution multiplier on top of the preset's pixel ratio (0.5 .. 1.5) */
   resolutionScale: number;
+  /** Colour grading look: auto by time of day and weather, or a fixed look */
+  colourLook: ColourLook;
+  /** Camera motion blur (off by default, High / Ultra only) */
+  motionBlur: boolean;
   /** Last auto-quality benchmark result, or null when it has not been run */
   benchmark: BenchmarkResult | null;
   audioVolume: number;
@@ -220,6 +224,8 @@ export class GarageStore {
       timeCycle: false,
       graphics: 'high',
       resolutionScale: 1,
+      colourLook: 'auto',
+      motionBlur: false,
       benchmark: null,
       audioVolume: 0.7,
       audioMuted: false,
@@ -263,6 +269,10 @@ export class GarageStore {
       if (typeof parsed.resolutionScale === 'number' && isFinite(parsed.resolutionScale)) {
         base.resolutionScale = clamp(parsed.resolutionScale, 0.5, 1.5);
       }
+      if (parsed.colourLook === 'auto' || parsed.colourLook === 'neutral' || parsed.colourLook === 'warm' || parsed.colourLook === 'cool' || parsed.colourLook === 'cinematic') {
+        base.colourLook = parsed.colourLook;
+      }
+      if (typeof parsed.motionBlur === 'boolean') base.motionBlur = parsed.motionBlur;
       const pb = parsed.benchmark as Partial<BenchmarkResult> | null | undefined;
       if (pb && typeof pb === 'object' && typeof pb.avgMs === 'number' && isFinite(pb.avgMs) && pb.avgMs > 0) {
         base.benchmark = {
