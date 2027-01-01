@@ -4,6 +4,7 @@ import { getCarSpecs, peakPowerTorque, type CarSpecs } from '../garage/performan
 import { GARAGE_CAMERAS } from '../garage/GarageScene';
 import { RIM_COLORS, RIM_STYLES, type GarageStore } from '../garage/GarageStore';
 import { CIRCUITS } from '../tracks/circuits';
+import { ENDLESS_MODES, formatScore, loadEndlessBest } from '../tracks/endlessModes';
 
 export interface GarageUIHandlers {
   selectCar(id: string): void;
@@ -15,6 +16,7 @@ export interface GarageUIHandlers {
   setCamera(index: number): void;
   setAutoRotate(on: boolean): void;
   selectCircuit(id: string): void;
+  selectEndless(id: string): void;
   drive(): void;
 }
 
@@ -24,6 +26,7 @@ const hex = (c: number): string => '#' + c.toString(16).padStart(6, '0');
 export class GarageUI {
   private readonly carsEl: HTMLElement;
   private readonly circuitsEl: HTMLElement;
+  private readonly endlessEl: HTMLElement;
   private readonly panelEl: HTMLElement;
   private readonly camsEl: HTMLElement;
   private readonly autoBtn: HTMLButtonElement;
@@ -44,7 +47,9 @@ export class GarageUI {
         </div>
       </div>
       <aside class="garage-left">
-        <div class="section-label">CIRCUIT</div>
+        <div class="section-label">ENDLESS MODES</div>
+        <div class="circuit-list" id="garage-endless"></div>
+        <div class="section-label">CIRCUIT RACE</div>
         <div class="circuit-list" id="garage-circuits"></div>
         <div class="section-label">SELECT CAR</div>
         <div class="car-list" id="garage-cars"></div>
@@ -54,6 +59,7 @@ export class GarageUI {
     `;
     this.carsEl = root.querySelector('#garage-cars') as HTMLElement;
     this.circuitsEl = root.querySelector('#garage-circuits') as HTMLElement;
+    this.endlessEl = root.querySelector('#garage-endless') as HTMLElement;
     this.panelEl = root.querySelector('#garage-panel') as HTMLElement;
     this.camsEl = root.querySelector('#garage-cams') as HTMLElement;
     this.autoBtn = root.querySelector('#garage-auto') as HTMLButtonElement;
@@ -83,9 +89,24 @@ export class GarageUI {
     this.autoBtn.classList.toggle('on', s.autoRotate);
     this.autoBtn.textContent = s.autoRotate ? 'Auto-rotate: on' : 'Auto-rotate: off';
 
+    // Endless modes (with best score)
+    this.endlessEl.innerHTML = ENDLESS_MODES.map((m) => {
+      const active = s.playMode === 'endless' && s.endlessModeId === m.id;
+      const best = loadEndlessBest(m.id);
+      const bestLine = best.score > 0 ? ` · <b>Best ${formatScore(best.score)}</b>` : '';
+      return `
+        <button type="button" class="circuit-card endless-card ${active ? 'active' : ''}" data-endless="${m.id}" title="${m.description}">
+          <span class="circuit-name">${m.name}</span>
+          <span class="circuit-region">${m.region}${bestLine}</span>
+        </button>`;
+    }).join('');
+    this.endlessEl.querySelectorAll<HTMLButtonElement>('.circuit-card').forEach((b) => {
+      b.addEventListener('click', () => this.handlers.selectEndless(b.dataset.endless as string));
+    });
+
     // Circuit list
     this.circuitsEl.innerHTML = CIRCUITS.map((c) => {
-      const active = c.id === s.circuitId;
+      const active = s.playMode === 'circuit' && c.id === s.circuitId;
       return `
         <button type="button" class="circuit-card ${active ? 'active' : ''}" data-circuit="${c.id}" title="${c.description}">
           <span class="circuit-name">${c.name}</span>

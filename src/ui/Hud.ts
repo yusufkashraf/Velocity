@@ -1,4 +1,5 @@
 import { formatLapTime } from '../systems/LapTimer';
+import { formatDistance, formatRunTime, formatScore } from '../tracks/endlessModes';
 
 export interface HudTelemetry {
   speedKmh: number;
@@ -30,11 +31,29 @@ export interface HudLabels {
   label: string;
 }
 
-/** DOM overlay HUD: speed, RPM, gear, lap / sector timing, assists, camera mode. */
+/** Endless run data shown in place of the lap panel. */
+export interface HudEndless {
+  modeName: string;
+  distanceM: number;
+  timeS: number;
+  topSpeedKmh: number;
+  crashes: number;
+  resets: number;
+  score: number;
+  bestScore: number;
+  bestDistanceM: number;
+  crashFlash: number;
+  crashText: string;
+  newRecord: boolean;
+}
+
+/** DOM overlay HUD: speed, RPM, gear, lap / sector timing or endless run data, assists, camera mode. */
 export class Hud {
   private speedEl = document.getElementById('speed-value')!;
   private gearEl = document.getElementById('gear-value')!;
   private rpmFill = document.getElementById('rpm-fill')!;
+  private lapPanel = document.getElementById('lap-panel')!;
+  private endlessPanel = document.getElementById('endless-panel')!;
   private lapCount = document.getElementById('lap-count')!;
   private timeCurrent = document.getElementById('time-current')!;
   private timeLast = document.getElementById('time-last')!;
@@ -53,6 +72,17 @@ export class Hud {
   private indCam = document.getElementById('ind-cam')!;
   private carName = document.getElementById('hud-car-name')!;
 
+  // Endless panel elements
+  private endName = document.getElementById('endless-name')!;
+  private endScore = document.getElementById('endless-score')!;
+  private endBest = document.getElementById('endless-best')!;
+  private endDistance = document.getElementById('endless-distance')!;
+  private endTime = document.getElementById('endless-time')!;
+  private endTop = document.getElementById('endless-top')!;
+  private endCrashes = document.getElementById('endless-crashes')!;
+  private endResets = document.getElementById('endless-resets')!;
+  private endBadge = document.getElementById('endless-badge')!;
+
   private lastSpeed = -1;
   private lastGear = '';
   private lastRpmPct = -1;
@@ -66,8 +96,10 @@ export class Hud {
   private lastSectors = ['', '', ''];
   private lastInvalid = '';
   private lastLastValid = true;
+  private lastEndlessActive: boolean | null = null;
+  private lastEnd = { name: '', score: '', best: '', distance: '', time: '', top: '', crashes: '', resets: '', badge: '' };
 
-  update(t: HudTelemetry, timer: HudTimer, labels: HudLabels): void {
+  update(t: HudTelemetry, timer: HudTimer, labels: HudLabels, endless?: HudEndless | null): void {
     const speed = Math.round(t.speedKmh);
     if (speed !== this.lastSpeed) {
       this.speedEl.textContent = String(speed);
@@ -88,6 +120,36 @@ export class Hud {
     }
     this.rpmFill.style.filter = t.limiter ? 'brightness(1.35)' : 'none';
 
+    const endActive = !!endless;
+    if (endActive !== this.lastEndlessActive) {
+      this.lapPanel.classList.toggle('hidden', endActive);
+      this.endlessPanel.classList.toggle('hidden', !endActive);
+      this.lastEndlessActive = endActive;
+    }
+    if (endless) this.updateEndless(endless);
+    else this.updateLap(timer);
+
+    this.indAbs.classList.toggle('active', t.abs);
+    this.indTc.classList.toggle('active', t.tc);
+    this.indEsc.classList.toggle('active', t.esc);
+    this.indTrans.textContent = t.auto ? 'AUTO' : 'MANUAL';
+    this.indTrans.classList.toggle('manual', !t.auto);
+
+    if (t.camera !== this.lastCam) {
+      this.indCam.textContent = t.camera.toUpperCase();
+      this.lastCam = t.camera;
+    }
+    if (labels.circuit !== this.lastCircuit) {
+      this.circuitName.textContent = labels.circuit.toUpperCase();
+      this.lastCircuit = labels.circuit;
+    }
+    if (labels.label !== this.lastCar) {
+      this.carName.textContent = labels.label;
+      this.lastCar = labels.label;
+    }
+  }
+
+  private updateLap(timer: HudTimer): void {
     if (timer.lap !== this.lastLap) {
       this.lapCount.textContent = String(timer.lap);
       this.lastLap = timer.lap;
@@ -132,24 +194,56 @@ export class Hud {
       this.invalidEl.classList.toggle('show', timer.invalid === true);
       this.lastInvalid = invText;
     }
+  }
 
-    this.indAbs.classList.toggle('active', t.abs);
-    this.indTc.classList.toggle('active', t.tc);
-    this.indEsc.classList.toggle('active', t.esc);
-    this.indTrans.textContent = t.auto ? 'AUTO' : 'MANUAL';
-    this.indTrans.classList.toggle('manual', !t.auto);
-
-    if (t.camera !== this.lastCam) {
-      this.indCam.textContent = t.camera.toUpperCase();
-      this.lastCam = t.camera;
+  private updateEndless(e: HudEndless): void {
+    const name = e.modeName.toUpperCase();
+    const score = formatScore(e.score);
+    const best = formatScore(Math.max(e.bestScore, e.score));
+    const distance = formatDistance(e.distanceM);
+    const time = formatRunTime(e.timeS);
+    const top = `${Math.round(e.topSpeedKmh)} km/h`;
+    const crashes = String(e.crashes);
+    const resets = String(e.resets);
+    const flashing = e.crashFlash > 0;
+    const badge = flashing ? e.crashText : e.newRecord && e.score > 0 ? 'NEW BEST RUN' : '';
+    if (name !== this.lastEnd.name) {
+      this.endName.textContent = name;
+      this.lastEnd.name = name;
     }
-    if (labels.circuit !== this.lastCircuit) {
-      this.circuitName.textContent = labels.circuit.toUpperCase();
-      this.lastCircuit = labels.circuit;
+    if (score !== this.lastEnd.score) {
+      this.endScore.textContent = score;
+      this.lastEnd.score = score;
     }
-    if (labels.label !== this.lastCar) {
-      this.carName.textContent = labels.label;
-      this.lastCar = labels.label;
+    if (best !== this.lastEnd.best) {
+      this.endBest.textContent = best;
+      this.lastEnd.best = best;
+    }
+    if (distance !== this.lastEnd.distance) {
+      this.endDistance.textContent = distance;
+      this.lastEnd.distance = distance;
+    }
+    if (time !== this.lastEnd.time) {
+      this.endTime.textContent = time;
+      this.lastEnd.time = time;
+    }
+    if (top !== this.lastEnd.top) {
+      this.endTop.textContent = top;
+      this.lastEnd.top = top;
+    }
+    if (crashes !== this.lastEnd.crashes) {
+      this.endCrashes.textContent = crashes;
+      this.lastEnd.crashes = crashes;
+    }
+    if (resets !== this.lastEnd.resets) {
+      this.endResets.textContent = resets;
+      this.lastEnd.resets = resets;
+    }
+    if (badge !== this.lastEnd.badge) {
+      this.endBadge.textContent = badge;
+      this.endBadge.classList.toggle('show', badge !== '');
+      this.endBadge.classList.toggle('good', !flashing && badge !== '');
+      this.lastEnd.badge = badge;
     }
   }
 }

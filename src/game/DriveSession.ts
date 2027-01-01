@@ -7,7 +7,10 @@ import { Car, type CarInput } from '../vehicles/Car';
 import { CarModel, type CarModelOptions } from '../vehicles/CarModel';
 import type { CarConfig, CarSetup } from '../vehicles/CarConfig';
 import { Track } from '../tracks/Track';
-import { DEFAULT_CIRCUIT_ID, getCircuitDef } from '../tracks/circuits';
+import { EndlessRoad } from '../tracks/EndlessRoad';
+import { EndlessRun } from '../systems/EndlessRun';
+import { getEndlessDef, type EndlessModeId } from '../tracks/endlessModes';
+import { DEFAULT_CIRCUIT_ID, getCircuitDef, type TrackPalette } from '../tracks/circuits';
 import { ChaseCamera } from '../cameras/ChaseCamera';
 import { LapTimer } from '../systems/LapTimer';
 
@@ -54,6 +57,13 @@ export class DriveSession {
   readonly scene = new THREE.Scene();
   private world!: RAPIER.World;
   private track!: Track;
+  private circuitLive = false;
+  private road: EndlessRoad | null = null;
+  private run: EndlessRun | null = null;
+  private speedHist: number[] = [];
+  private crashCooldown = 0;
+  private stuckTimer = 0;
+  private throttleHeld = false;
   private car!: Car;
   private model!: CarModel;
   private readonly chase = new ChaseCamera(1);
@@ -76,7 +86,8 @@ export class DriveSession {
   private physicsMs = 0;
   private readonly carPos = new THREE.Vector3();
   private readonly carQuat = new THREE.Quaternion();
-  private readonly surfaceOfBound = (handle: number): SurfaceDef => this.track.surfaceOf(handle);
+  private readonly surfaceOfBound = (handle: number): SurfaceDef =>
+    this.road ? this.road.surfaceOf(handle) : this.track.surfaceOf(handle);
   private readonly onResize = () => this.resize();
   private readonly _fwd = new THREE.Vector3();
   private readonly _look = new THREE.Vector3();
@@ -153,6 +164,7 @@ export class DriveSession {
     this.world.timestep = FIXED_DT;
     this.circuitId = circuitId;
     this.track = new Track(this.world, circuitId);
+    this.circuitLive = true;
     this.scene.add(this.track.group);
     this.timer = this.makeTimer();
     this.applyTheme();
@@ -173,9 +185,14 @@ export class DriveSession {
     });
   }
 
-  /** Apply the circuit's sky, fog, sun, hemisphere and exposure. */
+  /** Palette of the active circuit or endless mode. */
+  private palette(): TrackPalette {
+    return this.road ? this.road.def.palette : this.track.def.palette;
+  }
+
+  /** Apply the active circuit's / endless mode's sky, fog, sun, hemisphere and exposure. */
   private applyTheme(): void {
-    const pal = this.track.def.palette;
+    const pal = this.palette();
     const fog = this.scene.fog as THREE.Fog;
     fog.color.setHex(pal.fogColor);
     fog.near = pal.fogNear;
@@ -198,11 +215,18 @@ export class DriveSession {
     for (const l of this.headlights) l.intensity = pal.night ? 750 : 0;
   }
 
-  /** Switch circuit: rebuild the track, timer and sky, then place the car on the grid. */
+  /** Switch to a circuit race: dispose any endless road, rebuild the track, timer and sky, then place the car on the grid. */
   setCircuit(circuitId: string): void {
     const id = getCircuitDef(circuitId).id;
-    if (this.track && id === this.circuitId) return;
-    if (this.track) this.track.dispose(this.scene);
+    if (this.road) {
+      this.run?.flush();
+      this.road.dispose(this.scene);
+      this.road = null;
+      this.run = null;
+    }
+    if (this.circuitLive && id === this.circuitId) return;
+    if (this.circuitLive && this.track) this.track.dispose(this.scene);
+    this.circuitLive = true;
     this.circuitId = id;
     this.track = new Track(this.world, id);
     this.scene.add(this.track.group);
@@ -215,7 +239,51 @@ export class DriveSession {
     }
   }
 
-  /** Swap the active car (or rebuild it with new paint / wheels / setup) and put it on the grid. */
+  /** Switch to an endless mode: dispose the circuit, start the road stream and a new run. */
+  setEndless(modeId: EndlessModeId | string): void {
+    const def = getEndlessDef(modeId);
+    if (this.road && this.road.id === def.id) {
+      // Same mode: start a fresh run from the start of the road
+      this.run?.reset();
+      this.cameraMode = 0;
+      this.sampleIdx = this.road.startIdx;
+      this.speedHist = [];
+      this.crashCooldown = 0;
+      this.stuckTimer = 0;
+      if (this.car) this.placeEndlessAt(this.road.startIdx);
+      return;
+    }
+    this.run?.flush();
+    if (this.road) {
+      this.road.dispose(this.scene);
+      this.road = null;
+    }
+    if (this.circuitLive && this.track) {
+      this.track.dispose(this.scene);
+      this.circuitLive = false;
+    }
+    this.road = new EndlessRoad(this.world, def.id);
+    this.scene.add(this.road.group);
+    this.run = new EndlessRun(def);
+    this.applyTheme();
+    this.cameraMode = 0;
+    this.sampleIdx = this.road.startIdx;
+    this.speedHist = [];
+    this.crashCooldown = 0;
+    this.stuckTimer = 0;
+    if (this.car) this.placeEndlessAt(this.road.startIdx);
+  }
+
+  /** True while an endless mode is active. */
+  get isEndless(): boolean {
+    return this.road !== null;
+  }
+
+  get endlessModeId(): EndlessModeId | null {
+    return this.road ? this.road.def.id : null;
+  }
+
+  /** Swap the active car (or rebuild it with new paint / wheels / setup) and put it on the grid / start. */
   setCar(cfg: CarConfig, options: CarModelOptions, setup: CarSetup, place = true): void {
     this.cfg = cfg;
     if (this.car) {
@@ -226,14 +294,21 @@ export class DriveSession {
     this.car.setSetup(setup);
     this.model = new CarModel(cfg, this.scene, options);
     if (place) {
-      this.timer.resetSession(this.track.gridSample);
-      this.placeCarAt(this.track.gridSample, true);
+      if (this.road) {
+        this.run?.reset();
+        this.placeEndlessAt(this.road.startIdx);
+      } else {
+        this.timer.resetSession(this.track.gridSample);
+        this.placeCarAt(this.track.gridSample, true);
+      }
     }
   }
 
   dispose(): void {
     window.removeEventListener('resize', this.onResize);
+    this.run?.flush();
     this.car?.dispose(this.world);
+    this.road?.dispose(this.scene);
     this.track?.dispose(this.scene);
     this.model?.dispose();
     this.world?.free();
@@ -264,17 +339,44 @@ export class DriveSession {
 
   private resetToTrack(): void {
     const t = this.car.body.translation();
+    if (this.road) {
+      const nearest = this.road.nearestSample(t.x, t.z, this.sampleIdx);
+      this.placeEndlessAt(nearest);
+      return;
+    }
     const nearest = this.track.nearestSample(t.x, t.z, this.sampleIdx);
     this.placeCarAt(nearest, false);
   }
 
+  /** Put the car at rest on the centreline of the endless road at sample `idx`. */
+  private placeEndlessAt(idx: number): void {
+    const road = this.road;
+    if (!road || !this.car) return;
+    const pose = road.poseAt(idx, this.cfg.cogHeight, 0);
+    this.carPos.set(pose.x, pose.y, pose.z);
+    this.carQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), pose.yaw);
+    this.car.resetPose(this.carPos, this.carQuat);
+    this.sampleIdx = idx;
+    this.lateral = 0;
+    this.speedHist = [];
+    this.chase.reset(this.carPos, this.carQuat);
+  }
+
   fixedUpdate(dt: number, input: Input): void {
     if (input.consumePress('KeyR')) {
+      if (this.road) {
+        this.run?.notifyReset();
+        this.resetToTrack();
+        this.crashCooldown = 0.6;
+        this.throttleHeld = false;
+        return;
+      }
       this.resetToTrack();
       return;
     }
     if (input.consumePress('KeyC')) {
-      this.cameraMode = ((this.cameraMode + 1) % CAMERA_NAMES.length) as CameraMode;
+      const count = this.road ? 4 : CAMERA_NAMES.length;
+      this.cameraMode = ((this.cameraMode + 1) % count) as CameraMode;
     }
 
     const carInput: CarInput = {
@@ -286,6 +388,7 @@ export class DriveSession {
       shiftDown: input.consumePress('KeyQ'),
       toggleAuto: input.consumePress('KeyM'),
     };
+    this.throttleHeld = input.throttle > 0.1;
 
     const t0 = performance.now();
     this.car.step(dt, carInput, this.world, this.surfaceOfBound);
@@ -296,10 +399,53 @@ export class DriveSession {
     this.simTime += dt;
 
     const t = this.car.body.translation();
+    if (this.road) {
+      this.updateEndless(dt, t.x, t.y, t.z);
+      return;
+    }
     const idx = this.track.nearestSample(t.x, t.z, this.sampleIdx);
     this.sampleIdx = idx;
     this.lateral = this.track.lateralAt(t.x, t.z, idx).lateral;
     this.timer.update(dt, idx, this.lateral);
+  }
+
+  /** Endless run update: progress, crash / stuck detection and recovery, score and chunk streaming. */
+  private updateEndless(dt: number, x: number, _y: number, z: number): void {
+    const road = this.road!;
+    const run = this.run!;
+    const idx = road.nearestSample(x, z, this.sampleIdx);
+    const absS = road.sAt(x, z, idx);
+    const s = absS - road.startS;
+    this.sampleIdx = idx;
+    this.lateral = road.lateralAt(x, z, idx).lateral;
+
+    // Crash = a sudden loss of speed over the last 0.1 s (a barrier impact). Hard braking sheds at
+    // most ~1.2 m/s in 0.1 s, so a 4.5 m/s drop is clearly an impact.
+    const v = this.car.body.linvel();
+    const speed = Math.hypot(v.x, v.y, v.z);
+    const speedKmh = speed * 3.6;
+    this.crashCooldown = Math.max(0, this.crashCooldown - dt);
+    this.speedHist.push(speed);
+    let crashed = false;
+    if (this.speedHist.length > 12) {
+      const old = this.speedHist.shift()!;
+      if (this.crashCooldown <= 0 && old - speed > 4.5 && old > 3) crashed = true;
+    }
+    if (this.throttleHeld && speed < 0.8) this.stuckTimer += dt;
+    else this.stuckTimer = Math.max(0, this.stuckTimer - dt * 2);
+    const stuck = this.stuckTimer > 1.6;
+    if (stuck) this.stuckTimer = 0;
+
+    run.update(dt, s, speedKmh);
+    if (stuck) run.notifyReset();
+    else if (crashed) run.notifyCrash();
+
+    road.update(absS, 1);
+
+    if (crashed || stuck) {
+      this.crashCooldown = 1.6;
+      this.placeEndlessAt(idx);
+    }
   }
 
   render(alpha: number, frameDt: number): void {
@@ -311,8 +457,8 @@ export class DriveSession {
     const camera = this.chase.camera;
     const mode = this.cameraMode;
     const fog = this.scene.fog as THREE.Fog;
-    const pal = this.track.def.palette;
-    if (mode === 4) {
+    const pal = this.palette();
+    if (mode === 4 && this.circuitLive) {
       // Pull the fog back in the circuit overview so the whole lap stays visible
       const span = Math.max(this.track.bounds.maxX - this.track.bounds.minX, this.track.bounds.maxZ - this.track.bounds.minZ);
       fog.near = Math.max(pal.fogNear, span * 0.7);
@@ -327,7 +473,7 @@ export class DriveSession {
       this.chase.setFov(this.cameraFov);
       this.chase.update(frameDt, this.carPos, this.carQuat, this.car.speed, braking);
       this.cameraFov = camera.fov;
-    } else if (mode === 4) {
+    } else if (mode === 4 && this.circuitLive) {
       // Circuit overview: fixed camera framing the whole loop
       const ov = this.track.overview;
       camera.position.copy(ov.position);
@@ -372,7 +518,7 @@ export class DriveSession {
     }
 
     // Headlights follow the body
-    if (this.track.def.palette.night) {
+    if (this.palette().night) {
       const cog = this.cfg.cogHeight;
       const frontZ = this.cfg.body.cabin.windshieldBase[0] - 1.55;
       const half = this.cfg.width * 0.3;
@@ -397,7 +543,7 @@ export class DriveSession {
 
     // Cockpit fill light
     if (mode === 2) {
-      this.cockpitLight.intensity = this.track.def.palette.night ? 2.6 : 1.6;
+      this.cockpitLight.intensity = this.palette().night ? 2.6 : 1.6;
       this.cockpitLight.position.copy(camera.position);
       this.cockpitLight.position.y -= 0.05;
     } else {
@@ -437,12 +583,18 @@ export class DriveSession {
     const r = this.car.body.rotation();
     const v = this.car.body.linvel();
     const a = this.car.body.angvel();
-    const offTrack = Math.abs(this.lateral) > this.track.halfWidth + this.track.kerbWidth + 0.6;
+    const road = this.road;
+    const run = this.run;
+    const endActive = road !== null && run !== null;
+    const offTrack = endActive
+      ? Math.abs(this.lateral) > road.halfWidth + 0.45
+      : Math.abs(this.lateral) > this.track.halfWidth + this.track.kerbWidth + 0.6;
     return {
       carId: this.cfg.id,
       carName: this.cfg.name,
-      circuitId: this.track.id,
-      circuitName: this.track.name,
+      playMode: endActive ? 'endless' : 'circuit',
+      circuitId: road ? road.id : this.track.id,
+      circuitName: road ? road.name : this.track.name,
       simTime: this.simTime,
       speedKmh: this.car.speedAbs * 3.6,
       forwardSpeed: this.car.speed,
@@ -456,24 +608,44 @@ export class DriveSession {
       esc: this.car.escActive,
       setup: { ...this.car.setup },
       cameraMode: this.cameraMode,
-      lap: this.timer.lap,
-      currentLap: this.timer.current,
-      lastLap: this.timer.last,
-      bestLap: this.timer.best,
-      sector1: this.timer.sector1,
-      sector2: this.timer.sector2,
-      splitsLast: [...this.timer.splitsLast] as [number | null, number | null, number | null],
-      invalid: this.timer.invalid,
-      invalidReason: this.timer.invalidReason,
-      lastValid: this.timer.lastValid,
-      lastInvalidReason: this.timer.lastInvalidReason,
-      validLaps: this.timer.validLaps,
-      invalidLaps: this.timer.invalidLaps,
+      // Lap timing is disabled while an endless mode runs.
+      lap: endActive ? 0 : this.timer.lap,
+      currentLap: endActive ? 0 : this.timer.current,
+      lastLap: endActive ? null : this.timer.last,
+      bestLap: endActive ? null : this.timer.best,
+      sector1: endActive ? null : this.timer.sector1,
+      sector2: endActive ? null : this.timer.sector2,
+      splitsLast: (endActive ? [null, null, null] : [...this.timer.splitsLast]) as [number | null, number | null, number | null],
+      invalid: endActive ? false : this.timer.invalid,
+      invalidReason: endActive ? '' : this.timer.invalidReason,
+      lastValid: endActive ? true : this.timer.lastValid,
+      lastInvalidReason: endActive ? '' : this.timer.lastInvalidReason,
+      validLaps: endActive ? 0 : this.timer.validLaps,
+      invalidLaps: endActive ? 0 : this.timer.invalidLaps,
       sampleIdx: this.sampleIdx,
       lateral: this.lateral,
       offTrack,
-      trackLength: this.track.length,
-      trackTheme: this.track.def.theme,
+      trackLength: road ? 0 : this.track.length,
+      trackTheme: road ? road.id : this.track.def.theme,
+      endless: endActive
+        ? {
+            modeId: road.id,
+            modeName: road.name,
+            distanceM: run.distanceM,
+            timeS: run.timeS,
+            topSpeedKmh: run.topSpeedKmh,
+            crashes: run.crashes,
+            resets: run.resets,
+            score: run.score,
+            best: { ...run.best },
+            bestScore: run.best.score,
+            bestDistanceM: run.best.distanceM,
+            newRecord: run.newRecord,
+            crashFlash: run.crashFlash,
+            crashText: run.crashText,
+            road: road.stats(),
+          }
+        : null,
       pos: { x: t.x, y: t.y, z: t.z },
       quat: { x: r.x, y: r.y, z: r.z, w: r.w },
       vel: { x: v.x, y: v.y, z: v.z },

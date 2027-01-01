@@ -12,10 +12,13 @@ import { getCarConfig } from '../vehicles/cars';
 import type { CarModelOptions } from '../vehicles/CarModel';
 import type { CarSetup, RimStyle } from '../vehicles/CarConfig';
 import { CIRCUITS, getCircuitDef } from '../tracks/circuits';
+import { ENDLESS_MODES, getEndlessDef, isEndlessId } from '../tracks/endlessModes';
+
+export { isEndlessId };
 
 /**
  * Application orchestrator: owns the renderer, input, loop, HUD and the two scenes
- * (test-circuit drive session and the garage), and switches between them.
+ * (the drive session: circuits or endless modes, and the garage), and switches between them.
  */
 export class Game {
   private renderer!: THREE.WebGLRenderer;
@@ -63,6 +66,10 @@ export class Game {
     const custom = this.store.get(cfg.id);
     this.drive = new DriveSession(this.renderer);
     this.drive.init(cfg, this.modelOptions(custom), custom.setup, this.store.state.circuitId);
+    // Restore the saved endless mode (the init above always starts on the saved circuit)
+    if (this.store.state.playMode === 'endless') {
+      this.drive.setEndless(this.store.state.endlessModeId);
+    }
 
     // ---- Garage scene + UI ----
     this.garage = new GarageScene(this.renderer);
@@ -76,6 +83,7 @@ export class Game {
       setCamera: (i) => this.setGarageCamera(i),
       setAutoRotate: (on) => this.setGarageAutoRotate(on),
       selectCircuit: (id) => this.selectCircuit(id),
+      selectEndless: (id) => this.selectEndless(id),
       drive: () => this.closeGarage(),
     };
     this.garageUI = new GarageUI(this.garageRoot, this.store, handlers);
@@ -142,22 +150,43 @@ export class Game {
     this.hudRoot.classList.remove('hud-hidden');
     const cfg = getCarConfig(this.store.state.selectedCarId);
     const custom = this.store.get(cfg.id);
-    this.drive.setCircuit(this.store.state.circuitId);
+    if (this.store.state.playMode === 'endless') {
+      this.drive.setEndless(this.store.state.endlessModeId);
+    } else {
+      this.drive.setCircuit(this.store.state.circuitId);
+    }
     this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
     this.drive.cameraMode = 0;
   }
 
-  /** Select the circuit driven from now on (saved in the garage state). */
+  /** Select the circuit race driven from now on (saved in the garage state). */
   selectCircuit(id: string): void {
     const def = getCircuitDef(id);
+    this.store.state.playMode = 'circuit';
     this.store.state.circuitId = def.id;
     this.store.save();
     this.drive.setCircuit(def.id);
     this.garageUI.refresh();
   }
 
+  /** Select the endless mode driven from now on (saved in the garage state). */
+  selectEndless(id: string): void {
+    const def = getEndlessDef(id);
+    this.store.state.playMode = 'endless';
+    this.store.state.endlessModeId = def.id;
+    this.store.save();
+    this.drive.setEndless(def.id);
+    this.garageUI.refresh();
+  }
+
   private cycleCircuit(): void {
-    const i = CIRCUITS.findIndex((c) => c.id === this.drive.circuitId);
+    if (this.store.state.playMode === 'endless') {
+      const i = ENDLESS_MODES.findIndex((m) => m.id === this.store.state.endlessModeId);
+      const next = ENDLESS_MODES[(i + 1 + ENDLESS_MODES.length) % ENDLESS_MODES.length];
+      this.selectEndless(next.id);
+      return;
+    }
+    const i = CIRCUITS.findIndex((c) => c.id === this.store.state.circuitId);
     const next = CIRCUITS[(i + 1 + CIRCUITS.length) % CIRCUITS.length];
     this.selectCircuit(next.id);
   }
@@ -316,6 +345,7 @@ export class Game {
           circuit: t.circuitName,
           label: `${t.carName} · ${t.circuitName} · ${CAMERA_NAMES[this.drive.cameraMode]} camera`.toUpperCase(),
         },
+        t.endless,
       );
     } else {
       this.garage.render(frameDt);
@@ -342,8 +372,11 @@ export class Game {
     const custom = this.store.get(cfg.id);
     return {
       selectedCarId: s.selectedCarId,
+      playMode: s.playMode,
       circuitId: s.circuitId,
       circuitName: getCircuitDef(s.circuitId).name,
+      endlessModeId: s.endlessModeId,
+      endlessName: getEndlessDef(s.endlessModeId).name,
       carName: cfg.name,
       cameraAngle: s.cameraAngle,
       autoRotate: s.autoRotate,

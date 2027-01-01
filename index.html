@@ -14,7 +14,7 @@
 
       <div id="hud" class="hud">
         <!-- Lap timing -->
-        <section class="lap-panel glass">
+        <section class="lap-panel glass" id="lap-panel">
           <div class="lap-head">
             <span class="kicker" id="circuit-name">CIRCUIT</span>
             <span class="lap-badge">LAP <b id="lap-count">1</b></span>
@@ -39,6 +39,36 @@
           <div class="invalid-badge" id="lap-invalid"></div>
         </section>
 
+        <!-- Endless run panel (shown instead of the lap panel) -->
+        <section class="lap-panel glass hidden" id="endless-panel">
+          <div class="lap-head">
+            <span class="kicker" id="endless-name">ENDLESS</span>
+            <span class="lap-badge">ENDLESS</span>
+          </div>
+          <div class="time-row current">
+            <span class="t-label">SCORE</span>
+            <span class="t-value mono" id="endless-score">0</span>
+          </div>
+          <div class="time-row best">
+            <span class="t-label">BEST</span>
+            <span class="t-value mono" id="endless-best">0</span>
+          </div>
+          <div class="time-row">
+            <span class="t-label">DISTANCE</span>
+            <span class="t-value mono" id="endless-distance">0 m</span>
+          </div>
+          <div class="time-row">
+            <span class="t-label">TIME</span>
+            <span class="t-value mono" id="endless-time">0:00</span>
+          </div>
+          <div class="sector-row">
+            <span class="sector"><i>TOP SPEED</i><b class="mono" id="endless-top">0 km/h</b></span>
+            <span class="sector"><i>CRASHES</i><b class="mono" id="endless-crashes">0</b></span>
+            <span class="sector"><i>RESETS</i><b class="mono" id="endless-resets">0</b></span>
+          </div>
+          <div class="invalid-badge" id="endless-badge"></div>
+        </section>
+
         <!-- Key hints + assists -->
         <section class="hints">
           <div class="assists">
@@ -55,7 +85,7 @@
             <span><kbd>Q</kbd><kbd>E</kbd> gears</span>
             <span><kbd>M</kbd> auto / manual</span>
             <span><kbd>C</kbd> camera</span>
-            <span><kbd>T</kbd> circuit</span>
+            <span><kbd>T</kbd> circuit / mode</span>
             <span><kbd>R</kbd> reset</span>
             <span><kbd>G</kbd> garage</span>
           </div>

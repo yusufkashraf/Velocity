@@ -2,11 +2,12 @@
 
 A 3D browser racing simulator built with TypeScript, Three.js, Rapier 3D and Vite.
 
-This repository currently contains **Phase 1, Phase 2, Phase 3 and Phase 4** of the brief: the
-project setup, a fixed-step physics loop with interpolated rendering, six distinct cars with their
-own models, cockpits, engines, drivetrains and handling, a 3D garage with paint, wheels and setup
-controls, five circuits with full scenery, drive cameras, and a HUD with lap, sector and invalid-lap
-timing.
+This repository currently contains **Phase 1 to Phase 5** of the brief: the project setup, a
+fixed-step physics loop with interpolated rendering, six distinct cars with their own models,
+cockpits, engines, drivetrains and handling, a 3D garage with paint, wheels and setup controls,
+five circuits with full scenery, drive cameras, a HUD with lap, sector and invalid-lap timing, and
+three endless driving modes (Highway, Mountain, Scenic) that generate their road in streaming
+chunks.
 
 ## Run
 
@@ -33,10 +34,10 @@ does not respond.
 | Space         | Handbrake (locks the rear wheels)       |
 | E / Q         | Upshift / downshift (manual mode)       |
 | M             | Toggle automatic / manual gearbox       |
-| C             | Cycle camera: chase, close chase, cockpit, hood, circuit overview |
-| T             | Next circuit                            |
-| R             | Reset the car onto the nearest track point |
-| G             | Open / close the garage (car and circuit selection) |
+| C             | Cycle camera: chase, close chase, cockpit, hood (and circuit overview in circuit mode) |
+| T             | Next circuit (circuit mode) / next endless mode (endless mode) |
+| R             | Reset the car onto the nearest track point (counts as a reset in an endless run) |
+| G             | Open / close the garage (car, circuit and endless mode selection) |
 
 ## Cars
 
@@ -87,12 +88,50 @@ garage state (`velocity.garage.v1`).
   cuts the track (a jump in sample position), drives the wrong way for more than 25 m, reverses over
   the line, or is reset to the track with `R`. Invalid laps never count as a best lap.
 
+## Endless modes
+
+Three endless modes sit beside the circuits. Pick one under **ENDLESS MODES** in the garage
+(`G`), or press `T` while driving to cycle to the next endless mode; the choice is saved with the
+garage state (`playMode`, `endlessModeId`) and restored on reload.
+
+| Mode | Road | Length / look | Score multiplier |
+| --- | --- | --- | --- |
+| Highway Endless | Long, fast motorway: long straights and gentle sweepers (`R` 620–1900 m), hard-shoulder slip lanes, overpasses, tunnels, green signs and lamp posts | 2 lanes + hard shoulder each way; open green hills | 1.0 |
+| Mountain Endless | Switchback pass: hairpins (`R` 20–28 m) with chevron boards and guard rails, alternating legs with gentle kinks, long grades, rock wall on the uphill side and a drop into the valley on the other | climb and descent up to 26 m; snow, pines, boulders, snow-capped peaks | 1.4 |
+| Scenic Endless | Wide, relaxed cruise road: flowing curves (`R` 90 m and up), gentle hills, long coastal stretches with water on one side | fields, hedgerows, broadleaf trees, wooden fence, barns, blue signs | 1.2 |
+
+How it works:
+
+- **Streaming chunks.** Each mode is generated as a deterministic plan of features and then built
+  in fixed-size chunks (`src/tracks/EndlessRoad.ts`). Chunks grow ahead of the car and unload
+  behind it; at most one chunk is built per physics step. Neighbouring chunks share their boundary
+  sample row, so the road, shoulder, barrier, terrain and collider surfaces meet with no seam.
+- **Shared resources.** Textures, materials and scenery prototype geometries are created once per
+  mode; per-chunk geometries are disposed when the chunk unloads, static scenery is instanced
+  per chunk. Live chunk count, draw calls and geometry count stay flat while driving.
+- **Real physics on the generated road.** Each chunk carries its own fixed collider body: a
+  trimesh for the road, shoulder and terrain plus cuboid colliders for the barriers, tagged with
+  the surface type (asphalt, snow, grass, wall). The car uses the same physics as on the circuits.
+- **Run tracking.** Distance, run time, top speed, crash count, reset count and a score:
+  `score = floor((distance_m + time_s × 8 + top_kmh × 4 − crashes × 200 − resets × 150) × multiplier)`,
+  never below 0. The best run per mode is saved in `localStorage` as `velocity.endless.<mode>`
+  (score, distance, top speed, time, crashes, resets) and shown on the HUD and the garage card.
+- **Crashes and resets.** A hard hit (speed drop over 4.5 m/s within 0.1 s) counts as a **crash**;
+  holding throttle while stuck below 0.8 km/h for 1.6 s or pressing `R` counts as a **reset**. In
+  both cases the run continues: the car is placed back on the centreline, a `CRASH · RECOVERING`
+  or `RESET · RECOVERING` badge shows for 1.6 s and the penalty is taken from the score. A crash
+  sets a 1.6 s cooldown.
+- **HUD.** While an endless mode runs the lap panel is hidden and the endless panel shows the mode
+  name, SCORE, BEST, DISTANCE, TIME, TOP SPEED, CRASHES and RESETS (plus a `NEW BEST RUN` badge).
+  The lap timer does not run and no lap is counted.
+
 ## Garage
 
 Press `G` (or select **DRIVE →** in the garage to go back to the circuit). The garage has:
 
 - a rotating studio preview with four camera angles and drag-to-rotate,
-- circuit selection (all five circuits),
+- circuit selection (all five circuits) and endless mode selection (three modes, each card shows
+  the saved best score),
 - car selection with real specs (power, torque, weight, distribution, drivetrain, diff, gearbox,
   top speed, 0–100 km/h, tyres, redline) read from the car config and the physics,
 - paint colour and wheel style / colour,
@@ -109,9 +148,12 @@ src/
   vehicles/     CarConfig (types, setup tables), cars (six car configs), Drivetrain, Car, CarModel
   garage/       GarageStore (state + save), GarageScene (studio), performance (specs from physics)
   tracks/       circuits.ts (five circuit definitions + path builder), centerline.ts (samples,
-                curvature, banking), Track.ts (geometry, colliders, terrain, scenery, landmarks)
+                curvature, banking), Track.ts (geometry, colliders, terrain, scenery, landmarks),
+                endlessModes.ts (endless definitions, palettes, best-run storage, road plan),
+                EndlessRoad.ts (chunk streaming, geometry, terrain, scenery, colliders)
   cameras/      ChaseCamera
-  systems/      LapTimer (laps, sectors, validity, best lap per circuit)
+  systems/      LapTimer (laps, sectors, validity, best lap per circuit),
+                EndlessRun (distance, time, top speed, crashes, resets, score, best run)
   ui/           Hud, GarageUI
   game/         Game (orchestrator), DriveSession (drive scene, themes, headlights, cameras)
   dev/          carTests.ts and trackTests.ts + autopilot.ts (headless tests, not in the bundle)

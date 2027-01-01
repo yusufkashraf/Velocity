@@ -1,7 +1,25 @@
 # Velocity feature checklist
 
 Status values: **Done**, **Partial**, **Not started**.
-Last updated: end of the Phase 4 turn (circuits).
+Last updated: end of the Phase 5 turn (endless modes).
+
+## 11. Phase 5 deliverable (endless modes)
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Three endless modes, separate from the circuit races, reachable from the garage | Done | Highway Endless, Mountain Endless, Scenic Endless in `src/tracks/endlessModes.ts`. ENDLESS MODES list in the garage (`G`) with best score per card; `T` cycles endless modes while in an endless run. Saved as `playMode` + `endlessModeId` in `velocity.garage.v1` and restored on reload |
+| Highway Endless: fast motorway that never ends | Done | Long straights and gentle sweepers (R 620–1900 m), hard-shoulder slip lanes, overpasses, tunnels, green roadside signs, lamp posts, two-lane road with hard shoulder, concrete barriers, green hills. 11.6 km in 180 s, top 288 km/h, average 232 km/h |
+| Mountain Endless: switchbacks with hairpins, elevation, drop-offs, rails, snow and pines | Done | Switchback staircase: hairpins R 20–28 m with chevron boards and guard rails, legs with gentle kinks and long grades up to ~10 %, rock wall on the uphill side, drop to the valley on the other, snow, pines, boulders and snow peaks. 1.63 km in 180 s, top 70 km/h (technical and slow) |
+| Scenic Endless: relaxed wide cruise road with varied scenery | Done | Wide road, flowing curves, rolling fields, broadleaf trees, bushes, wooden fence, barns, blue signs, coastal stretches with water on one side. 5.7 km in 180 s, top 139 km/h, smooth driving |
+| Procedural streaming in chunks, no seam, no hitch, flat memory and frame time | Done | Fixed-size chunks built ahead of the car and unloaded behind it, at most one built per fixed step; boundary sample rows are shared; per-chunk geometries disposed on unload, materials/textures/prototypes shared, scenery instanced per chunk. Live chunks constant (10 / 10 / 9); geometries 128–155; chunk build median 1.0–1.1 ms, one outlier of 10–11 ms; step time median 0.1 ms, p99 0.2–0.4 ms. Numbers below |
+| Seamless terrain in the mode's style, instanced or merged | Done | Per-chunk terrain ribbon (vertex-coloured, 19 lateral columns, coarse far / dense near), road-cut shelf, rock wall + valley for mountain, sea drop for the Scenic coast, rolling hills for highway/scenic; one instanced mesh per scenery type per chunk; terrain trimesh collider |
+| Endless run tracking and best run per mode in localStorage | Done | `EndlessRun`: distance, time, top speed, crashes, resets, score; best run per mode saved as `velocity.endless.<mode>`, throttled to once a second and flushed on mode change. Restored after reload (tested) |
+| Crash / reset behaviour that continues the run and counts in the score | Done | Crash = hard hit (speed drop > 4.5 m/s in 0.1 s, 1.6 s cooldown); reset = stuck under throttle for 1.6 s or `R`. The car is placed back on the centreline with 0 speed, a `CRASH/RESET · RECOVERING` badge shows, the run continues, −200 / −150 points |
+| HUD shows endless run data in place of lap data; lap timer does not fire | Done | Lap panel hidden, endless panel shown (mode name, SCORE, BEST, DISTANCE, TIME, TOP SPEED, CRASHES, RESETS, NEW BEST RUN); lap count stays 0 and no lap or best lap is recorded in endless mode (11.6 km highway run: lap 0, valid laps 0) |
+| Test as you go: several minutes per mode, frame time and draw calls, chunk boundaries, score/best across reload, circuit race afterwards | Done | 180 s per mode with a scripted pure-pursuit driver; chunk counts, build times, step times, draw calls; HUD, crash, reset, T, garage picker, reload persistence and a scripted Forest lap after endless tested in the browser. Numbers below |
+| No traffic AI, weather, audio or full menu | Done | Not built, as required |
+| Five circuits, six cars, garage, setup controls and saves not broken | Done | `carTests.runAllCars()` identical to Phase 4 (0–100 km/h, braking, cornering); ten circuits untouched; garage save key unchanged, new fields optional |
+| `docs/CHECKLIST.md`, `README.md` updated; production build passes | Done | `npm run build` passes (only the known Rapier chunk-size warning) |
 
 ## 10. Phase 4 deliverable (circuits)
 
@@ -82,7 +100,12 @@ Last updated: end of the Phase 4 turn (circuits).
 
 ## 4. Endless modes
 
-Not started (later phase).
+| Area | Status | Notes |
+| --- | --- | --- |
+| Three endless modes (Highway, Mountain, Scenic), separate from circuits | Done | Generated from a deterministic feature plan in streaming chunks; reached from the garage; endless HUD panel |
+| Endless run tracking and best run per mode | Done | Distance, time, top speed, crashes, resets, score; best per mode in `localStorage` (`velocity.endless.<mode>`) |
+| Traffic (AI cars), fuel, day/night, events on the endless roads | Not started | Traffic AI is a later phase |
+| Leaderboards, online records | Not started | Local best only |
 
 ## 5. Weather, time, rendering
 
@@ -102,7 +125,7 @@ Not started (later phase).
 | Area | Status | Notes |
 | --- | --- | --- |
 | AI opponents | Not started | |
-| Practice, Time Trial, Race modes | Not started | Free drive with lap timing only |
+| Practice, Time Trial, Race modes | Partial | Free drive with lap timing on the five circuits; three endless modes (Highway, Mountain, Scenic) reached from the garage |
 | Premium UI, menus, track/car select, garage, pause, results, settings, rebinding, gamepad | Partial | Garage overlay and in-race HUD are done. Menus, pause, results, settings, rebinding and gamepad are not started |
 | Every button works | Done | All garage buttons, cards, sliders and toggles were clicked in the browser test and changed the state |
 
@@ -112,7 +135,7 @@ Not started (later phase).
 | --- | --- | --- |
 | Performance presets, render scale, performance overlay | Not started | |
 | 60 FPS target on modest hardware | Not started | Not measured on real hardware. The cloud test browser uses software rendering |
-| Local saves (settings, cars, best laps, records) | Partial | Garage state incl. selected circuit (`velocity.garage.v1`) and best lap per circuit (`velocity.best.<id>`) saved in `localStorage` |
+| Local saves (settings, cars, best laps, records) | Partial | Garage state incl. selected circuit, play mode and endless mode (`velocity.garage.v1`), best lap per circuit (`velocity.best.<id>`) and best endless run per mode (`velocity.endless.<id>`) saved in `localStorage` |
 
 ## 8. Rules
 
@@ -355,6 +378,90 @@ limit) was flagged invalid with reason `off track`.
 Identical to the Phase 3 values. The garage store still reads and writes `velocity.garage.v1`; a
 saved state without `circuitId` loads with `coast`.
 
+## Phase 5 tests (endless modes)
+
+All tests ran in the browser with the game loop stopped and driven by `fixedUpdate` at 120 Hz with a
+scripted pure-pursuit driver (look-ahead 5 m + 0.45 s of speed, curvature speed limiter, braking
+look-ahead from the plan), in the saved car (Sovereign GT, default setup).
+
+### Chunk budget and road geometry
+
+| Mode | Spacing | Chunk length | Ahead / behind | Live chunks (max) | Road width | Min self-separation over 4.2 km |
+| --- | --- | --- | --- | --- | --- | --- |
+| Highway | 2.5 m | 40 samples = 100 m | 700 m / 200 m | 10 | 12.8 m + 4.8 m shoulder | 30.0 m |
+| Mountain | 2.0 m | 30 samples = 60 m | 420 m / 120 m | 10 | 9.6 m + 3.0 m shoulder | 25.8 m |
+| Scenic | 2.4 m | 36 samples = 86.4 m | 518.4 m / 172.8 m | 9 | 11.2 m + 5.2 m shoulder | 28.8 m |
+
+Min self-separation is the smallest distance between two samples more than 28 m apart along the
+road; in every mode it is larger than the road + shoulder + barrier width, so the road never
+crosses itself. The mountain switchbacks are 40–56 m apart because the hairpin radius is 20–28 m.
+
+### Three-minute drive per mode (180 s, scripted driver)
+
+| Mode | Distance | Top speed | Average | Crashes | Resets | Score | Lap field / valid laps |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Highway Endless | 11,588 m | 288 km/h | 232 km/h | 0 | 0 | 14,180 | 0 / 0 |
+| Mountain Endless | 1,630 m | 70 km/h | 33 km/h | 0 | 1 | 4,481 | 0 / 0 |
+| Scenic Endless | 5,695 m | 139 km/h | 114 km/h | 0 | 0 | 9,231 | 0 / 0 |
+
+The mountain reset was the stuck detector at 788 m (throttle held, speed below 0.8 km/h for 1.6 s
+at a hairpin exit); the car was put back on the road and the run continued. The highway driver with
+only 6 m + 0.85 s look-ahead hit the barrier 4 times at 204–281 km/h (the driver, not the road:
+with 5 m + 0.45 s it finished with 0 crashes).
+
+### Chunk streaming and frame cost (same runs)
+
+| Mode | Live chunks | Chunks built / unloaded | Chunk build median / max | Step time median / p99 / max | Draw calls | Triangles | Geometries / textures |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Highway | 10 (constant) | 124 / 114 | 1.1 ms / 10.9 ms | 0.1 / 0.4 / 11.4 ms | 209–232 | 41 k | 154 / 11 |
+| Mountain | 10 (constant) | 35 / 25 | 1.0 ms / 10.0 ms | 0.1 / 0.2 / 10.0 ms | 143–225 | 37 k | 128–140 / 11 |
+| Scenic | 9 (constant) | 73 / 64 | 1.1 ms / 4.0 ms | 0.1 / 0.2 / 4.0 ms | 191–213 | 43 k | 150–153 / 11 |
+
+At most one chunk is built per `fixedUpdate`; the step time maximum equals the largest chunk build
+(one 10–11 ms outlier per mode, all other steps at or under a few ms). Chunks built minus chunks
+unloaded equals the live chunk count, and the geometry count stays flat (chunk geometries are
+disposed when a chunk unloads), so memory does not grow with distance. A chunk shares its boundary
+sample row with the next chunk, and its collider body meets the next one at the same sample, so
+there is no gap or seam in the road, barrier, terrain or colliders. Rendering in the test browser
+is software (SwiftShader), so frame rate is not comparable; the draw-call, triangle and step-time
+numbers are.
+
+### Browser behaviour tests
+
+| Test | Result |
+| --- | --- |
+| Endless HUD | Lap panel hidden, endless panel shown: mode name, SCORE 0, BEST 0, DISTANCE 0 m, TIME 0:00, TOP SPEED 0 km/h, CRASHES 0, RESETS 0; after 11.6 km still no lap counted |
+| Crash | 90 km/h into the barrier: crash counted at 82 m, car back on the centreline (lateral 0), speed 0, badge `CRASH · RECOVERING` shown; run continued after it (70 km/h, 111 m, crashes 1) with the −200 penalty in the score |
+| `R` reset | RESETS 1, badge `RESET · RECOVERING`, car on the centreline at 0 km/h |
+| Best run and save | `NEW BEST RUN` shown; `velocity.endless.highway` holds score 487 with distance, top speed, time, crashes, resets; written while driving (throttled) |
+| Reload | After page reload the garage state restored `playMode: endless`, `endlessModeId: scenic`; the drive session started in Scenic Endless and the saved best was loaded; the garage card showed `Best 487`; five presses of `C` in endless gave chase → close → cockpit → hood → chase (no overview) |
+| `T` in endless | Highway → Mountain → Scenic → Highway; store, drive session and HUD name all followed |
+| Garage picker | ENDLESS MODES list showed three cards with the best score; clicking Scenic switched the drive session to Scenic Endless; clicking Forest switched back to the circuit (`isEndless` false, Forest loaded) |
+| Circuit race after endless | Lap panel back, endless panel hidden, `FOREST TECHNICAL CIRCUIT` shown; a scripted Forest lap counted lap 2, LAST / BEST 0:02.975, valid |
+| Phase 3–4 regression | `carTests.runAllCars()`: 0–100 km/h 3.63 / 3.88 / 3.49 / 6.06 / 4.77 / 4.90 s, brake 30.05 / 34.26 / 33.42 / 37.14 / 29.29 / 34.93 m, cornering 0.80 / 0.75 / 0.73 / 0.74 / 0.77 / 0.75 g, no spin — identical to Phase 4 |
+| Screenshots reviewed (not committed) | Start of each mode, driving at speed on Highway, a Mountain hairpin and a snowfield, a Scenic coast stretch with fields and sea, and the garage endless cards |
+
+### Endless bugs found and fixed during testing
+
+1. The car fell through the road at the start: chunk 0 began at the car, with no collider behind it.
+   The car now starts 25 m in (`startIdx`), with chunks built behind it as well.
+2. The first Mountain plan crossed itself on consecutive switchbacks. Rebuilt as an exact
+   switchback staircase: each hairpin pair nets to the same heading and steps sideways, checked by
+   the 4.2 km self-separation test (25.8 m minimum).
+3. Crash detection missed slow barrier hits because it only compared a single step. Now a speed
+   drop of more than 4.5 m/s over a 0.1 s ring buffer counts, with a 1.6 s cooldown.
+4. Restarting the same endless mode kept the old run state. `setEndless` with the same id now
+   restarts the run.
+5. Snapshots taken mid-run in the test browser showed a blank world because the chase camera had
+   not followed the teleported car; the screenshots now snap the camera first. Not a game bug.
+6. Mountain hairpins: the chase camera sat inside the rising rock wall, and cone snow peaks placed
+   by lateral offset could land on the next switchback leg. Fixed: a 10 m flat shelf beside the
+   barrier before the wall rises, the uphill terrain ribbon cut 37 m from the centreline, and peak
+   cones are pushed out until their footprint is 18 m clear of every road sample. Screenshots of
+   the same hairpin before and after confirm it.
+7. Highway could not be driven cleanly with a short look-ahead at 280 km/h. The chunk budget was
+   raised to 700 m ahead with 100 m chunks (10 live), so the car can see the next sweeper.
+
 ## Known issues and next steps
 
 1. The car models are built procedurally from a side profile. They are more detailed than the old
@@ -379,3 +486,21 @@ saved state without `circuitId` loads with `coast`.
    the autopilot, not a physics fault.
 9. Not started yet (later phases): weather, time-of-day cycle, audio, AI opponents, full main menu
    and game modes, damage, tyre temperature and wear, spectators, minimap, performance presets.
+10. Endless scenery is stylised low-poly, like the circuits: pine cones, faceted boulders, box
+    barns, cone snow peaks. Peak cones are kept clear of every road leg by a distance check, so a
+    few chunks have no peak in the distance. The mountain terrain is a ribbon around each leg;
+    between switchback legs the ribbons overlap out of sight (sheer rock-cut look), and the
+    uphill ribbon is cut 37 m from the centreline so it can never roof over the next leg.
+11. Mountain Endless is very slow (average 33 km/h, 1.6 km in 3 min): hairpin radius 20–28 m and
+    11 m road width. It is meant to be technical, but a human driver will find it demanding; the
+    test driver's one stuck-reset in the last 3-minute run was at a hairpin exit.
+12. Score favours Highway (14.2 k in 3 min vs 9.2 k Scenic and 4.5 k Mountain, multipliers 1.0 /
+    1.2 / 1.4) because distance counts 1 point per metre; bests are stored per mode, so scores
+    are not comparable between modes.
+13. Crash and reset handling is deliberately simple: a heuristic speed-drop crash detector, an
+    instant teleport back to the centreline with no recovery animation, and a run that never
+    ends (no finish, no countdown). Starting a mode again resets the run; the best is kept.
+14. The test driver is pure-pursuit code, not a human: the 180 s runs per mode (three minutes)
+    show the modes are drivable and the numbers are comparable, but feel is not judged.
+15. Endless tests ran in the software-rendered cloud browser, so frame rate is not measured;
+    the comparable numbers are step time, chunk build time, draw calls and triangles.

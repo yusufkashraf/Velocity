@@ -194,6 +194,26 @@ body {
   display: block;
 }
 
+.invalid-badge.good {
+  color: #eaffb0;
+  background: rgba(216, 255, 60, 0.16);
+  border-color: rgba(216, 255, 60, 0.55);
+}
+
+.lap-panel.hidden {
+  display: none;
+}
+
+.sector b {
+  white-space: nowrap;
+}
+
+/* Endless mode cards in the garage */
+.endless-card .circuit-region b {
+  color: var(--accent);
+  font-weight: 800;
+}
+
 /* ---------- Hints ---------- */
 .hints {
   position: absolute;
