@@ -1041,6 +1041,89 @@ restore on reload verified (see above). Typecheck and production build pass.
 - Sun shafts are a sky-shader glow around the sun, not screen-space god rays sampled from the
   scene – keeps them free of extra passes and texture uploads.
 
+## Phase 11 tests (hot-lap tools: ghost car, live delta, telemetry overlay)
+
+### What was built
+
+| # | Item | What it does | Files |
+| --- | --- | --- | --- |
+| 1 | Ghost car | Records position, rotation and front-wheel steer every 120 Hz physics tick of a lap; thins to 30 Hz and packs 22 bytes / frame (3 × float32 position, 4 × int16 quaternion, int16 steer). One storage file per circuit (`velocity.ghost.<id>`): the circuit best lap's frames + 15 Hz distance/time trace tagged with the car that set it, plus trace-only bests for up to 6 cars. Replay interpolates frames by the lap clock. Visual only: no collider, hidden during the mirror pass and during race countdown / results. Setting `ghost: 'off' | 'best'` (default best); when off nothing is recorded, loaded or drawn. Ghost model keeps only the body shell + 4 tyre tubes (6 draw calls). | `src/systems/GhostStore.ts`, `src/fx/Ghost.ts`, `src/vehicles/CarModel.ts` (`setGhostLook`, `placeGhost`, `setVisible`), `DriveSession` (`updateLapTools`, `saveLapGhost`, render hook, mirror hidden callbacks) |
+| 2 | Live delta | Distance/time trace sampled at 15 Hz (uint16 pairs: distance 0.1 m, time 0.01 s). Reference: saved best trace for the same circuit + car (`BEST`), else the session best for that car (`SESSION`), else none (`—`). Delta = lap clock − reference time at the current lap distance, recomputed every 12 ticks (0.1 s = 10 Hz). Signed readout `+1.23` red / `−0.45` green in the lap panel (`#lap-delta-live`) and the race panel (`#race-delta-live`). | `src/systems/GhostStore.ts` (`traceTimeAt`, `TraceRecorder`), `DriveSession` (`refreshDeltaRef`, telemetry `delta`, `deltaRef`, `deltaLap`), `src/ui/Hud.ts` (`updateLiveDelta`), `index.html`, `src/style.css` |
+| 3 | Telemetry overlay | One canvas 2D panel (`#telemetry-canvas`, 320 × 212) on top of the HUD: throttle/brake traces (last 4 s, 120 samples at 30 Hz), tyre slip per wheel (combined slip ratio / slip angle, 0–100 %, grey when airborne), lateral and longitudinal g-forces (from velocity change in the car frame, smoothed, only computed while the overlay is on), g-g circle (2 g, 0.8 s trail), pedal percentages. Toggle: key **V** during a run, or Settings → Accessibility → Telemetry overlay (`telemetry: boolean`, default off, saved in `velocity.garage.v1`). | `src/ui/TelemetryOverlay.ts`, `Game.renderDrive`, `Game.fixedUpdate` (KeyV), `DriveSession.updateLapTools` (g-forces), `GarageStore`, `MenuUI`, `Game` |
+
+Storage layout: `velocity.ghost.<circuitId>` = `{ v: 1, best: { carId, lap, splits, rate, count, frames (base64), trace (base64) }, cars: { <carId>: { lap, splits, trace } } }`. Frames: 22 bytes each; trace: 4 bytes per pair; cars pruned to the 6 fastest. If localStorage is full, the writer drops `cars` and retries with `best` only.
+
+### Measured cost (Coast, Low preset, chase camera, free practice, cloud test browser)
+
+| Item | Off | On | Notes |
+| --- | --- | --- | --- |
+| Ghost car, main pass (draw calls / triangles) | 128 / 55,238 | 134 / 55,704 | +6 calls, +466 tris (shell + 4 tyre treads) |
+| Ghost recording, `fixedUpdate` ms per tick (600 ticks, 120 Hz) | 0.106 | 0.104 | below noise; records 8 floats per tick |
+| Ghost file size | no file | 54,818 bytes | 52.417 s lap: 1,573 frames (46,144 b64 chars), 787 trace pairs (4,200 b64 chars), 1 car trace |
+| Telemetry overlay, per-frame cost (EMA, 8 frames) | 0 ms, 0 draws, canvas `display: none` | 0.107–0.25 ms (typical 0.15) | canvas 2D 320 × 212; 0 WebGL draw calls; g-force integration is skipped when off |
+| Live delta updates | — | 30 value changes in 3 s | 10 Hz (every 12 fixed ticks) |
+
+Draw calls and triangles are exact (`renderer.info`, Low preset has mirrors and bloom off). Millisecond figures are CPU time only in the software renderer; a real GPU frame cost of the 2D overlay is not measured.
+
+Storage limits: one file per circuit, capped to the circuit's best lap. Six circuits at ~55–60 KB each is about 330–360 KB, well inside the usual 5 MB localStorage budget. If a faster lap is driven with the ghost off, no frames are recorded; the next valid lap at least as fast as the circuit best replaces the older stored ghost.
+
+### Mode coverage (verified in the browser harness)
+
+| Mode | Ghost | Live delta | Overlay |
+| --- | --- | --- | --- |
+| Free practice (now also the time-trial style solo run) | yes (`ghost.shown: true`, time follows the lap clock) | yes, lap panel (`#lap-delta-live`, ref `BEST` or `SESSION`) | yes |
+| Race (quick race / championship) | yes during `racing`, hidden in `countdown` and `finished`, hidden in the mirror pass | yes, race panel (`#race-delta-live`, ref `BEST`; verified `+9.00` red (`behind`)) | yes |
+| Qualifying lap | yes (same race path, timer starts when the lights go out) | yes, race panel | yes |
+| Endless (Highway / Scenic / Mountain) | no (`ghost.recording: false`, `lap: 0`) | no (`delta: null`, `deltaRef: null`) | yes (verified on Highway) |
+
+### Measured behaviour checks (browser harness, Sovereign GT, Coast)
+
+- Ghost recording: 3 autopilot laps (54.78 / 52.42 / 52.43 s) stored the 54.78 s lap first (1,644 frames), then replaced it with the 52.42 s lap (1,573 frames); the file stayed one per circuit (`velocity.ghost.coast`, 54,818 bytes, `cars: ['sovereign']`). An earlier 58 s lap from a stale timer best was correctly rejected.
+- Ghost replay: `ghost.shown` true at lap time 4.34 s, `time` follows `currentLap`; reference trace decoded (787 pairs) and the delta read `+1.80` (behind → `rgb(255, 90, 90)`), tag `BEST`, at lap time 3.00 s.
+- Delta fallback: with no saved file, the second lap's delta used the first lap's trace (`ref: session`, lap 54.78) and showed `−2.45` ahead after the 52.42 s lap became the session best.
+- Mirror pass: hooked `ghost.setVisible` logged `true` (replay), `false` (mirror `before`), `true` (mirror `after`) in a cockpit frame with real mirrors; ghost visible again after the frame.
+- Overlay: canvas class `telemetry-overlay glass` when on with 67,720 non-transparent pixels drawn (content present); `telemetry-overlay glass hidden` and `telemetryMs: 0` when off. g-forces read `lat 0.83 g, long 0.55 g` after 200 physics ticks at speed; wheel slip values nonzero.
+- Settings: `velocity.garage.v1` stores `ghost` and `telemetry` and restores them on reload (checked after the page reload: ghost loaded from disk, `deltaRef: best`). Key **V** handler follows the same `setAccessibilitySettings` path as the settings switch.
+- Endless: Highway smoke run with overlay on: `playMode: endless`, `lap: 0`, `ghost.recording: false`, `delta: null`, overlay canvas visible, `telemetryMs: 0.205`.
+
+### Regression checks (existing harness, same versions as Phase 10)
+
+Solo pace, Coast, expert AI, 2 laps, seed 777, best lap (s): Hikari RS 53.02, Zephyr S 53.14, Aurelia V10 53.71, Vanguard V8 53.73, Kestrel R 53.94, Sovereign GT 54.15 — all 0 resets, identical to Phase 10.
+
+Race spread, normal difficulty, 2 laps, player Sovereign driven by the test AI:
+
+| Circuit | Seeds | Spread (s) | AI resets | DNFs | Phase 10 |
+| --- | --- | --- | --- | --- | --- |
+| Coast | 4242 / 777 / 1234 | 5.7 / 5.3 / 4.5 | 0 / 0 / 0 | 0 | same |
+| Alpine | 4242 | 17.2 | 0 | 0 | same |
+| Desert | 4242 / 777 / 1234 | 35.6 / 6.9 / 21.0 | 3 / 0 / 0 | 0 | same |
+| Urban | 4242 | 11.2 | 0 | 0 | same |
+| Forest | 4242 | 40.7 | 7 | 0 | same |
+
+Difficulty spread (Coast, Sovereign, 2 laps, seed 777): Easy 58.82, Normal 55.45, Hard 54.04, Expert 54.15 s → 8.6 % (same as Phase 10). `testPenalty('forest')` returns 1 penalty / +1 s at 23.4 s; `testQualifyingAndPoints('sovereign')` returns the same order (player 3rd, 6 points, 2nd race last) as Phase 10. Typecheck (`npx tsc --noEmit`) and production build (`npm run build`) pass. Physics, AI, audio, damage, mirrors, weather and UI code paths were not changed except for the hooks above; no regression numbers moved.
+
+### Rough in this phase (see also Known issues)
+
+- The ghost is a see-through body shell with four tyre tubes: no rims, lights or cockpit interior, and the tyres do not spin (front wheels only steer).
+- Ghost frames are stored at 30 Hz and interpolated; at very high speed a tight corner can show slight linear blending between frames.
+- The ghost is recorded only while the ghost setting is on. If a faster lap is set with the ghost off, the stored ghost stays at the older (slower) lap until a lap at least as fast as the circuit best is driven with the ghost on.
+- A lap is recorded only if it is valid at the line; a lap that goes invalid halfway stops recording frames for that lap (the delta trace still records).
+- The delta compares distance along the lap, so it is a true time delta only while the reference trace covers the current distance; it refreshes at 10 Hz, so the displayed number can lag the true difference by up to 0.1 s.
+- The overlay is fixed at 320 × 212 in the bottom-right corner and does not scale with HUD scale; it can overlap the track view on small windows.
+- The g-g trail and traces are drawn as simple polylines (no smoothing), and the overlay is not shown on the results screen.
+- The race panel shows the live delta but no sector splits (splits stay in the lap panel, which is hidden during a race).
+- Measured millisecond costs are CPU submit time in the software test browser; the overlay's real-GPU compositing cost was not measured. Screenshots could not be taken (software renderer times out), so the overlay and ghost were checked by telemetry, canvas pixel count and DOM state, not by eye.
+
+### Skipped or reduced, and why
+
+- Per-car ghost frames for every car – skipped: only the circuit best lap is stored as frames, other cars keep a small trace for the delta; this is what keeps one file per circuit small.
+- Quaternion quantisation to 8 bytes and position to float32 (22 B/frame) – adequate at 30 Hz; a delta-coded stream would save more but complicates decoding for little gain.
+- Ghost wheel spin / body roll – skipped: only position, rotation and steer were asked for.
+- Ghost in mirrors / as a physical object – skipped on purpose (rules).
+- Delta in the minimap or as a floating world marker – not asked for.
+- Overlay history, export or logging – not asked for; the overlay is live only.
+- Race-panel sector splits – skipped: the brief asks for the delta in both panels and the existing sector splits stay where they are (lap panel).
+
 ## Known issues and next steps
 
 1. The car models are built procedurally from a side profile. They are more detailed than the old
@@ -1164,3 +1247,18 @@ restore on reload verified (see above). Typecheck and production build pass.
 38. Phase 10 costs were measured as CPU submit time in the software test browser (draw calls and
     triangles are exact); real-GPU frame cost of the bloom, refraction and mirror passes is not
     measured.
+39. Hot-lap tools (Phase 11): the ghost is a body shell + four tyre tubes with no wheel spin; ghost
+    frames are stored only when the ghost setting is on; the delta updates at 10 Hz and can lag by
+    up to 0.1 s; the telemetry overlay is fixed size at the bottom-right and does not scale with the
+    HUD; the race panel shows the live delta but not the sector splits; overlay / ghost millisecond
+    costs are CPU submit time in the software renderer, and screenshots were not possible so the
+    look was not checked by eye.
+40. Ghost frames are stored at 30 Hz; at very high speed corners the interpolated pose can blend
+    slightly between frames. The ghost file is capped to the circuit best lap and one file per
+    circuit (about 55–60 KB each), with a per-car trace list capped at 6 cars.
+41. The delta reference is the saved best trace for the circuit + car, else the session best for
+    that car. A faster lap driven with the ghost off replaces the car trace through the delta
+    path, but the stored ghost frames stay on the older lap until a lap at least as fast as the
+    circuit best is driven with the ghost on.
+42. Endless modes have no lap timer, so they get the telemetry overlay only (no ghost, no delta).
+

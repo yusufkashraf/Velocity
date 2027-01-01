@@ -40,6 +40,7 @@ if the keyboard does not respond.
 | T             | Next circuit (circuit mode) / next endless mode (endless mode) |
 | R             | Reset the car onto the nearest track point (counts as a reset in an endless run) |
 | G             | Open / close the garage (car, circuit and endless mode selection) |
+| V             | Toggle the telemetry overlay (saved in settings) |
 | Esc (or Start / P) | Pause menu (Resume, Restart, Options, Quit to menu) |
 
 In menus: arrow keys or `W` / `S` move, `Enter` / `Space` select, `Esc` / `Backspace` go back; the
@@ -384,6 +385,57 @@ and Aurelia more aggression.
 Known rough edges: the three mirrors share one rear image (no independent side views); the Coast
 sea is far below the cliff so boats and foam are distant; Coast and the snow Alpine circuit have
 no gravel traps; ambient life is off in endless modes; track rubber is one fixed-width ribbon.
+
+## Hot-lap tools (Phase 11)
+
+- **Ghost car** – a translucent cyan ghost of the circuit's best lap drives with you. The best lap's
+  position, rotation and front-wheel steer are recorded every physics tick (120 Hz), thinned to
+  30 Hz and stored compressed in one file per circuit (`velocity.ghost.<circuit>`): 22 bytes per
+  frame (3 × float32 position, 4 × int16 rotation, int16 steer) and a 15 Hz distance / time trace
+  of the same lap. A 52.4 s lap is **54.8 KB** (1,573 frames + 787 trace pairs); the file keeps
+  only the current circuit best, so it never grows past one lap (about 55–60 KB per circuit). The
+  ghost's car (the car that set the lap) costs **6 draw calls / 466 triangles** (body shell + four
+  tyre tubes; interior, rims and lights are hidden). It has no physics body and never collides;
+  it is hidden during the mirror pass and during the race countdown / results. Setting: **Ghost
+  car: Off / Best lap** (default Best lap). When off, nothing is recorded, loaded or drawn.
+- **Live delta** – a signed delta in the lap panel (free practice / qualifying) and in the race
+  panel (quick race / championship): `+1.23` (red, behind) or `−0.45` (green, ahead), with a
+  small `BEST` or `SESSION` tag showing the reference. It is sampled every 12 physics ticks
+  (10 Hz) against a distance / time trace: the saved best for the same circuit and car, or the
+  session best for that car when nothing is saved yet. The sector splits stay in the lap panel as
+  before.
+- **Telemetry overlay** – a canvas 2D panel (`#telemetry-canvas`, 320 × 212) drawn on top of the
+  HUD, not DOM per value: throttle and brake traces over the last 4 s, tyre slip per wheel (slip
+  ratio and slip angle combined, 0–100 %, coloured, grey when the wheel is off the ground),
+  lateral and longitudinal g-forces with a g-g circle (2 g range, 0.8 s trail) and pedal
+  percentages. Toggle with **V** during a run or **Settings → Accessibility → Telemetry overlay**
+  (default off, saved in `velocity.garage.v1`). G-forces are integrated in the car frame in
+  `DriveSession.fixedUpdate` only while the overlay is on.
+
+Measured cost (Coast, Low preset, chase camera, free practice, software test browser):
+
+| Item | Off | On | Cost |
+| --- | --- | --- | --- |
+| Ghost car (main pass) | 128 draw calls / 55,238 tris | 134 draw calls / 55,704 tris | +6 calls, +466 tris |
+| Ghost recording (fixedUpdate, 600 ticks) | 0.106 ms / tick | 0.104 ms / tick | below noise |
+| Ghost file on disk | no file | 54,818 bytes (52.4 s lap) | one file per circuit |
+| Telemetry overlay (canvas 2D, per frame) | 0 ms, 0 draws, canvas hidden | 0.11–0.25 ms (EMA; typical 0.15) | 1 2D canvas, 0 WebGL calls |
+
+The 2D overlay draws in one canvas; the cost is CPU 2D time, not a WebGL draw call. Draw calls and
+triangles are exact; millisecond figures are CPU time only in the software renderer.
+
+Which modes get what:
+
+| Mode | Ghost car | Live delta | Telemetry overlay |
+| --- | --- | --- | --- |
+| Free practice / time-trial style (lap panel) | yes | yes, lap panel | yes |
+| Qualifying lap (race panel) | yes | yes, race panel | yes |
+| Quick race / championship (race panel) | yes | yes, race panel | yes |
+| Endless (Highway, Scenic, Mountain) | no (no lap timer) | no (no lap timer) | yes |
+
+Race panel note: the delta row sits under BEST LAP; sector splits stay in the lap panel (hidden
+during a race). Settings save / restore on reload; the regression harness (solo laps, race
+spreads, difficulty spread, penalty, qualifying) gives the same numbers as Phase 10.
 
 ## Garage
 
