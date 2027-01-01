@@ -2281,4 +2281,4 @@ Low may be reduced. Frame cost is no longer kept flat at the cost of realism.
 - [x] Tyres larger, sidewall bulge at contact patch
 - [~] Dark notches still show above arch tops on some cars
 - [~] Wing pylon / diffuser still read as separate boxes in ortho side
-- [~] Civilian saloon/hatch body improved but not re-checked yet in coast shots
+- [x] Civilian saloon/hatch re-checked in coast_civ_saloon_*/coast_civ_hatch_*: closed roof, flat boot
