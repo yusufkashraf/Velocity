@@ -455,11 +455,7 @@ export class CarModel {
     addGeo(paint, geos.archLips, false);
     addGeo(darkTrim, geos.frameTrim, false);
     addGeo(interiorMat, geos.wheelWells, false);
-    {
-      const rgGlass = geos.rearGlass.clone();
-      rgGlass.translate(0, 0.012, 0.008);
-      addGeo(glass, rgGlass, false);
-    }
+    addGeo(glass, geos.rearGlass, false);
 
     const addGlassPane = (id: GlassId | null, geo: THREE.BufferGeometry, mat: THREE.Material, offset: [number, number, number]): void => {
       const g = geo.clone();
@@ -487,13 +483,13 @@ export class CarModel {
         this.crackOverlays[id] = { mesh: omesh, mat: omat, canvas: null, tex: null, level: 0 };
       }
     };
-    addGlassPane('windscreen', geos.windscreen, glassClear, [0, 0.008, -0.004]);
-    addGlassPane('sideR', geos.sideR, glass, [0.008, 0, 0]);
-    addGlassPane('sideL', geos.sideL, glass, [-0.008, 0, 0]);
+    addGlassPane('windscreen', geos.windscreen, glassClear, [0, 0, 0]);
+    addGlassPane('sideR', geos.sideR, glass, [0, 0, 0]);
+    addGlassPane('sideL', geos.sideL, glass, [0, 0, 0]);
 
     // ---------- Extents and surface helpers ----------
-    const frontZ = L.minZ;
-    const rearZ = L.maxZ;
+    const frontZ = L.minZ - 0.045;
+    const rearZ = L.maxZ + 0.04;
     const sideXAt = (y: number): number => {
       const tt = clamp((y - body.taperStart) / Math.max(0.01, body.taperTop - body.taperStart), 0, 1);
       return (halfW - 0.02) * (1 - body.taperAmount * tt * tt);
@@ -518,9 +514,9 @@ export class CarModel {
     // splitter tucked under the nose, inside the body width
     {
       const sy = 0.125;
-      const sz0 = frontZ + 0.04;
-      const sz1 = frontZ + 0.42;
-      addBox(carbon, vWidth * 0.8, 0.022, sz1 - sz0, 0, sy, (sz0 + sz1) * 0.5);
+      const sz0 = frontZ + 0.15;
+      const sz1 = frontZ + 0.52;
+      addBox(carbon, vWidth * 0.76, 0.022, sz1 - sz0, 0, sy, (sz0 + sz1) * 0.5);
       for (const sx of [-1, 1]) addBox(carbon, 0.018, 0.05, 0.2, sx * vWidth * 0.39, sy + 0.03, sz0 + 0.14);
     }
     // front bumper cover: low painted lip inside the nose profile (detachable)
@@ -693,7 +689,7 @@ export class CarModel {
         // pylons rising out of the rear deck with a base foot
         boxFrame(0.034, wy - deckY - 0.02, 0.13, vWidth * 0.27, (wy + deckY) * 0.5 - 0.01, wz + 0.02),
         boxFrame(0.034, wy - deckY - 0.02, 0.13, -vWidth * 0.27, (wy + deckY) * 0.5 - 0.01, wz + 0.02),
-        boxFrame(0.1, 0.024, 0.22, vWidth * 0.27, deckY + 0.012, wz + 0.03),
+        boxFrame(0.1, 0.03, 0.22, vWidth * 0.27, deckY - 0.002, wz + 0.03),
         boxFrame(0.1, 0.024, 0.22, -vWidth * 0.27, deckY + 0.012, wz + 0.03),
       ], true);
     } else if (body.wing === 'bigWing') {
@@ -706,7 +702,7 @@ export class CarModel {
         boxFrame(0.034, 0.21, 0.46, -span * 0.5 - 0.012, wy + 0.02, wz + 0.02, -0.1),
         boxFrame(0.04, wy - deckY - 0.03, 0.17, vWidth * 0.29, (wy + deckY) * 0.5 - 0.01, wz + 0.03),
         boxFrame(0.04, wy - deckY - 0.03, 0.17, -vWidth * 0.29, (wy + deckY) * 0.5 - 0.01, wz + 0.03),
-        boxFrame(0.12, 0.026, 0.28, vWidth * 0.29, deckY + 0.012, wz + 0.04),
+        boxFrame(0.12, 0.03, 0.28, vWidth * 0.29, deckY - 0.002, wz + 0.04),
         boxFrame(0.12, 0.026, 0.28, -vWidth * 0.29, deckY + 0.012, wz + 0.04),
       ], true);
     }
@@ -715,7 +711,7 @@ export class CarModel {
     {
       const z0 = frontZ + 0.32;
       const z1 = ws[0] - 0.025;
-      const bonnetPass = [buildTopPatch(shape, z0, z1, 0.014)];
+      const bonnetPass = [buildTopPatch(shape, z0, z1, 0.04)];
       registerPartGeo('bonnet', paint, bonnetPass, true);
       // Engine bay opening under the bonnet (visible when it comes off)
       const bayZ = (z0 + z1) * 0.5;
@@ -738,7 +734,7 @@ export class CarModel {
       const zB = L.wheelZRear - L.archR;
       const sillLen = Math.max(0.2, zB - zA);
       for (const sx of [-1, 1]) {
-        addBox(carbon, 0.04, 0.08, sillLen, sx * (halfW - 0.02), 0.165, (zA + zB) * 0.5);
+        addBox(carbon, 0.05, 0.05, sillLen, sx * (halfW - 0.075), 0.2, (zA + zB) * 0.5);
       }
       const beltY = ws[1];
       const sideYAt = (y: number): number =>
@@ -782,13 +778,6 @@ export class CarModel {
       addCyl(darkTrim, 0.072, 0.012, halfW - 0.022, fy, fz, 'x', 20);
       addCyl(paint, 0.062, 0.016, halfW - 0.018, fy, fz, 'x', 20);
       addBox(darkTrim, 0.012, 0.012, 0.05, halfW - 0.011, fy - 0.04, fz, 0, 0, 0.3);
-      // flush side intakes ahead of the rear wheels (sports models)
-      if (body.wing === 'wing' || body.wing === 'bigWing') {
-        for (const sx of [-1, 1]) {
-          addBox(darkTrim, 0.016, 0.08, 0.2, sx * (sideYAt(0.46) - 0.002), 0.46, L.wheelZRear - 0.82, 0, 0, 0.06);
-          addBox(carbon, 0.018, 0.018, 0.19, sx * (sideYAt(0.505) - 0.002), 0.505, L.wheelZRear - 0.82, 0, 0, 0.06);
-        }
-      }
       // bonnet vents near the cowl on front-engine cars
       if (ws[0] > -0.45) {
         const vz = ws[0] - 0.34;
@@ -807,12 +796,15 @@ export class CarModel {
         addTube(darkTrim, [-0.29, topHoop - 0.02, hz], [0.29, topHoop - 0.02, hz], 0.028, 8);
         addTube(darkTrim, [-0.34, 0.82, hz + 0.12], [0.34, 0.82, hz + 0.12], 0.022, 8);
       }
-      // wipers parked at the base of the windscreen, lying on the glass
-      for (const sgn of [-0.55, 0.25]) {
+      // wipers parked at the base of the windscreen, lying flat on the glass
+      for (const sgn of [-0.5, 0.2]) {
         const x0 = sgn * vWidth * 0.36;
-        const x1 = x0 + 0.48;
-        addTube(darkTrim, [x0, ws[1] + 0.03, ws[0] - 0.03], [x1, ws[1] + 0.085, ws[0] - 0.17], 0.007, 6);
-        addBox(darkTrim, 0.012, 0.01, 0.34, x0 + 0.24, ws[1] + 0.075, ws[0] - 0.14, -0.72);
+        const x1 = x0 + 0.46;
+        const za = ws[0] + 0.07;
+        const zb = ws[0] + 0.24;
+        addTube(darkTrim, [x0, topAt(za) + 0.014, za], [x1, topAt(zb) + 0.014, zb], 0.007, 6);
+        const ang = Math.atan2(topAt(zb) - topAt(za), zb - za);
+        addBox(darkTrim, 0.36, 0.009, 0.014, (x0 + x1) * 0.5, (topAt(za) + topAt(zb)) * 0.5 + 0.02, (za + zb) * 0.5, ang);
       }
     }
 
@@ -1084,6 +1076,13 @@ export class CarModel {
       if (xs[i] < 0) outer.rotation.y = Math.PI;
       spinner.add(outer);
       const wheelGeo = i < 2 ? frontGeo : rearGeo;
+      // Tyre sidewall bulge where the tyre meets the road (static, does not spin)
+      const bulgeW = i < 2 ? cfg.wheelWidthFront : cfg.wheelWidthRear;
+      const bulgeGeo = new THREE.SphereGeometry(1, 12, 8);
+      bulgeGeo.scale(bulgeW * 0.62, 0.075, 0.19);
+      const bulge = new THREE.Mesh(bulgeGeo, tireMat);
+      bulge.position.set(0, -R + 0.035, 0);
+      steer.add(bulge);
       // Only the tyre tube lives in the per-wheel groups (used by the ghost look)
       const tread = new THREE.Mesh(wheelGeo.tread, tireMat);
       tread.castShadow = true;

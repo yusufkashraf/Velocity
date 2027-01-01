@@ -2271,3 +2271,14 @@ Low may be reduced. Frame cost is no longer kept flat at the cost of realism.
 - [~] Civilian cars: closed cabin, larger wheels, housings added - still need cleaner bodies (boat-tail rear, bus windows)
 - [ ] Cockpit still needs a warmer sculpted interior pass (dash reads as boxes in shots)
 - [x] Civilian close-ups per kind per circuit in harness
+
+## Stage 2b (one-piece shell)
+
+- [x] One continuous closed body shell for all six player cars and five civilian kinds
+- [x] Glass openings cut out of the shell, panes inset 3.4 cm with seals
+- [x] Wheel arches cut out of the shell with painted lip
+- [x] Orthographic side + front verification shots per car in harness
+- [x] Tyres larger, sidewall bulge at contact patch
+- [~] Dark notches still show above arch tops on some cars
+- [~] Wing pylon / diffuser still read as separate boxes in ortho side
+- [~] Civilian saloon/hatch body improved but not re-checked yet in coast shots

@@ -112,6 +112,7 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 
 export function buildWheelGeometry(design: WheelDesign, R: number, width: number): WheelGeo {
   // Wider visual tyre with a taller sidewall than the old build (collider unchanged).
+  R *= 1.05; // slightly larger visual tyre (collider and physics unchanged)
   const hw = width * 0.5 * 1.18;
   const rimR = R * 0.60;
 

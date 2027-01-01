@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { buildBodyShell } from './bodyShell';
 
 /**
  * Procedural car body builder (Stage 1 realism overhaul).
@@ -585,7 +586,7 @@ export interface ShapeGeos {
 }
 
 /** Build everything that belongs to the body silhouette and greenhouse. */
-export function buildShapeGeos(shape: CarShape): ShapeGeos {
+export function buildShapeGeosLegacy(shape: CarShape): ShapeGeos {
   const L = shapeLayout(shape);
   const ws = shape.cabin.windshieldBase;
   const rf = shape.cabin.roofFront;
@@ -888,8 +889,8 @@ const CIV_SPECS: Record<CivilianKind, CivSpec> = {
     const wheelRadius = 0.335;
     const profile: Array<[number, number]> = [
       [-1.98, 0.3], [-1.99, 0.56], [-1.94, 0.74], [-1.78, 0.86], [-1.1, 0.93],
-      [-1.05, 0.94], [-0.46, 1.41], [0.72, 1.45], [1.33, 1.09], [1.86, 1.0],
-      [1.97, 0.88], [1.98, 0.45], [1.94, 0.3],
+      [-1.05, 0.94], [-0.46, 1.41], [0.72, 1.45], [1.33, 1.09], [1.8, 1.05],
+      [1.94, 1.0], [1.99, 0.88], [2.0, 0.52], [1.95, 0.3],
     ];
     const cabin: CabinSpec = {
       windshieldBase: [-1.05, 0.94], roofFront: [-0.46, 1.41], roofRear: [0.72, 1.45], rearGlassBase: [1.33, 1.09],
@@ -909,8 +910,8 @@ const CIV_SPECS: Record<CivilianKind, CivSpec> = {
     const wheelRadius = 0.36;
     const profile: Array<[number, number]> = [
       [-2.3, 0.3], [-2.31, 0.58], [-2.26, 0.76], [-2.08, 0.87], [-1.44, 0.93],
-      [-1.38, 0.94], [-0.72, 1.4], [0.4, 1.42], [1.02, 1.06], [1.5, 1.02],
-      [2.2, 0.98], [2.3, 0.86], [2.31, 0.44], [2.24, 0.3],
+      [-1.38, 0.94], [-0.72, 1.4], [0.4, 1.42], [1.02, 1.06], [1.5, 1.04],
+      [2.16, 1.03], [2.28, 0.99], [2.32, 0.86], [2.32, 0.52], [2.26, 0.3],
     ];
     const cabin: CabinSpec = {
       windshieldBase: [-1.38, 0.94], roofFront: [-0.72, 1.4], roofRear: [0.4, 1.42], rearGlassBase: [1.02, 1.06],
@@ -1084,24 +1085,8 @@ export function civilianGeometry(kind: CivilianKind, paint?: number): THREE.Buff
   parts.push(colorize(geos.windscreen, ...glassCol));
   parts.push(colorize(geos.rearGlass, ...glassCol));
 
-  // Side glass: explicit windows for vans/trucks/buses, otherwise one or two panes
-  const ranges: Array<[number, number]> = shape.sideWindows ?? (
-    shape.cabin.bPillar
-      ? (() => {
-          const ws = shape.cabin.windshieldBase[0] + 0.1;
-          const rg = shape.cabin.rearGlassBase[0] - 0.08;
-          const pz = shape.cabin.side.z;
-          return [[ws, pz - 0.025], [pz + 0.025, rg]] as Array<[number, number]>;
-        })()
-      : [[shape.cabin.windshieldBase[0] + 0.1, shape.cabin.rearGlassBase[0] - 0.08]]
-  );
-  for (const s of [1, -1] as const) {
-    for (const [z0, z1] of ranges) {
-      const pane = buildSideGlass(shape, s, z0, z1);
-      parts.push(colorize(pane, ...glassCol));
-      pane.dispose();
-    }
-  }
+  parts.push(colorize(geos.sideL, ...glassCol));
+  parts.push(colorize(geos.sideR, ...glassCol));
 
   const L = shapeLayout(shape);
   const frontZ = L.minZ;
@@ -1190,3 +1175,26 @@ export function civilianGeometry(kind: CivilianKind, paint?: number): THREE.Buff
 
 /** Dull civilian paint colours (per-instance tint). */
 export const CIVILIAN_COLOURS: number[] = [0x9aa3ad, 0xb8b3a8, 0x7d8a94, 0x6c7a6b, 0x8c6f5a, 0x5f6f86, 0xa7a29a, 0x4d5560];
+
+
+export function buildShapeGeos(shape: CarShape): ShapeGeos {
+  const pack = buildBodyShell(shape);
+  const empty = (): THREE.BufferGeometry => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute([], 2));
+    return g;
+  };
+  return {
+    lower: pack.shell,
+    roof: empty(),
+    windscreen: pack.windscreen,
+    rearGlass: pack.rearGlass,
+    sideL: pack.sideL,
+    sideR: pack.sideR,
+    framePaint: empty(),
+    frameTrim: pack.seals,
+    archLips: empty(),
+    wheelWells: pack.wells,
+  };
+}

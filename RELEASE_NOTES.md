@@ -183,3 +183,24 @@ Full numbers: `docs/CHECKLIST.md` Phase 15. Short summary: `README.md` Phase 15.
   bumpers, tail lamps with housings and corner wrap, neutral rim colour so the traffic tint
   only affects paint. Harness now takes side and 3/4 close-ups of all five kinds per circuit.
 - Physics, AI and race logic are untouched.
+
+## Stage 2b - One-piece body builder (new technique)
+
+- New `src/vehicles/bodyShell.ts`: one continuous closed lofted body from nose to tail, cabin
+  included. 20-point half cross-sections along the length (floor, sill, door, shoulder, glass
+  zone, roof), mirrored and capped with rounded nose/tail surfaces; roofline smoothed and
+  Catmull-Rom upsampled.
+- Glass is cut out of that shell: windscreen, rear glass/hatch and side panes are holes in the
+  surface. Glass panes sit 3.4 cm inside the openings with rubber seals. No separate cabin
+  canopy, no painted frame tubes.
+- Wheel arches are cut out of the same shell; the lip is a thick painted torus on the cut edge
+  that grows out of the surface (no flare slabs).
+- Player cars and all five civilian kinds use this builder. Civilian saloon/hatch boot lines
+  flattened.
+- Visual tyres are 5% larger with a sidewall bulge mesh at the contact patch (physics untouched).
+- Harness adds orthographic side and front shots per car: `garage_<car>_ortho_side.png`,
+  `garage_<car>_ortho_front.png` (UI hidden).
+- Front/tail/detail parts moved to the rounded nose/tail, splitter tucked, bonnet patch lifted,
+  wipers laid on the windscreen, side skirts tucked.
+- Race harness re-run: solo Coast expert 54.15 / 54.36 s; difficulty spread 8.3 %; penalty test
+  2 penalties @ 23.41 s; Coast 2-lap race winner R. VEGA, player P6; qualifying order unchanged.

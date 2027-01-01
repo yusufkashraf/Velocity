@@ -146,6 +146,13 @@ if (want('garage') || only?.some((o) => CAR_IDS.includes(o))) {
       await page.waitForTimeout(350);
       await shot(`garage_${id}_${v.name}`);
     }
+    // Orthographic side and front views for judging the silhouette.
+    for (const mode of ['side', 'front']) {
+      await page.evaluate((mode) => window.__velocity.garage.setOrtho(mode), mode);
+      await page.waitForTimeout(350);
+      await shot(`garage_${id}_ortho_${mode}`);
+    }
+    await page.evaluate(() => window.__velocity.garage.setOrtho(null));
   }
   await page.evaluate(() => {
     for (const id of ['garage', 'hud', 'menu-root', 'pause-root']) {

@@ -23,6 +23,8 @@ export const GARAGE_CAMERAS: GarageCameraPreset[] = [
 export class GarageScene {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(36, 1, 0.05, 140);
+  private readonly orthoCam = new THREE.OrthographicCamera(-2.8, 2.8, 1.6, -1.6, 0.1, 60);
+  private orthoMode: 'side' | 'front' | null = null;
   autoRotate = true;
 
   private readonly turntable = new THREE.Group();
@@ -163,6 +165,16 @@ export class GarageScene {
     }
   }
 
+  /** Orthographic verification view (side or front) with the car square to the camera. */
+  setOrtho(mode: 'side' | 'front' | null): void {
+    this.orthoMode = mode;
+    if (mode) {
+      this.yaw = 0;
+      this.currentYaw = 0;
+      this.turntable.rotation.y = 0;
+    }
+  }
+
   setAutoRotate(on: boolean): void {
     this.autoRotate = on;
   }
@@ -199,7 +211,22 @@ export class GarageScene {
       this.camera.updateProjectionMatrix();
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.orthoMode) {
+      const aspect = this.camera.aspect || 16 / 9;
+      const hh = 1.55;
+      const oc = this.orthoCam;
+      oc.left = -hh * aspect;
+      oc.right = hh * aspect;
+      oc.top = hh;
+      oc.bottom = -hh;
+      if (this.orthoMode === 'side') oc.position.set(12, 0.8, 0);
+      else oc.position.set(0, 0.8, -12);
+      oc.lookAt(0, 0.8, 0);
+      oc.updateProjectionMatrix();
+      this.renderer.render(this.scene, oc);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   dispose(): void {
