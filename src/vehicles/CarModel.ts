@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makeContactShadowTexture } from '../fx/Textures';
 import type { Car } from './Car';
 import type { CarConfig, RimStyle } from './CarConfig';
 
@@ -18,6 +19,7 @@ export interface CarModelOptions {
 
 const _qYaw = new THREE.Quaternion();
 const _angles = { steer: 0, spin: 0 };
+const _shadowFwd = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -31,6 +33,7 @@ export class CarModel {
   readonly bodyGroup = new THREE.Group();
   private wheelParts: WheelParts[] = [];
   private brakeMat!: THREE.MeshStandardMaterial;
+  private shadowMesh: THREE.Mesh | null = null;
   private tachNeedle?: THREE.Group;
   private speedNeedle?: THREE.Group;
   private steeringWheel?: THREE.Group;
@@ -78,11 +81,11 @@ export class CarModel {
     // ---------- Materials ----------
     const paint = new THREE.MeshPhysicalMaterial({
       color: opt.paint,
-      metalness: 0.6,
-      roughness: 0.28,
+      metalness: 0.62,
+      roughness: 0.24,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
-      envMapIntensity: 1.15,
+      clearcoatRoughness: 0.035,
+      envMapIntensity: 1.35,
     });
     const glass = new THREE.MeshPhysicalMaterial({
       color: 0x05080d,
@@ -555,7 +558,31 @@ export class CarModel {
       this.scene.add(steer);
       this.wheelParts.push({ steer, spinner });
     }
+
+    // ---------- Contact shadow (soft blob under the car; the real shadow map fades at speed) ----------
+    const shadowTex = makeContactShadowTexture();
+    const shadowGeo = new THREE.PlaneGeometry(cfg.width * 1.6, cfg.length * 1.14);
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.66,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+    shadowMesh.position.set(0, 0.03, 0);
+    shadowMesh.renderOrder = 2;
+    shadowMesh.frustumCulled = false;
+    this.scene.add(shadowMesh);
+    this.shadowMesh = shadowMesh;
+    D.push(shadowTex, shadowGeo, shadowMat);
   }
+
+
 
   // ---------------------------------------------------------------------------------------------
   // Update
@@ -580,6 +607,10 @@ export class CarModel {
     if (this.tachNeedle) this.tachNeedle.rotation.z = -0.65;
     if (this.speedNeedle) this.speedNeedle.rotation.z = -0.65;
     if (this.steeringWheel) this.steeringWheel.rotation.z = 0;
+    if (this.shadowMesh) {
+      this.shadowMesh.position.set(0, 0.03, 0);
+      this.shadowMesh.rotation.y = 0;
+    }
   }
 
   /** Sync the 3D model with the interpolated physics state. */
@@ -599,6 +630,12 @@ export class CarModel {
 
     const target = braking ? 3.2 : 0.6;
     this.brakeMat.emissiveIntensity += (target - this.brakeMat.emissiveIntensity) * 0.35;
+
+    if (this.shadowMesh) {
+      this.shadowMesh.position.set(this._pos.x, this._pos.y - this.cfg.cogHeight + 0.035, this._pos.z);
+      _shadowFwd.set(0, 0, -1).applyQuaternion(this._wheelQ);
+      this.shadowMesh.rotation.y = Math.atan2(-_shadowFwd.x, -_shadowFwd.z);
+    }
 
     // Cockpit gauges and steering wheel
     const rpm = car.drivetrain.rpm;
@@ -625,6 +662,10 @@ export class CarModel {
     this.bodyGroup.clear();
     for (const wp of this.wheelParts) this.scene.remove(wp.steer);
     this.wheelParts = [];
+    if (this.shadowMesh) {
+      this.scene.remove(this.shadowMesh);
+      this.shadowMesh = null;
+    }
     this.tachNeedle = undefined;
     this.speedNeedle = undefined;
     this.steeringWheel = undefined;

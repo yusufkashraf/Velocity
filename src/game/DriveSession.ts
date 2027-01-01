@@ -23,6 +23,7 @@ import {
   type WeatherState,
 } from '../systems/Weather';
 import { WeatherFx } from '../fx/WeatherFx';
+import { Effects, type WheelFx } from '../fx/Effects';
 import { CYCLE_HOURS_PER_SECOND, sunAt } from '../systems/TimeOfDay';
 
 export const FIXED_DT = 1 / 120;
@@ -158,6 +159,13 @@ export class DriveSession {
 
   // ---- Weather ----
   private fx!: WeatherFx;
+  private carFx!: Effects;
+  private wallCooldown = 0;
+  private shadowExtent = 55;
+  private readonly _shR = new THREE.Vector3();
+  private readonly _shU = new THREE.Vector3();
+  private readonly _shT = new THREE.Vector3();
+  private readonly _shUp = new THREE.Vector3(0, 1, 0);
   private readonly wx: WeatherState = { ...NEUTRAL_WEATHER };
   private readonly wxFrom: WeatherState = { ...NEUTRAL_WEATHER };
   private readonly wxTo: WeatherState = { ...NEUTRAL_WEATHER };
@@ -271,9 +279,11 @@ export class DriveSession {
     this.sky.frustumCulled = false;
     this.scene.add(this.sky);
 
-    // Weather particles (rain, snow, splashes)
+    // Weather particles (rain, snow, splashes) and car effects (smoke, dust, sparks, marks)
     this.fx = new WeatherFx();
     this.scene.add(this.fx.group);
+    this.carFx = new Effects();
+    this.scene.add(this.carFx.group);
 
     this.hemi = new THREE.HemisphereLight(0xaecbff, 0x51603f, 0.85);
     this.scene.add(this.hemi);
@@ -597,6 +607,7 @@ export class DriveSession {
     this.track = new Track(this.world, id);
     this.scene.add(this.track.group);
     this.timer = this.makeTimer();
+    this.carFx?.clear();
     this.wetnessApplied = -1;
     this.applyTheme();
     this.setWeatherAuto(false);
@@ -634,6 +645,7 @@ export class DriveSession {
     this.road = new EndlessRoad(this.world, def.id);
     this.scene.add(this.road.group);
     this.run = new EndlessRun(def);
+    this.carFx?.clear();
     this.wetnessApplied = -1;
     this.applyTheme();
     this.setWeatherAuto(true, 50);
@@ -684,6 +696,7 @@ export class DriveSession {
     this.track?.dispose(this.scene);
     this.model?.dispose();
     this.fx?.dispose();
+    this.carFx?.dispose();
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;
     this.world?.free();
@@ -768,6 +781,7 @@ export class DriveSession {
     const t0 = performance.now();
     this.car.step(dt, carInput, this.world, this.surfaceOfBound);
     this.world.step();
+    this.checkWallContact(dt);
     this.car.saveSnapshot();
     this.physicsMs += (performance.now() - t0 - this.physicsMs) * 0.05;
 
@@ -784,6 +798,44 @@ export class DriveSession {
     this.sampleIdx = idx;
     this.lateral = this.track.lateralAt(t.x, t.z, idx).lateral;
     this.timer.update(dt, idx, this.lateral);
+  }
+
+  /** Sparks when the body scrapes a barrier (wall colliders in contact while moving). */
+  private checkWallContact(dt: number): void {
+    this.wallCooldown = Math.max(0, this.wallCooldown - dt);
+    if (this.wallCooldown > 0) return;
+    const speed = this.car.speedAbs;
+    if (speed < 3.5) return;
+    let hit = false;
+    let px = 0;
+    let py = 0;
+    let pz = 0;
+    this.world.contactPairsWith(this.car.collider, (other) => {
+      if (hit) return;
+      if (this.surfaceOfBound(other.handle).id !== 'wall') return;
+      // Use the actual contact point from the solver manifold (wall colliders are long boxes,
+      // so their translation is the box centre and would put sparks far from the car).
+      this.world.contactPair(this.car.collider, other, (manifold) => {
+        if (hit || manifold.numSolverContacts() === 0) return;
+        const p = manifold.solverContactPoint(0);
+        if (!p) return;
+        px = p.x;
+        py = p.y;
+        pz = p.z;
+        hit = true;
+      });
+      if (!hit) {
+        const t = other.translation();
+        px = t.x;
+        py = t.y;
+        pz = t.z;
+        hit = true;
+      }
+    });
+    if (hit) {
+      this.wallCooldown = 0.035;
+      this.carFx.sparkBurst(px, py, pz, 2 + Math.min(5, Math.floor(speed / 9)), speed * 0.55);
+    }
   }
 
   /** Endless run update: progress, crash / stuck detection and recovery, score and chunk streaming. */
@@ -830,6 +882,7 @@ export class DriveSession {
     this.car.interpolatePose(alpha, this.carPos, this.carQuat);
     const speedKmh = this.car.speedAbs * 3.6;
     this.model.update(alpha, this.car, braking, speedKmh);
+    this.carFx.update(frameDt, this.car.wheels as unknown as WheelFx[], Math.abs(this.car.speed), braking);
 
     const camera = this.chase.camera;
     const mode = this.cameraMode;
@@ -919,9 +972,19 @@ export class DriveSession {
       }
     }
 
-    // Sun and shadow frustum follow the car so shadows stay sharp
-    this.sun.position.copy(this.carPos).addScaledVector(this.sunDir, 110);
-    this.sun.target.position.copy(this.carPos);
+    // Sun and shadow frustum follow the car so shadows stay sharp. The target is snapped to the
+    // shadow-map texel grid in light space, so the shadow edges do not shimmer at speed.
+    this._shR.crossVectors(this._shUp, this.sunDir);
+    if (this._shR.lengthSq() < 1e-6) this._shR.set(1, 0, 0);
+    this._shR.normalize();
+    this._shU.crossVectors(this.sunDir, this._shR).normalize();
+    const texel = (this.shadowExtent * 2) / (this.sun.shadow.mapSize.x || 2048);
+    const sx = Math.round(this.carPos.dot(this._shR) / texel) * texel;
+    const sy = Math.round(this.carPos.dot(this._shU) / texel) * texel;
+    const sz = this.carPos.dot(this.sunDir);
+    this._shT.copy(this._shR).multiplyScalar(sx).addScaledVector(this._shU, sy).addScaledVector(this.sunDir, sz);
+    this.sun.position.copy(this._shT).addScaledVector(this.sunDir, 110);
+    this.sun.target.position.copy(this._shT);
     this.sun.target.updateMatrixWorld();
 
     // Sky dome stays centred on the camera
@@ -1041,6 +1104,7 @@ export class DriveSession {
       vel: { x: v.x, y: v.y, z: v.z },
       angvel: { x: a.x, y: a.y, z: a.z },
       physicsMs: this.physicsMs,
+      fx: this.carFx ? this.carFx.stats() : { smoke: 0, sparks: 0, skidQuads: 0 },
       time: {
         hours: this.timeHours,
         cycle: this.timeCycle,

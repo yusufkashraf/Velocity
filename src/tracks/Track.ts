@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makeAsphaltTexture } from '../fx/Textures';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { SURFACES, type SurfaceDef } from '../engine/Surface';
 import { getCircuitDef, type TrackDef } from './circuits';
@@ -328,23 +329,7 @@ export class Track {
     const N = this.sampleCount;
 
     // ---- Textures ----
-    const asphaltTex = makeTexture(256, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#c8c8c8';
-      ctx.fillRect(0, 0, w, h);
-      const rng = mulberry32(7);
-      for (let i = 0; i < 5200; i++) {
-        const g = 150 + Math.floor(rng() * 90);
-        ctx.fillStyle = `rgba(${g},${g},${g},${0.25 + rng() * 0.4})`;
-        const s = 1 + rng() * 1.8;
-        ctx.fillRect(rng() * w, rng() * h, s, s);
-      }
-      for (let i = 0; i < 26; i++) {
-        ctx.fillStyle = `rgba(40,40,40,${0.05 + rng() * 0.08})`;
-        ctx.beginPath();
-        ctx.ellipse(rng() * w, rng() * h, 12 + rng() * 34, 8 + rng() * 22, rng() * 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    });
+    const asphaltTex = makeAsphaltTexture();
     const kerbTex = makeTexture(128, 16, (ctx, w, h) => {
       ctx.fillStyle = '#' + pal.kerbA.toString(16).padStart(6, '0');
       ctx.fillRect(0, 0, w / 2, h);
