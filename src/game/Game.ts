@@ -70,6 +70,7 @@ export class Game {
     this.drive.init(cfg, this.modelOptions(custom), custom.setup, this.store.state.circuitId);
     this.drive.setWeather(this.store.state.weather, true);
     this.drive.setTime(this.store.state.timeOfDay, this.store.state.timeCycle);
+    this.drive.setAudioSettings(this.store.state.audioVolume, this.store.state.audioMuted);
     // Restore the saved endless mode (the init above always starts on the saved circuit)
     if (this.store.state.playMode === 'endless') {
       this.drive.setEndless(this.store.state.endlessModeId);
@@ -101,6 +102,8 @@ export class Game {
     window.addEventListener('pointerup', this.onPointerUp);
 
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('keydown', this.onAudioGesture);
+    window.addEventListener('pointerdown', this.onAudioGesture);
     this.resize();
 
     this.loop = new FixedLoop(
@@ -120,6 +123,8 @@ export class Game {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('keydown', this.onAudioGesture);
+    window.removeEventListener('pointerdown', this.onAudioGesture);
     this.input?.dispose();
     this.garageUI?.dispose?.();
     this.drive?.dispose();
@@ -133,6 +138,7 @@ export class Game {
 
   openGarage(): void {
     if (this.mode === 'garage') return;
+    this.drive.setAudioActive(false);
     // Sync the live car setup (e.g. gearbox mode toggled with M while driving) into the saved state
     const tel = this.drive.getTelemetry();
     const live = this.store.get(tel.carId);
@@ -153,6 +159,7 @@ export class Game {
   closeGarage(): void {
     if (this.mode === 'drive') return;
     this.mode = 'drive';
+    this.drive.setAudioActive(true);
     this.garageRoot.classList.add('hidden');
     this.hudRoot.classList.remove('hud-hidden');
     const cfg = getCarConfig(this.store.state.selectedCarId);
@@ -327,6 +334,11 @@ export class Game {
     this.dragging = false;
   };
 
+  /** First key press / click unlocks Web Audio (browser autoplay policy). */
+  private onAudioGesture = (): void => {
+    if (this.mode === 'drive') void this.drive.resumeAudio();
+  };
+
   private resize(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -398,6 +410,7 @@ export class Game {
   getTelemetry() {
     return {
       ...this.drive.getTelemetry(),
+      audio: this.drive.getAudioState(),
       mode: this.mode,
       garage: this.getGarageState(),
     };

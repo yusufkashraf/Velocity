@@ -24,6 +24,7 @@ import {
 } from '../systems/Weather';
 import { WeatherFx } from '../fx/WeatherFx';
 import { Effects, type WheelFx } from '../fx/Effects';
+import { GameAudio } from '../systems/Audio';
 import { CYCLE_HOURS_PER_SECOND, sunAt } from '../systems/TimeOfDay';
 
 export const FIXED_DT = 1 / 120;
@@ -160,6 +161,9 @@ export class DriveSession {
   // ---- Weather ----
   private fx!: WeatherFx;
   private carFx!: Effects;
+  private audio!: GameAudio;
+  private lastThrottle = 0;
+  private impactAcc = 0;
   private wallCooldown = 0;
   private shadowExtent = 55;
   private readonly _shR = new THREE.Vector3();
@@ -284,6 +288,7 @@ export class DriveSession {
     this.scene.add(this.fx.group);
     this.carFx = new Effects();
     this.scene.add(this.carFx.group);
+    this.audio = new GameAudio();
 
     this.hemi = new THREE.HemisphereLight(0xaecbff, 0x51603f, 0.85);
     this.scene.add(this.hemi);
@@ -697,6 +702,7 @@ export class DriveSession {
     this.model?.dispose();
     this.fx?.dispose();
     this.carFx?.dispose();
+    this.audio?.dispose();
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;
     this.world?.free();
@@ -711,6 +717,7 @@ export class DriveSession {
   }
 
   private placeCarAt(idx: number, isInitial: boolean): void {
+    this.impactAcc = 0;
     const pose = this.track.poseAt(idx, this.cfg.cogHeight);
     this.carPos.set(pose.x, pose.y, pose.z);
     this.carQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), pose.yaw);
@@ -738,6 +745,7 @@ export class DriveSession {
 
   /** Put the car at rest on the centreline of the endless road at sample `idx`. */
   private placeEndlessAt(idx: number): void {
+    this.impactAcc = 0;
     const road = this.road;
     if (!road || !this.car) return;
     const pose = road.poseAt(idx, this.cfg.cogHeight, 0);
@@ -779,9 +787,20 @@ export class DriveSession {
     this.throttleHeld = input.throttle > 0.1;
 
     const t0 = performance.now();
+    this.lastThrottle = carInput.throttle;
+    const vBefore = this.car.speedAbs;
     this.car.step(dt, carInput, this.world, this.surfaceOfBound);
     this.world.step();
     this.checkWallContact(dt);
+    // Hard impacts: the solver spreads a wall hit over a few fixed steps, so accumulate the
+    // sudden speed loss over a short window (normal braking loses only ~0.09 m/s per step).
+    const dv = vBefore - this.car.speedAbs;
+    if (dv > 0.15) this.impactAcc += dv;
+    this.impactAcc *= 0.9;
+    if (this.impactAcc > 2.5) {
+      this.audio.impact(Math.min(1, this.impactAcc / 22));
+      this.impactAcc = 0;
+    }
     this.car.saveSnapshot();
     this.physicsMs += (performance.now() - t0 - this.physicsMs) * 0.05;
 
@@ -883,6 +902,27 @@ export class DriveSession {
     const speedKmh = this.car.speedAbs * 3.6;
     this.model.update(alpha, this.car, braking, speedKmh);
     this.carFx.update(frameDt, this.car.wheels as unknown as WheelFx[], Math.abs(this.car.speed), braking);
+
+    // Audio: engine, tyre squeal, wind, ambient bed, gear shifts and impacts
+    {
+      let slip = 0;
+      for (const w of this.car.wheels) {
+        slip = Math.max(slip, Math.abs(w.slipAngle) * 1.25, Math.abs(w.slipRatio) * 0.75);
+      }
+      const theme = this.road ? this.road.id : this.track.def.theme;
+      this.audio.setTheme(theme);
+      this.audio.update(frameDt, {
+        rpm: this.car.drivetrain.rpm,
+        redline: this.cfg.engine.redlineRpm,
+        throttle: this.lastThrottle,
+        speed: this.car.speed,
+        slip,
+        gear: this.car.drivetrain.gear,
+        shifting: this.car.drivetrain.shiftTimer > 0,
+        surface: this.car.wheels[0].surface.id,
+        theme,
+      });
+    }
 
     const camera = this.chase.camera;
     const mode = this.cameraMode;
@@ -1020,6 +1060,26 @@ export class DriveSession {
       }
     }
     return best;
+  }
+
+  /** Create/resume the Web Audio context. Call from a user gesture (key press, click). */
+  resumeAudio(): Promise<string> {
+    return this.audio.resumeAudio();
+  }
+
+  /** Mute all game audio while the garage (or another screen) is shown. */
+  setAudioActive(on: boolean): void {
+    this.audio.setActive(on);
+  }
+
+  /** Master volume (0..1) and mute switch, saved in the garage store. */
+  setAudioSettings(volume: number, muted: boolean): void {
+    this.audio.setVolume(volume);
+    this.audio.setMuted(muted);
+  }
+
+  getAudioState() {
+    return this.audio.getState();
   }
 
   isShifting(): boolean {
