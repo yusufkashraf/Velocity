@@ -28,6 +28,7 @@ import { GameAudio } from '../systems/Audio';
 import { panelForBodyLocal, VehicleCondition, type HitInfo, type HitResult, type PanelId } from '../systems/Damage';
 import { DebrisSystem, type DetachedPartSpec } from '../systems/Debris';
 import { GRAPHICS_DEFS, type GraphicsDef, type MirrorQuality } from '../systems/Graphics';
+import { Profiler } from '../systems/Profiler';
 import { Mirrors } from '../fx/Mirrors';
 import { PostFx } from '../fx/PostFx';
 import { WindscreenFx } from '../fx/WindscreenFx';
@@ -345,6 +346,16 @@ export class DriveSession {
     totalMs: 0,
   };
 
+  /** Phase 14 profiler: per-system timings and draw-call attribution (off unless enabled). */
+  readonly prof = new Profiler();
+  /** Add elapsed time to a profiler phase; returns the new mark. No cost when profiling is off. */
+  private lapProf(name: string, since: number): number {
+    if (!this.prof.enabled) return since;
+    const n = performance.now();
+    this.prof.add(name, n - since);
+    return n;
+  }
+
   private cfg!: CarConfig;
   private cameraFov = 58;
   // ---- Feel: rumble + camera shake inputs ----
@@ -429,6 +440,7 @@ export class DriveSession {
     this.ghost = new GhostCar(this.scene);
     this.gradeEl = document.getElementById('grade');
     this.renderer.info.autoReset = false;
+    this.prof.attach(this.renderer);
 
     this.hemi = new THREE.HemisphereLight(0xaecbff, 0x51603f, 0.85);
     this.scene.add(this.hemi);
@@ -991,6 +1003,7 @@ export class DriveSession {
       models: true,
       seed: opts.seed,
     });
+    this.race.prof = this.prof;
     this.afterGridPlacement(this.race);
   }
 
@@ -1326,6 +1339,7 @@ export class DriveSession {
     this.throttleHeld = input.throttle > 0.1;
 
     const t0 = performance.now();
+    let tProf = this.prof.enabled ? t0 : 0;
     const vBefore = this.car.speedAbs;
     {
       const lv0 = this.car.body.linvel();
@@ -1337,10 +1351,13 @@ export class DriveSession {
       const applied = this.race.step(dt, carInput);
       this.lastThrottle = applied.throttle;
       this.throttleHeld = applied.throttle > 0.1;
+      tProf = this.lapProf('fixed.raceStep', tProf);
     } else {
       this.lastThrottle = carInput.throttle;
       this.car.step(dt, carInput, this.world, this.surfaceOfBound);
+      tProf = this.lapProf('physics.playerStep', tProf);
       this.world.step();
+      tProf = this.lapProf('physics.worldStep', tProf);
     }
     this.checkWallContact(dt);
     // Hard impacts: the solver spreads a wall hit over a few fixed steps, so accumulate the
@@ -1384,15 +1401,18 @@ export class DriveSession {
     }
     this.car.saveSnapshot();
     this.physicsMs += (performance.now() - t0 - this.physicsMs) * 0.05;
+    tProf = this.lapProf('physics.other', tProf);
 
     this.simTime += dt;
     if (this.timeCycle) this.timeHours = (this.timeHours + dt * CYCLE_HOURS_PER_SECOND) % 24;
     this.updateWeather(dt);
+    tProf = this.lapProf('weather.update', tProf);
 
     const t = this.car.body.translation();
     if (this.road) {
       this.updateEndless(dt, t.x, t.y, t.z);
       this.updateRumble(dt, null);
+      this.lapProf('track.update', tProf);
       return;
     }
     const idx = this.track.nearestSample(t.x, t.z, this.sampleIdx);
@@ -1417,6 +1437,7 @@ export class DriveSession {
       this.timer.update(dt, idx, this.lateral);
       this.updateLapTools(dt);
     }
+    this.lapProf('track.update', tProf);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1746,6 +1767,7 @@ export class DriveSession {
   }
 
   render(alpha: number, frameDt: number): void {
+    let tR = this.prof.enabled ? performance.now() : 0;
     const braking = this.car.brakePedal > 0.1 || this.car.handbrakeOn;
     this.car.interpolatePose(alpha, this.carPos, this.carQuat);
     const speedKmh = this.car.speedAbs * 3.6;
@@ -1757,8 +1779,11 @@ export class DriveSession {
         o.model.update(alpha, o.car, ob, o.car.speedAbs * 3.6);
       }
     }
+    tR = this.lapProf('render.carModels', tR);
     this.debris.update(frameDt);
+    tR = this.lapProf('render.debris', tR);
     this.carFx.update(frameDt, this.car.wheels as unknown as WheelFx[], Math.abs(this.car.speed), braking);
+    tR = this.lapProf('render.fx', tR);
 
     // Audio: engine, tyre squeal, wind, ambient bed, gear shifts and impacts
     {
@@ -1783,6 +1808,7 @@ export class DriveSession {
       });
     }
 
+    tR = this.lapProf('render.audio', tR);
     const camera = this.chase.camera;
     const mode = this.cameraMode;
     const fog = this.scene.fog as THREE.Fog;
@@ -1798,6 +1824,7 @@ export class DriveSession {
       fog.near = this.fogNearNow * Math.min(1, fg);
       fog.far = this.fogFarNow * fg;
     }
+    tR = this.lapProf('render.look', tR);
 
     if (mode <= 1) {
       const endActive = this.road !== null;
@@ -1850,6 +1877,7 @@ export class DriveSession {
       }
     }
 
+    tR = this.lapProf('render.camera', tR);
     // Headlights follow the body (beams + soft light cones)
     {
       const cog = this.cfg.cogHeight;
@@ -1893,9 +1921,11 @@ export class DriveSession {
     // Sky dome stays centred on the camera
     this.skyPos.copy(camera.position);
     this.sky.position.copy(this.skyPos);
+    tR = this.lapProf('render.sunSky', tR);
 
     // Weather particles around the camera
     this.fx.update(frameDt, camera, this.carPos, this.wx);
+    tR = this.lapProf('render.weatherFx', tR);
 
     // Cockpit fill light
     if (mode === 2) {
@@ -1926,6 +1956,7 @@ export class DriveSession {
       );
       this.updateGrade();
     }
+    tR = this.lapProf('render.env', tR);
 
     // ---- Ghost replay (visual only; hidden during the mirror pass) ----
     {
@@ -1935,6 +1966,7 @@ export class DriveSession {
       this.ghostBaseVisible = this.ghost.update(gt, allowed);
       if (allowed && !this.ghostBaseVisible && this.ghost.visible) this.ghost.setVisible(false);
     }
+    tR = this.lapProf('render.ghost', tR);
 
     // ---- Render pipeline with frame statistics ----
     const info = this.renderer.info;
@@ -1989,6 +2021,7 @@ export class DriveSession {
       } else {
         this.mirrors.render(this.renderer, 'off', this.carPos, this.carQuat, [0, 0, 0], 0, this.cfg.width, { before() {}, after() {} });
       }
+      tR = this.lapProf('render.mirrors', tR);
       const c1 = info.render.calls;
       const t1 = info.render.triangles;
       const bloomOn = this.gfxDef.bloom > 0;
@@ -1998,12 +2031,16 @@ export class DriveSession {
         this.postFx.resize(this.renderer.domElement.width, this.renderer.domElement.height);
         this.postFx.beginScene(this.renderer);
         this.renderer.render(this.scene, camera);
+        tR = this.lapProf('render.sceneSubmit', tR);
         this.postFx.composite(this.renderer, { bloomOn, bloom: this.gfxDef.bloom, glassOn, aspect });
+        tR = this.lapProf('render.post', tR);
       } else {
         this.renderer.render(this.scene, camera);
+        tR = this.lapProf('render.sceneSubmit', tR);
         this.postFx.markIdle();
       }
       if (cockpit) this.windscreen.renderOverlay(this.renderer, cockpit);
+      tR = this.lapProf('render.overlay', tR);
       perf.mainCalls = info.render.calls - c1;
       perf.mainTris = info.render.triangles - t1;
       perf.renderCalls = info.render.calls;
@@ -2087,6 +2124,29 @@ export class DriveSession {
     this.gradeKey = key;
     el.style.display = 'block';
     el.style.background = `linear-gradient(180deg, rgba(${cr},${cg},${cb},${al}) 0%, rgba(${cr},${cg},${cb},${(Number(al) * 0.35).toFixed(3)}) 100%)`;
+  }
+
+  /** Register scene roots for profiler draw-call attribution (scenery, cars, fx, mirrors ...). */
+  setProfilerRoots(): void {
+    const entries: Array<{ root: THREE.Object3D; name: string }> = [];
+    const add = (root: THREE.Object3D | null | undefined, name: string) => {
+      if (root) entries.push({ root, name });
+    };
+    add(this.track?.group, 'scenery');
+    add(this.road?.group, 'scenery');
+    add(this.fx?.group, 'weatherFx');
+    add(this.carFx?.group, 'effects');
+    add(this.roadFx?.group, 'roadFx');
+    add(this.ambient?.group, 'ambient');
+    add(this.debris?.group, 'debris');
+    add(this.mirrors?.group, 'mirrors');
+    add(this.sky, 'sky');
+    add((this.ghost as unknown as { group?: THREE.Object3D; mesh?: THREE.Object3D }).group ?? null, 'ghost');
+    if (this.model) for (const r of this.model.profilingRoots()) add(r, 'car.player');
+    if (this.race) {
+      for (const o of this.race.opponents) for (const r of o.model.profilingRoots()) add(r, 'car.ai');
+    }
+    this.prof.setRoots(entries);
   }
 
   /** Live state of all environment systems, for telemetry and the cost tests. */

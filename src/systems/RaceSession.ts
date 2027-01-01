@@ -340,6 +340,8 @@ export class RaceDirector {
   private readonly N: number;
   private readonly L: number;
   private readonly sp: number;
+  /** Optional profiler hook (Phase 14 profiling mode); null = no timing overhead. */
+  prof: { add(name: string, ms: number): void } | null = null;
 
   constructor(opts: DirectorOptions) {
     this.track = opts.track;
@@ -461,13 +463,23 @@ export class RaceDirector {
       eff = playerInput;
     }
 
+    const P = this.prof;
+    let tP = P ? performance.now() : 0;
     this.playerCar.step(dt, eff, this.world, this.surfaceOf);
+    if (P) {
+      const n = performance.now();
+      P.add('physics.playerStep', n - tP);
+      tP = n;
+    }
 
     // AI cars
     const grip = this.gripNow();
+    let aiControlMs = 0;
+    let aiStepMs = 0;
     for (let k = 0; k < this.opponents.length; k++) {
       const o = this.opponents[k];
       let input: CarInput;
+      let tc = P ? performance.now() : 0;
       if (this.state === 'finished') {
         input = { throttle: 0, brake: 0.4, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, toggleAuto: false };
       } else if (this.state === 'countdown') {
@@ -486,10 +498,21 @@ export class RaceDirector {
       o.car.weather.offGrip = pw.offGrip;
       o.car.weather.snowGrip = pw.snowGrip;
       o.car.weather.rollingAdd = pw.rollingAdd;
+      if (P) {
+        const n = performance.now();
+        aiControlMs += n - tc;
+        tc = n;
+      }
       o.car.step(dt, input, this.world, this.surfaceOf);
+      if (P) aiStepMs += performance.now() - tc;
       others.push(input);
     }
     this.lastAiInputs = others;
+    if (P) {
+      P.add('ai.control', aiControlMs);
+      P.add('physics.aiStep', aiStepMs);
+      tP = performance.now();
+    }
 
     // Remember the pre-collision velocity of every AI car for impact detection
     let aiDamageOn = false;
@@ -503,8 +526,18 @@ export class RaceDirector {
         o.prevSpeed = Math.hypot(lv.x, lv.y, lv.z);
       }
     }
+    if (P) {
+      const n = performance.now();
+      P.add('ai.other', n - tP);
+      tP = n;
+    }
 
     this.world.step();
+    if (P) {
+      const n = performance.now();
+      P.add('physics.worldStep', n - tP);
+      tP = n;
+    }
 
     // AI visual damage: a sudden speed loss (wall / car contact) is an impact on the body box
     if (aiDamageOn) {
@@ -529,8 +562,14 @@ export class RaceDirector {
         o.driver.afterReset(idx);
       }
     }
+    if (P) {
+      const n = performance.now();
+      P.add('ai.damage', n - tP);
+      tP = n;
+    }
 
     this.postStep(dt);
+    if (P) P.add('race.postStep', performance.now() - tP);
     return eff;
   }
 

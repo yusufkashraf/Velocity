@@ -40,6 +40,7 @@ import {
   saveChampionship,
   newChampionship,
   awardPoints,
+  defaultGrid,
   AI_DRIVERS,
   PLAYER_ID,
   PLAYER_NAME,
@@ -50,6 +51,20 @@ import {
 import { DIFFICULTY_ORDER, type DifficultyId } from '../systems/AiDriver';
 
 export { isEndlessId };
+
+/** Options for the built-in profiling scene (Phase 14). */
+export interface ProfileOptions {
+  circuit?: string;
+  preset?: GraphicsPreset;
+  /** 1 = solo, 2 = two-car race (player + 1 AI), 6 = six-car race */
+  cars?: number;
+  frames?: number;
+  warmup?: number;
+  weather?: WeatherId;
+  time?: number;
+  camera?: number;
+  seed?: number;
+}
 
 /**
  * Application orchestrator: owns the renderer, input, loop, HUD and the two scenes
@@ -96,11 +111,25 @@ export class Game {
   private lastPointerX = 0;
   private lastDevice = '';
   private readonly onResize = () => this.resize();
+  // ---- Phase 14: profiling mode and boot / load metrics ----
+  private readonly bootT0 = performance.now();
+  private bootMarks: Array<{ name: string; t: number }> = [];
+  private profFrameT0 = 0;
+  private profOverlayTimer = 0;
+  private lastDriveLoadMs = 0;
+  private lastSceneBuildMs = 0;
+  private launchT0 = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {}
 
+  private bootMark(name: string): void {
+    this.bootMarks.push({ name, t: +(performance.now() - this.bootT0).toFixed(1) });
+  }
+
   async init(): Promise<void> {
+    this.bootMark('init start');
     await RAPIER.init();
+    this.bootMark('rapier');
 
     // ---- Renderer ----
     this.renderer = new THREE.WebGLRenderer({
@@ -122,6 +151,7 @@ export class Game {
     if (teleCanvas) this.telemetryOverlay = new TelemetryOverlay(teleCanvas);
     if (mapCanvas) this.minimap = new Minimap(mapCanvas);
     this.mapPanel = document.getElementById('map-panel');
+    this.bootMark('renderer + input');
     this.store = new GarageStore();
     this.garageRoot = document.getElementById('garage')!;
     this.hudRoot = document.getElementById('hud')!;
@@ -138,6 +168,7 @@ export class Game {
     this.drive.setAudioSettings(this.store.state.audioVolume, this.store.state.audioMuted);
     this.applyGraphics();
     this.applyFeelSettings();
+    this.bootMark('drive scene');
     // Restore the saved endless mode (the init above always starts on the saved circuit)
     if (this.store.state.playMode === 'endless') {
       this.drive.setEndless(this.store.state.endlessModeId);
@@ -145,6 +176,7 @@ export class Game {
 
     // ---- Garage scene + UI ----
     this.garage = new GarageScene(this.renderer);
+    this.bootMark('garage scene');
     const handlers: GarageUIHandlers = {
       selectCar: (id) => this.selectCar(id),
       setPaint: (c) => this.setPaint(c),
@@ -194,8 +226,25 @@ export class Game {
       FIXED_DT,
       (dt) => this.fixedUpdate(dt),
       (alpha, frameDt) => this.render(alpha, frameDt),
+      10,
+      () => {
+        const p = this.drive?.prof;
+        if (p?.enabled) {
+          p.beginFrame();
+          this.profFrameT0 = performance.now();
+        }
+      },
+      (frameDt) => {
+        const p = this.drive?.prof;
+        if (p?.enabled) {
+          p.add('frame.total', performance.now() - this.profFrameT0);
+          p.endFrame();
+          this.updateProfileOverlay(frameDt);
+        }
+      },
     );
     this.toMenu();
+    this.bootMark('menu ready');
   }
 
   start(): void {
@@ -279,11 +328,13 @@ export class Game {
       this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
       this.drive.cameraMode = 0;
     } else {
+      const tLoad = performance.now();
       this.drive.setCircuit(s.circuitId);
       this.drive.setWeather(s.weather, true);
       this.drive.setTime(s.timeOfDay, s.timeCycle);
       this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
       this.drive.cameraMode = 0;
+      this.lastSceneBuildMs = +(performance.now() - tLoad).toFixed(1);
       this.startDrive();
     }
   }
@@ -359,6 +410,7 @@ export class Game {
   private launchDrive(): void {
     if (this.busy) return;
     this.busy = true;
+    this.launchT0 = performance.now();
     const s = this.store.state;
     const what =
       s.playMode === 'endless'
@@ -381,6 +433,7 @@ export class Game {
       this.drive.setAudioActive(true);
       this.input.clearPresses();
       this.loadDriveScene();
+      this.lastDriveLoadMs = +(performance.now() - this.launchT0).toFixed(1);
     };
     if (this.loadDelayMs <= 0) go();
     else this.loadTimer = window.setTimeout(go, this.loadDelayMs);
@@ -1403,6 +1456,7 @@ export class Game {
 
   private fixedUpdate(dt: number): void {
     this.input.poll(dt);
+    if (this.input.consumePress('F3')) this.toggleProfiler();
     if (this.input.device !== this.lastDevice) {
       this.lastDevice = this.input.device;
       document.body.dataset.device = this.lastDevice;
@@ -1459,7 +1513,14 @@ export class Game {
   private renderDrive(alpha: number, frameDt: number): void {
     {
       this.drive.render(alpha, frameDt);
+      const prof = this.drive.prof;
+      let tProf = prof.enabled ? performance.now() : 0;
       const t = this.drive.getTelemetry();
+      if (prof.enabled) {
+        const n = performance.now();
+        prof.add('ui.telemetrySnapshot', n - tProf);
+        tProf = n;
+      }
       const rt = t.race;
       if (rt) {
         if (rt.qualifying && rt.state === 'finished' && !this.qualifyingDone) {
@@ -1537,6 +1598,11 @@ export class Game {
         raceHud,
       );
       this.hudMs = this.hudMs * 0.95 + (performance.now() - hudT0) * 0.05;
+      if (prof.enabled) {
+        const n = performance.now();
+        prof.add('ui.hud', n - tProf);
+        tProf = n;
+      }
       // Telemetry overlay (canvas 2D): only drawn while its switch is on and the run is visible
       if (this.telemetryOverlay) {
         const on = this.store.state.accessibility.telemetry && !this.resultsShown;
@@ -1556,6 +1622,11 @@ export class Game {
           this.telemetryMs = 0;
         }
       }
+      if (prof.enabled) {
+        const n = performance.now();
+        prof.add('ui.telemetryOverlay', n - tProf);
+        tProf = n;
+      }
       if (this.minimap) {
         const mapData = t.playMode === 'circuit' ? this.drive.minimapData() : null;
         const mapT0 = performance.now();
@@ -1563,6 +1634,7 @@ export class Game {
         this.mapMs = this.mapMs * 0.95 + (performance.now() - mapT0) * 0.05;
         this.mapPanel?.classList.toggle('hidden', !mapData);
       }
+      if (prof.enabled) prof.add('ui.minimap', performance.now() - tProf);
     }
   }
 
@@ -1607,6 +1679,162 @@ export class Game {
   // ---------------------------------------------------------------------------------------------
   // Test / debug API
   // ---------------------------------------------------------------------------------------------
+
+  // ---------------------------------------------------------------------------------------------
+  // Phase 14: profiling mode (F3 overlay + profileScene) and load metrics
+  // ---------------------------------------------------------------------------------------------
+
+  /** Toggle the live profiler overlay (also bound to F3). */
+  toggleProfiler(): void {
+    const p = this.drive?.prof;
+    if (!p) return;
+    const el = document.getElementById('profile-overlay');
+    if (p.enabled) {
+      p.stop();
+      el?.classList.add('hidden');
+    } else {
+      p.start(this.renderer);
+      this.profOverlayTimer = 1;
+      el?.classList.remove('hidden');
+    }
+  }
+
+  /** Refresh the live profiler overlay every 0.3 s (fresh rolling window). */
+  private updateProfileOverlay(frameDt: number): void {
+    const el = document.getElementById('profile-overlay');
+    if (!el) return;
+    this.profOverlayTimer += frameDt;
+    if (this.profOverlayTimer < 0.3) return;
+    this.profOverlayTimer = 0;
+    const p = this.drive.prof;
+    const snap = p.snapshot();
+    const lines: string[] = [];
+    const total = snap.phases['frame.total']?.avgMs ?? 0;
+    lines.push(`PROFILER ${snap.frames} frames · frame ${total.toFixed(2)} ms · draws ${Math.round(snap.counters.drawCalls)} · tris ${snap.counters.triangles}`);
+    lines.push(`material switches ${snap.counters.materialSwitches} · shader binds ${snap.counters.programSwitches} · texture binds ${snap.counters.textureBinds} · shadow ${snap.counters.shadowDraws} draws / ${snap.counters.shadowMs} ms`);
+    const cats = Object.entries(snap.categories)
+      .sort((a, b) => b[1].draws - a[1].draws)
+      .map(([k, v]) => `${k} ${v.draws}/${Math.round(v.tris / 1000)}k/${v.materialSwitches}`)
+      .join('  ');
+    lines.push(`category draws/tris/mat: ${cats}`);
+    const phases = Object.entries(snap.phases).sort((a, b) => b[1].avgMs - a[1].avgMs);
+    for (const [k, v] of phases) lines.push(`${k.padEnd(24)} ${v.avgMs.toFixed(2)} ms`);
+    el.textContent = lines.join('\n');
+    p.reset();
+  }
+
+  /**
+   * Built-in profiling run: builds a fixed scene (Coast or Forest, a graphics preset, a solo car,
+   * a two-car race or the six-car race) and runs frames synchronously (2 physics steps per rendered
+   * frame at 60 fps, like the benchmark), returning the averaged per-system breakdown. Leaves the
+   * scene built and the loop stopped; call toMenu() or startPractice() afterwards.
+   */
+  profileScene(opts: ProfileOptions = {}) {
+    const frames = Math.max(5, Math.round(opts.frames ?? 36));
+    const warmup = Math.max(1, Math.round(opts.warmup ?? 10));
+    const preset = opts.preset && isGraphicsPreset(opts.preset) ? opts.preset : 'high';
+    const circuit = opts.circuit ?? 'coast';
+    const cars = Math.max(1, Math.min(6, Math.round(opts.cars ?? 1)));
+    this.loop.stop();
+    this.busy = false;
+    this.mode = 'drive';
+    this.resultsShown = false;
+    this.hideLoading();
+    this.hideResults();
+    this.menuUI.hideMenu();
+    this.menuUI.hidePause();
+    document.body.classList.remove('in-menu');
+    this.garageRoot.classList.add('hidden');
+    this.hudRoot.classList.remove('hud-hidden');
+    // Renderer state exactly as applyGraphics() sets it for this preset (saved settings untouched)
+    const def = graphicsDef(preset);
+    this.renderer.setPixelRatio(Math.min(3, Math.min(window.devicePixelRatio || 1, def.pixelRatio)));
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.drive.setGraphics(preset);
+    const v = document.querySelector<HTMLElement>('.vignette');
+    if (v) v.style.opacity = String(def.vignette);
+    // Fixed scene
+    this.drive.clearRace();
+    this.drive.setCircuit(circuit);
+    this.drive.setWeather(opts.weather ?? 'clear', true);
+    this.drive.setTime(opts.time ?? 11, false);
+    const cfg = getCarConfig(this.store.state.selectedCarId);
+    const custom = this.store.get(cfg.id);
+    this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
+    this.drive.cameraMode = (opts.camera ?? 0) as typeof this.drive.cameraMode;
+    this.drive.setGhostMode('off');
+    this.drive.setTelemetryEnabled(false);
+    this.telemetryOverlay?.setVisible(false);
+    if (cars > 1) {
+      const full = defaultGrid(cfg.id);
+      const grid = [...full.slice(0, cars - 1), full[full.length - 1]];
+      this.drive.startRace({ mode: 'single', laps: 5, difficulty: 'normal', grid, seed: opts.seed ?? 4242 });
+    }
+    this.drive.setProfilerRoots();
+    const pilot = new Autopilot(this.drive.benchTrack, cfg, { latAccel: 8.6, brakeDecel: 7.5 });
+    const settle = cars > 1 ? 820 : 120;
+    for (let i = 0; i < settle; i++) this.drive.benchAutoStep(pilot);
+    this.drive.setProfilerRoots();
+    const prof = this.drive.prof;
+    const frameOnce = () => {
+      this.drive.benchAutoStep(pilot);
+      this.drive.benchAutoStep(pilot);
+      this.render(0.5, 1 / 60);
+    };
+    for (let i = 0; i < warmup; i++) frameOnce();
+    prof.start(this.renderer);
+    for (let i = 0; i < frames; i++) {
+      prof.beginFrame();
+      const t0 = performance.now();
+      frameOnce();
+      prof.add('frame.total', performance.now() - t0);
+      prof.endFrame();
+    }
+    prof.stop();
+    const snapshot = prof.snapshot();
+    return {
+      scene: { circuit, preset, cars, frames, warmup, weather: opts.weather ?? 'clear', time: opts.time ?? 11, camera: opts.camera ?? 0 },
+      ...snapshot,
+    };
+  }
+
+  /** Per-system profile snapshot (empty until the profiler has run) plus boot / load numbers. */
+  getProfile() {
+    const p = this.drive?.prof;
+    return {
+      profile: p && p.frameCount > 0 ? p.snapshot() : null,
+      load: this.getLoadProfile(),
+    };
+  }
+
+  /** Boot phases, last drive load time, renderer memory, scene size and JS heap. */
+  getLoadProfile() {
+    const info = this.renderer?.info;
+    const perf = (performance as unknown as { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } }).memory;
+    let meshes = 0;
+    let instanced = 0;
+    let casters = 0;
+    this.drive?.scene.traverse((o) => {
+      const m = o as THREE.Mesh & { isInstancedMesh?: boolean };
+      if (m.isMesh) {
+        meshes++;
+        if (m.isInstancedMesh) instanced++;
+        if (m.castShadow) casters++;
+      }
+    });
+    const ready = this.bootMarks.length ? this.bootMarks[this.bootMarks.length - 1].t : 0;
+    return {
+      bootMs: ready,
+      bootMarks: this.bootMarks.map((m) => ({ name: m.name, t: m.t })),
+      lastDriveLoadMs: this.lastDriveLoadMs,
+      sceneBuildMs: this.lastSceneBuildMs,
+      heapMb: perf ? +(perf.usedJSHeapSize / (1024 * 1024)).toFixed(2) : 0,
+      heapTotalMb: perf ? +(perf.totalJSHeapSize / (1024 * 1024)).toFixed(2) : 0,
+      renderer: { programs: info?.programs?.length ?? 0, geometries: info?.memory.geometries ?? 0, textures: info?.memory.textures ?? 0 },
+      scene: { meshes, instanced, casters },
+      profiler: this.drive?.prof.enabled ?? false,
+    };
+  }
 
   /** Telemetry snapshot for the HUD, debugging and automated tests. */
   getTelemetry() {

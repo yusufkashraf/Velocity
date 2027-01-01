@@ -1024,6 +1024,14 @@ export class CarModel {
   }
 
   /** Sync the 3D model with the interpolated physics state. */
+  /** All scene roots that belong to this car (profiler category attribution). */
+  profilingRoots(): THREE.Object3D[] {
+    const roots: THREE.Object3D[] = [this.bodyGroup];
+    for (const wp of this.wheelParts) roots.push(wp.steer);
+    if (this.shadowMesh) roots.push(this.shadowMesh);
+    return roots;
+  }
+
   update(alpha: number, car: Car, braking: boolean, speedKmh: number): void {
     car.interpolatePose(alpha, this._pos, this._wheelQ);
     this.bodyGroup.position.copy(this._pos);

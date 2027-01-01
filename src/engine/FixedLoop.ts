@@ -14,6 +14,9 @@ export class FixedLoop {
     private readonly fixedUpdate: (dt: number) => void,
     private readonly render: (alpha: number, frameDt: number) => void,
     private readonly maxSubSteps = 10,
+    /** Optional frame hooks (used by the profiler to bracket one whole frame) */
+    private readonly frameStart?: () => void,
+    private readonly frameEnd?: (frameDt: number) => void,
   ) {}
 
   start(): void {
@@ -27,6 +30,7 @@ export class FixedLoop {
       this.last = now;
       if (frameDt > 0.1) frameDt = 0.1; // clamp after tab switches / hitches
       this.accumulator += frameDt;
+      this.frameStart?.();
 
       let steps = 0;
       while (this.accumulator >= this.fixedDt && steps < this.maxSubSteps) {
@@ -40,6 +44,7 @@ export class FixedLoop {
       }
       const alpha = this.accumulator / this.fixedDt;
       this.render(alpha, frameDt);
+      this.frameEnd?.(frameDt);
     };
     this.rafId = requestAnimationFrame(tick);
   }
