@@ -51,6 +51,14 @@ body {
   background: radial-gradient(ellipse at center, transparent 58%, rgba(0, 0, 0, 0.38) 100%);
 }
 
+/* Colour grade by time of day and weather (set from DriveSession) */
+#grade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: none;
+}
+
 .mono {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;

@@ -485,6 +485,8 @@ export class Game {
       hudScale: s.accessibility.hudScale,
       highContrast: s.accessibility.highContrast,
       reduceMotion: s.accessibility.reduceMotion,
+      mirrors: s.accessibility.mirrorQuality,
+      ambientLife: s.accessibility.ambientLife,
       champRound: champ.round,
       champRounds: champMode.rounds,
       champPoints: champ.points[PLAYER_ID] ?? 0,
@@ -654,6 +656,12 @@ export class Game {
         break;
       case 'reduceMotion':
         this.setAccessibilitySettings({ reduceMotion: Boolean(value) });
+        break;
+      case 'mirrors':
+        this.setAccessibilitySettings({ mirrorQuality: String(value) === 'low' ? 'low' : String(value) === 'off' ? 'off' : 'real' });
+        break;
+      case 'ambientLife':
+        this.setAccessibilitySettings({ ambientLife: Boolean(value) });
         break;
       default:
         break;
@@ -1007,6 +1015,7 @@ export class Game {
       dynamicFov: a.dynamicFov && !reduce,
       pull: a.cameraPull && !reduce,
     });
+    this.drive.setEnvSettings({ mirrorQuality: a.mirrorQuality, ambientLife: a.ambientLife });
     this.applyUiSettings();
   }
 
@@ -1053,6 +1062,8 @@ export class Game {
     if (typeof partial.hudScale === 'number' && isFinite(partial.hudScale)) a.hudScale = Math.max(0.85, Math.min(1.25, partial.hudScale));
     if (typeof partial.highContrast === 'boolean') a.highContrast = partial.highContrast;
     if (typeof partial.reduceMotion === 'boolean') a.reduceMotion = partial.reduceMotion;
+    if (partial.mirrorQuality === 'off' || partial.mirrorQuality === 'low' || partial.mirrorQuality === 'real') a.mirrorQuality = partial.mirrorQuality;
+    if (typeof partial.ambientLife === 'boolean') a.ambientLife = partial.ambientLife;
     this.store.save();
     this.applyFeelSettings();
     this.garageUI.refresh();

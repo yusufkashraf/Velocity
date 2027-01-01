@@ -857,6 +857,190 @@ run, the AI mistake / form noise is bigger than their pace difference on the 2-l
 - Gamepad and rumble were tested with synthetic events only; no physical pad was available.
 - Key rebinding is not implemented.
 
+## Phase 10 tests (environment realism pass)
+
+All numbers were measured in the cloud test browser (Chromium, software rendering) on the Coast
+circuit with the **default preset (High)**, 1028 × 693 drawing buffer. `ms` is the CPU time to
+submit one `render()` call (average / median of 6–24 frames). In this environment WebGL work is
+queued to a software rasteriser, so `ms` is a noisy CPU-submit number (±0.3 ms). Draw calls and
+triangles are exact per-frame counters from `DriveSession.getEnvState().perf`
+(`renderer.info`, `autoReset` off, reset every frame).
+
+### What was built (the 8 items)
+
+| # | Item | What was done | Where |
+| --- | --- | --- | --- |
+| 1 | Cockpit mirrors | One rear camera (30° vertical FOV) behind the cabin looks straight back. Its target is cropped onto three mirror planes: rear-view (centre 28 % of the image) and two door mirrors (left / right 22 %). Real = 320 × 112 target, far plane 260 m, every frame; Low = 192 × 64 target, far plane 120 m, every second frame; Off = no target, no pass, no meshes. One extra scene pass gives all three mirrors (not one pass per mirror). Mirror planes use `depthTest: false`, draw last and are hidden during their own pass (so do particles, glass, road FX and ambient life). AI cars are in the scene, so cars behind show in the mirror. Effective quality = min(user setting, preset cap): Low off, Medium low, High / Ultra real. Setting: `mirrorQuality` (off / low / real), saved in `velocity.garage.v1` | `src/fx/Mirrors.ts`, `DriveSession.render` |
+| 2a | Rubbered racing line | Dark ribbon on the racing line (1,920 triangles, 1 draw call), opacity 0 → 0.46 with level = (laps / 25)^0.62. Counted on each completed valid lap, saved per circuit and per car class in `velocity.rubber.v1` (`{ circuit: { carClass: laps } }`), loaded on circuit / car change. Verified: 3 laps on Forest and 2 on Coast survive a page reload | `src/fx/RoadFx.ts`, `DriveSession.fixedUpdate` |
+| 2b | Skid marks | Existing pooled ring buffer of skid quads raised from 520 to 900; no time fade, so marks last the whole session and the pool never grows | `src/fx/Effects.ts` |
+| 2c | Puddles | 36 pooled instanced flat patches on the road (low roughness 0.04, env-map reflection). Level rises while it rains (about 20 s to full) and dries out in about 70 s after the rain. Preset cap: Low 35 %, Medium 70 %, High / Ultra 100 % | `src/fx/RoadFx.ts` |
+| 2d | Tyre spray | 260-particle pool behind the rear wheels when the car is above 9 m/s on a wet asphalt surface; particle count scaled by the preset | `src/fx/RoadFx.ts` |
+| 2e | Snow / slush edges | Two pale ribbons along the kerb edges on both sides that fade in with snowfall (opacity from snow amount) | `src/fx/RoadFx.ts` |
+| 3 | Windscreen rain | Cockpit camera only. Drop pattern is a 256 × 256 canvas texture made once (no per-frame uploads). Drops build up in rain, a wiper blade sweeps every 2.4 s while the glass is wet (removes 10 % per sweep) and at speed the wind blows water off above 70 / 110 km/h. Low off; Medium = translucent overlay drops (no refraction); High / Ultra = the scene is rendered to a target and the drops bend the view behind them (offset from the drop-mask gradient) in the composite pass | `src/fx/WindscreenFx.ts`, `src/fx/PostFx.ts` |
+| 4 | Living sky | Clouds drift (existing `cloudTime` on the sky shader). Distance haze = fog colour / near / far from weather and time of day (existing). New: procedural light shafts in the sky shader – streaky sun rays around the sun when fog scatters the light (`shaftPower` 0.44 in Fog; 0 in clear air and at night). New: colour grade overlay `#grade`, tinted warm at dusk, deep blue at night, cool grey in cloud / rain and pale in snow (alpha ≤ 0.40). Shader only, no per-frame texture uploads, grade adds no WebGL draw calls | `DriveSession.SKY_FRAG`, `DriveSession.updateGrade`, `#grade` |
+| 5 | Swaying vegetation | Foliage instanced materials (tree crowns, bushes, plus new low grass tufts – 140–180 per circuit on Coast, Alpine and Forest) are patched with `onBeforeCompile`: world-space wind gust offset weighted by height, plus a push away from the car inside 8 m, scaled by car speed. Shared uniforms, 0 extra draw calls | `Track.setupSway`, `Track.scatterGrass` |
+| 6 | Trackside detail | Braking boards “100” / “50” before every corner (curvature > 0.008) on top of the barrier; 4 blue distance markers (50 / 100 / 150 / 200 m before the start line); 6 marshal posts (hut, red roof, pole, yellow flag); tyre walls outside tight corners (|k| ≥ 0.014, instanced, cap 330); gravel traps outside corners (|k| ≥ 0.011): ribbon mesh + trimesh collider 4 cm above the run-off on a new `gravel` surface (grip 0.40, rolling resistance 0.26); 2 grandstands with a crowd texture near the start line; 4 sponsor boards with invented names only (NORTHWIND, VECTRA OIL, BLUEFIN AERO, MONTARA, HERON FUEL, SOLIS TYRES). All geometry merged per material: 18–22 draw calls per circuit. Corners / boards / traps: Coast 1 / 2 / 0, Alpine 7 / 14 / 0 (snow circuit keeps snow banks), Forest 8 / 16 / 8, Desert 6 / 12 / 2, Urban 12 / 24 / 12. Verified: placed on a Forest gravel trap, both left wheels report surface `gravel` | `src/tracks/TracksideDetail.ts`, `src/engine/Surface.ts` |
+| 7 | Ambient life | 16 birds circling ahead of the car (1 instanced draw, all circuits). Coast only: 4 sailing boats on the sea (hull + sail, 2 draws), 22 foam rings along the water line (1 draw) and 6 distant traffic cars on the highway side (1 draw). Switchable with `ambientLife` (saved) and the preset’s `ambient` flag (Low off). Not shown in endless modes | `src/fx/AmbientLife.ts` |
+| 8 | Reflections & bloom | Wet tarmac: `Track.setWetness` gloss with env-map intensity ×1 (reflections on) or ×0.4 (off). Car paint: clearcoat `envMapIntensity` 1.35 ↔ 0.4 and roughness 0.24 ↔ 0.42. Puddles: env-map 1.9 ↔ 0.5, roughness 0.04 ↔ 0.22. Bloom: own lightweight pipeline (scene → bright pass → horizontal blur → vertical blur at ¼ resolution → additive composite), strength High 0.55, Ultra 0.9, Medium and Low off. Low preset: reflections off, bloom 0 | `src/fx/PostFx.ts`, `Track.setReflections`, `CarModel.setPaintReflections` |
+
+Preset matrix for the new fields:
+
+| Preset | Mirrors | Bloom | Windscreen rain | Ambient life | Sway | Reflections | Puddles |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Low | off | 0 | off | off | off | off | 35 % |
+| Medium | low | 0 | plain overlay | on | on | on | 70 % |
+| High | real | 0.55 | refract | on | on | on | 100 % |
+| Ultra | real | 0.9 | refract | on | on | on | 100 % |
+
+### Measured cost per item (High preset, Coast)
+
+Chase camera, clear weather, 12:00. “On” is everything at the High preset; each row switches one
+item off:
+
+| Item | On: calls / tris | Off: calls / tris | Difference | ms on / off |
+| --- | --- | --- | --- | --- |
+| Ambient life (birds, boats, foam, traffic) | 112 / 69,388 | 107 / 68,544 | −5 calls, −844 tris | 2.2 / 1.5 (noise) |
+| Trackside detail | 112 / 69,388 | 100 / 68,500 | −12 calls, −888 tris | 2.2 / 1.3 |
+| Swaying vegetation | 112 / 69,388 | 112 / 69,388 | 0 calls, 0 tris (vertex shader) | 2.2 / 1.5 (noise) |
+| Snow / slush edges (snow weather) | 165 / 80,108 | 163 / 76,268 | +2 calls, +3,840 tris | 1.2 / 1.5 (noise) |
+| Reflections (wet gloss, paint, puddles) | 156 / 73,788 | 156 / 73,788 | 0 calls, 0 tris (material gloss only) | 1.1 / 1.3 (noise) |
+| Bloom (0.55) | 156 / 73,788 | 152 / 73,780 | +4 calls, +8 tris, 3 quarter-res blur passes + 1 composite | 1.1 / 1.3 (noise) |
+| Rubbered racing line (level 0.29) | 157 / 75,708 | 156 / 73,788 | +1 call, +1,920 tris | 1.2 / 1.4 (noise) |
+| Puddles (36 shown, heavy rain) | 164 / 76,268 | 163 / 75,764 | +1 call, +504 tris | 1.7 / 1.1 (noise) |
+| Rain light shafts + colour grade | sky shader only; grade is a DOM overlay | — | 0 calls, 0 tris | below the noise floor |
+
+Cockpit camera, heavy rain, High preset (mirrors real + bloom + refract rain = 188 calls /
+137,992 tris):
+
+| Configuration | Calls | Triangles | ms |
+| --- | --- | --- | --- |
+| All on (mirrors real, bloom, refract rain) | 188 | 137,992 | 3.12 |
+| Mirrors low (every 2nd frame, 192 × 64) | 124 | 73,316 | 1.85 |
+| Mirrors off | 118 | 73,304 | 1.08 |
+| Glass off, bloom on | 118 | 73,304 | 1.25 |
+| Glass off, bloom off (base) | 114 | 73,296 | 1.12 |
+| Glass refract (drop refraction), bloom off | 115 | 73,298 | 5.05 |
+| Glass plain overlay, bloom off | 115 | 73,298 | 2.27 |
+
+Cost per item in the cockpit: mirror real = 64 mirror-pass calls + 64,676 mirror-pass triangles +
+6 mirror planes per frame; mirror low = the same low-res pass on alternate frames (about 6 plane
+draws + half a pass per frame); drop refraction = 1 scene render-target pass + 1 full-screen
+composite (+1 draw call, about +3.9 ms CPU-submit on the software rasteriser); plain overlay =
++1 draw call, +1.1 ms. Because of the software rasteriser, full-screen shader passes cost far more
+here than the 1–5 draw call count suggests.
+
+Preset check in the same cockpit / heavy rain scene (draw calls / triangles per frame):
+
+| Preset | Calls | Triangles | Mirrors | Rain | Bloom | Ambient | Sway | Reflections |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Low | 71 | 50,248 | off | off | off | off | off | off |
+| Medium | 155 | 134,128 | low | plain | off | on | on | on |
+| High | 159 | 133,046 | real | refract | 0.55 | on | on | on |
+| Ultra | 159 | 133,046 | real | refract | 0.90 | on | on | on |
+
+Medium preset: nothing in the new pass runs over about 2 ms in the software test (mirrors are a
+half-rate 192 × 64 pass, rain is the plain 1-draw overlay, bloom is off; ambient, sway, reflections
+and puddles are draw-call-light and stay on), and the Low preset switches every new pass off
+(71 calls / 50.2 k triangles versus 159 / 133.0 k on High).
+
+### Settings saved and restored
+
+`mirrorQuality` (off / low / real) and `ambientLife` are rows in the Settings screen (main menu
+and pause options) and in `velocity.garage.v1` under `accessibility`. Test: set mirrors = Low and
+ambient life = Off, page reload → store state, `getEnvState().settings`, effective mirror quality
+(low) and ambient life (off) all restored. The rubber store (`velocity.rubber.v1`) was restored on
+reload as well (Forest 3 laps, Coast 3 laps, Front-engine GT). Preset caps compose with the user
+setting: setting mirrors = Low on High gives low; setting real on Low stays off.
+
+### Engine voices (re-checked this phase)
+
+`measureEngineVoice` (`src/systems/EngineAudio.ts`) at 80 % of each car’s redline, full throttle,
+offline render of the real live graph:
+
+| Car | Voice | Firing Hz | Dominant order | Centroid Hz | High-energy share | RMS |
+| --- | --- | --- | --- | --- | --- | --- |
+| Aurelia V10 | V10 scream | 567 | 3 | 2,143 | 0.93 | 0.205 |
+| Kestrel R | flat-six howl | 288 | 4 | 1,404 | 0.66 | 0.196 |
+| Hikari RS | turbocharged inline-four | 189 | 3 | 1,212 | 0.41 | 0.161 |
+| Vanguard V8 | deep lopey V8 | 341 | 1.5 | 717 | 0.30 | 0.178 |
+| Zephyr S | angry buzzy inline-four | 200 | 2 | 1,417 | 0.57 | 0.156 |
+| Sovereign GT | muscular GT V8 | 384 | 1.5 | 809 | 0.33 | 0.168 |
+
+Changes this phase (to fix the two weakest / most similar voices): Zephyr was the quietest and
+closest to the Hikari (both four-cylinders) – its drive, hard / scream / buzzy harmonics,
+crackle, exhaust rasp and loudness were raised (loud 0.86 → 1.04, drive 0.80 → 0.86), and its label
+is now “angry buzzy inline-four”. Hikari got more drive and pre-gain (0.62 → 0.72, 1.9 → 2.15) and
+full turbo level, so it reads as a boosted rush rather than a thin four. Sovereign (the mellowest
+V8) got more drive and crackle (0.52 → 0.60, 0.45 → 0.55), Aurelia and Vanguard were brought to
+full loudness. All six remain distinct in dominant order (1.5 / 2 / 3 / 4), centroid
+(717–2,143 Hz) and high-energy share (0.30–0.93). Still synthetic and unverified by ear (no
+listening test possible here).
+
+### Regression checks (existing harness, same versions as Phase 9)
+
+Solo pace, Coast, expert AI, 2 laps, seed 777, best lap (s):
+
+| Car | Phase 9 | Phase 10 |
+| --- | --- | --- |
+| Hikari RS | 53.02 | 53.02 |
+| Zephyr S | 53.14 | 53.14 |
+| Aurelia V10 | 53.71 | 53.71 |
+| Vanguard V8 | 53.73 | 53.73 |
+| Kestrel R | 53.94 | 53.94 |
+| Sovereign GT | 54.15 | 54.15 |
+
+(0 resets, 0 recoveries for all six; identical to Phase 9.)
+
+Race spread, normal difficulty, 2 laps, player Sovereign driven by the test AI:
+
+| Circuit | Seeds | Spread (s) | AI resets | DNFs | Phase 9 reference |
+| --- | --- | --- | --- | --- | --- |
+| Coast | 4242 / 777 / 1234 | 5.7 / 5.3 / 4.5 | 0 / 0 / 0 | 0 | 4.5 / 5.3 / 5.7, 0 resets |
+| Alpine | 4242 | 17.2 | 0 | 0 | 13.6 / 21.4 / 17.2 |
+| Desert | 4242 / 777 / 1234 | 35.6 / 6.9 / 21.0 | 3 / 0 / 0 | 0 | 6.9 / 21.0 / 33.0, 3 resets in one seed |
+| Urban | 4242 | 11.2 | 0 | 0 | 11.4 / 9.8 / 11.2 |
+| Forest | 4242 | 40.7 | 7 | 0 | 37.8 / 47.1 / 40.7, 2–7 resets |
+
+Desert results moved between seeds because the new gravel colliders change the physics solver
+order (the same spread range and the same one bad seed show up); Coast solo and race numbers are
+unchanged. Difficulty spread (Coast, Sovereign, 2 laps, seed 777): Easy 58.82, Normal 55.45,
+Hard 54.04, Expert 54.15 s → 8.6 % (same as Phase 9). `testPenalty('forest')` and
+`testQualifyingAndPoints('sovereign')` pass with the same results. Endless Highway smoke test
+(20 fixed steps + renders): no errors; mirrors, ambient life, rubber ribbon, sway and trackside
+are off in endless and come back on the circuit (Forest rubber 3 laps restored). Settings save /
+restore on reload verified (see above). Typecheck and production build pass.
+
+### Rough in this phase (see also Known issues)
+
+- The mirror image is one wide rear camera cut into three crops; the door mirrors show the same
+  picture as the rear-view, not a true left / right view, and there is no parallax between them.
+- On the software renderer the drop-refraction path costs about 4 ms of CPU submit time; it is
+  High / Ultra only (Medium uses the plain overlay, Low has none).
+- The windscreen drops are one tiled canvas pattern; the wiper clears a vertical band rather than
+  an arc, and there are no wiper arms in the cockpit model.
+- Coast is a fast highway with almost no tight corners: it gets 1 braking-board corner and 2
+  boards, no tyre walls and no gravel trap (Alpine is a snow circuit and keeps snow banks, so no
+  gravel there either).
+- The sea on Coast is 1–1.5 km from the road, so the boats and foam are distant specks rather than
+  a close shoreline; foam rings do not follow a moving wave mesh.
+- Ambient life is off in endless modes (birds, boats, traffic are circuit only).
+- Track rubber is a full-width (2.3 m) ribbon; it does not widen into a second line after
+  overtaking, and the rubber store has no reset button in the UI.
+- Sway is a vertex offset, so shadows of swaying foliage do not move.
+
+### Skipped or reduced, and why
+
+- Separate render passes per mirror (3 passes) – skipped: one wide rear camera re-used for all
+  three mirrors keeps the cockpit cost to one extra pass (capped to Low on Medium, off on Low).
+- Unbounded skid marks / skid marks saved between sessions – skipped: pooled ring buffer (900
+  quads) lasts the session without growing; saving them was not asked for.
+- Per-pixel wave mesh / animated water surface on Coast – skipped; foam rings + existing water
+  plane only.
+- Mirror reflections of cars on wet tarmac (planar reflection) – skipped; wet look uses env-map
+  gloss + puddles, which is what the presets can afford.
+- Sun shafts are a sky-shader glow around the sun, not screen-space god rays sampled from the
+  scene – keeps them free of extra passes and texture uploads.
+
 ## Known issues and next steps
 
 1. The car models are built procedurally from a side profile. They are more detailed than the old
@@ -962,3 +1146,21 @@ run, the AI mistake / form noise is bigger than their pace difference on the 2-l
     it does not preload or progress-track anything.
 33. The camera "post effects" vignette and the reduced-motion option only affect the chase camera
     and HUD overlays; cockpit and hood views keep their normal look aside from FOV.
+34. Phase 10 environment: the three cockpit mirrors share one wide rear-camera image (UV crops),
+    so the door mirrors are not independent views. Mirror real costs one extra 320 × 112 scene pass
+    per frame (64 draw calls / 64.7 k triangles); Medium caps it to a half-rate 192 × 64 pass and
+    Low turns it off. The windscreen rain refraction is High / Ultra only (about 4 ms CPU submit on
+    the software test renderer); Medium uses a 1-draw overlay.
+35. Gravel traps exist only where a corner is tight enough (|k| ≥ 0.011): Forest 8, Urban 12,
+    Desert 2, Coast 0 (fast highway) and Alpine 0 (snow circuit). They add up to 12 trimesh
+    colliders, which can shuffle AI race outcomes on Desert between seeds (same spread range as
+    Phase 9, 0–3 resets).
+36. Trackside boards, sponsor boards (invented names), grandstands, marshal posts and tyre walls
+    are static merged geometry (18–22 draw calls per circuit); they do not react to the race
+    (no waving flags, no changing board lights) and the grandstand crowd is a flat texture.
+37. Ambient life: birds only above circuits (endless modes have none), Coast boats / foam are
+    1–1.5 km away from the road because the sea plane is far below the cliff, and the foam is a
+    set of breathing rings, not an animated water surface.
+38. Phase 10 costs were measured as CPU submit time in the software test browser (draw calls and
+    triangles are exact); real-GPU frame cost of the bloom, refraction and mirror passes is not
+    measured.

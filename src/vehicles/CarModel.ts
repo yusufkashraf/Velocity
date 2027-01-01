@@ -31,6 +31,7 @@ interface WheelParts {
 
 export class CarModel {
   readonly bodyGroup = new THREE.Group();
+  private paintMat: THREE.MeshPhysicalMaterial | null = null;
   private wheelParts: WheelParts[] = [];
   private brakeMat!: THREE.MeshStandardMaterial;
   private shadowMesh: THREE.Mesh | null = null;
@@ -75,6 +76,14 @@ export class CarModel {
   }
 
   // ---------------------------------------------------------------------------------------------
+  /** Reflections on car paint (clearcoat env-map boost): off on the Low preset. */
+  setPaintReflections(on: boolean): void {
+    if (!this.paintMat) return;
+    this.paintMat.envMapIntensity = on ? 1.35 : 0.4;
+    this.paintMat.roughness = on ? 0.24 : 0.42;
+    this.paintMat.needsUpdate = true;
+  }
+
   // Build
   // ---------------------------------------------------------------------------------------------
 
@@ -94,6 +103,7 @@ export class CarModel {
       clearcoatRoughness: 0.035,
       envMapIntensity: 1.35,
     });
+    this.paintMat = paint;
     const glass = new THREE.MeshPhysicalMaterial({
       color: 0x05080d,
       metalness: 0.25,

@@ -1,0 +1,445 @@
+import * as THREE from 'three';
+import type { CenterSample } from '../tracks/centerline';
+
+/**
+ * Ambient life: cheap, pooled and switchable (user setting + graphics preset).
+ *  - birds: a small flock that circles above the track ahead of the car (all circuits)
+ *  - boats: four sailing boats drifting on the sea (Coast only)
+ *  - waves / foam: soft white rings that breathe at the water's edge (Coast only)
+ *  - distant traffic: six cars moving along the highway beside the circuit (Coast only)
+ */
+
+export interface AmbientTrack {
+  id: string;
+  theme: string;
+  sampleCount: number;
+  spacing: number;
+  halfWidth: number;
+  barrierOffset: number;
+  waterY: number;
+  samples: CenterSample[];
+  yAt(idx: number, lateral: number): number;
+}
+
+const BIRD_N = 16;
+const BOAT_N = 4;
+const FOAM_N = 22;
+const TRAFFIC_N = 6;
+
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3(1, 1, 1);
+const _up = new THREE.Vector3(0, 1, 0);
+
+interface Bird {
+  cx: number;
+  cy: number;
+  cz: number;
+  r: number;
+  speed: number;
+  phase: number;
+  height: number;
+  yaw: number;
+}
+
+interface Foam {
+  x: number;
+  y: number;
+  z: number;
+  sx: number;
+  sz: number;
+  phase: number;
+  yaw: number;
+}
+
+interface Traffic {
+  s: number;
+  speed: number;
+  lat: number;
+  dir: number;
+  yaw: number;
+}
+
+export class AmbientLife {
+  readonly group = new THREE.Group();
+  private track: AmbientTrack | null = null;
+  private enabled = true;
+  private presetOn = true;
+  private coast = false;
+  private disposables: Array<{ dispose(): void }> = [];
+
+  private birds: Bird[] = [];
+  private birdMesh: THREE.InstancedMesh | null = null;
+  private flockCentre = new THREE.Vector3();
+  private flockT = 0;
+
+  private boats: Array<{ x: number; z: number; yaw: number; speed: number; phase: number; baseYaw: number }> = [];
+  private hullMesh: THREE.InstancedMesh | null = null;
+  private sailMesh: THREE.InstancedMesh | null = null;
+
+  private foams: Foam[] = [];
+  private foamMesh: THREE.InstancedMesh | null = null;
+  private foamMat: THREE.MeshBasicMaterial | null = null;
+
+  private traffic: Traffic[] = [];
+  private trafficMesh: THREE.InstancedMesh | null = null;
+
+  constructor() {
+    this.group.name = 'ambient';
+    this.buildBirds();
+  }
+
+  // ------------------------------------------------------------------------------------------
+
+  private buildBirds(): void {
+    // Simple V-wing silhouette: two triangles
+    const g = new THREE.BufferGeometry();
+    const v = new Float32Array([
+      -0.55, 0.12, 0, 0, 0, 0.22, 0.55, 0.12, 0,
+      -0.55, 0.12, 0, 0, 0, -0.22, 0.55, 0.12, 0,
+    ]);
+    g.setAttribute('position', new THREE.BufferAttribute(v, 3));
+    g.computeVertexNormals();
+    const mat = new THREE.MeshBasicMaterial({ color: 0x22262b, side: THREE.DoubleSide, fog: true });
+    this.birdMesh = new THREE.InstancedMesh(g, mat, BIRD_N);
+    this.birdMesh.frustumCulled = false;
+    this.birdMesh.name = 'birds';
+    this.group.add(this.birdMesh);
+    this.disposables.push(g, mat, this.birdMesh);
+    for (let i = 0; i < BIRD_N; i++) {
+      this.birds.push({ cx: 0, cy: 0, cz: 0, r: 12 + (i % 5) * 4.5, speed: 0.22 + (i % 3) * 0.05, phase: (i / BIRD_N) * Math.PI * 2, height: 20 + (i % 4) * 5, yaw: 0 });
+    }
+  }
+
+  private buildCoast(t: AmbientTrack): void {
+    const N = t.sampleCount;
+    const sp = t.spacing;
+    // ---- Boats on the sea (negative lateral side) ----
+    const waterY = t.waterY;
+    // Distance from the road out to the water line on the sea side (negative lateral), capped at 1.6 km
+    const shoreAt = (idx: number): number | null => {
+      let prev = t.yAt(idx, -t.barrierOffset);
+      for (let lat = t.barrierOffset + 10; lat <= 1600; lat += 14) {
+        const y = t.yAt(idx, -lat);
+        if (y <= waterY + 0.6 && prev > waterY - 1.5) return lat;
+        prev = y;
+      }
+      return null;
+    };
+    for (let k = 0; k < BOAT_N; k++) {
+      const i = Math.round(((k + 0.5) / BOAT_N) * N);
+      const s = t.samples[i % N];
+      const shore = shoreAt(i % N) ?? 700;
+      const lat = -(shore + 60 + k * 40);
+      const x = s.x + s.rx * lat;
+      const z = s.z + s.rz * lat;
+      const yaw = Math.atan2(s.tx, s.tz) + (k % 2 === 0 ? 0.4 : -0.5);
+      this.boats.push({ x, z, yaw, speed: 1.2 + (k % 3) * 0.5, phase: k * 1.7, baseYaw: yaw });
+    }
+    // Hull: long box; sail: triangle (two sided)
+    const hull = new THREE.BoxGeometry(1.8, 0.7, 5.2);
+    const hullMat = new THREE.MeshStandardMaterial({ color: 0xe9e7e1, roughness: 0.6 });
+    const hm = new THREE.InstancedMesh(hull, hullMat, BOAT_N);
+    hm.frustumCulled = false;
+    hm.name = 'boats';
+    hm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.group.add(hm);
+    this.hullMesh = hm;
+    this.disposables.push(hull, hullMat, hm);
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.Float32BufferAttribute([0, 0.35, -1.8, 0, 7.5, 0.2, 0, 0.35, 1.9], 3));
+    sg.computeVertexNormals();
+    const sailMat = new THREE.MeshStandardMaterial({ color: 0xf4f1e8, roughness: 0.8, side: THREE.DoubleSide });
+    const sm = new THREE.InstancedMesh(sg, sailMat, BOAT_N);
+    sm.frustumCulled = false;
+    sm.name = 'sails';
+    sm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.group.add(sm);
+    this.sailMesh = sm;
+    this.disposables.push(sg, sailMat, sm);
+
+    // ---- Foam rings at the shoreline ----
+    let seed = (t.id.length * 7919 + N * 13) >>> 0;
+    const rnd = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < N; i += Math.max(2, Math.floor(N / (FOAM_N * 3)))) {
+      const s = t.samples[i];
+      // Walk out on the sea side until the ground drops to the water line
+      const found = shoreAt(i);
+      if (found === null) continue;
+      const edge = -(found + 1.5);
+      const x = s.x + s.rx * edge;
+      const z = s.z + s.rz * edge;
+      this.foams.push({ x, y: waterY + 0.07, z, sx: 4 + rnd() * 5, sz: 2.2 + rnd() * 3, phase: rnd() * 6.28, yaw: Math.atan2(s.tx, s.tz) });
+      if (this.foams.length >= FOAM_N) break;
+    }
+    if (this.foams.length > 0) {
+      const fg = new THREE.RingGeometry(0.55, 1.0, 14);
+      fg.rotateX(-Math.PI / 2);
+      const fm = new THREE.MeshBasicMaterial({ color: 0xf2f7fa, transparent: true, opacity: 0.55, depthWrite: false, fog: true });
+      const fmesh = new THREE.InstancedMesh(fg, fm, this.foams.length);
+      fmesh.frustumCulled = false;
+      fmesh.name = 'foam';
+      fmesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.group.add(fmesh);
+      this.foamMesh = fmesh;
+      this.foamMat = fm;
+      this.disposables.push(fg, fm, fmesh);
+    }
+
+    // ---- Distant traffic on the highway beside the circuit (land side, positive lateral) ----
+    for (let k = 0; k < TRAFFIC_N; k++) {
+      this.traffic.push({
+        s: (k / TRAFFIC_N) * N * sp + rnd() * 30,
+        speed: 24 + rnd() * 10,
+        lat: t.halfWidth + 9 + (k % 2) * 3.4,
+        dir: k % 2 === 0 ? 1 : -1,
+        yaw: 0,
+      });
+    }
+    const tg = new THREE.BoxGeometry(1.9, 1.25, 4.4);
+    tg.translate(0, 0.65, 0);
+    const tg2 = new THREE.BoxGeometry(1.6, 0.8, 2.2);
+    tg2.translate(0, 1.5, -0.2);
+    const merged = mergeTwo(tg, tg2);
+    tg.dispose();
+    tg2.dispose();
+    const tm = new THREE.MeshStandardMaterial({ color: 0xb8bcc2, roughness: 0.5, metalness: 0.3 });
+    const tmesh = new THREE.InstancedMesh(merged, tm, TRAFFIC_N);
+    tmesh.frustumCulled = false;
+    tmesh.name = 'distantTraffic';
+    tmesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const cols = [0xc0392b, 0x2c3e50, 0xd9d9d9, 0x2980b9, 0x7f8c8d, 0xe0b53d];
+    for (let k = 0; k < TRAFFIC_N; k++) tmesh.setColorAt(k, new THREE.Color(cols[k % cols.length]));
+    if (tmesh.instanceColor) tmesh.instanceColor.needsUpdate = true;
+    this.group.add(tmesh);
+    this.trafficMesh = tmesh;
+    this.disposables.push(merged, tm, tmesh);
+  }
+
+  private clearCoast(): void {
+    for (const m of [this.hullMesh, this.sailMesh, this.foamMesh, this.trafficMesh]) {
+      if (m) this.group.remove(m);
+    }
+    // Dispose the coast-only resources but keep the shared bird mesh / material / geometry
+    const bird = this.birdMesh;
+    const birdGeo = bird?.geometry;
+    const birdMat = bird?.material;
+    for (const d of this.disposables) {
+      if (d === bird || d === birdGeo || d === birdMat) continue;
+      d.dispose();
+    }
+    this.disposables = this.disposables.filter((d) => d === bird || d === birdGeo || d === birdMat);
+    this.hullMesh = null;
+    this.sailMesh = null;
+    this.foamMesh = null;
+    this.foamMat = null;
+    this.trafficMesh = null;
+    this.boats = [];
+    this.foams = [];
+    this.traffic = [];
+  }
+
+  setTrack(track: AmbientTrack | null): void {
+    this.clearCoast();
+    this.track = track;
+    this.coast = !!track && track.theme === 'coast';
+    if (track && this.coast) this.buildCoast(track);
+    this.group.visible = this.enabled && this.presetOn && !!track;
+    if (track && this.birdMesh) {
+      // Fresh flock centre near the car's start position
+      const s = track.samples[0];
+      this.flockCentre.set(s.x, s.y + 28, s.z);
+    }
+  }
+
+  setEnabled(on: boolean): void {
+    this.enabled = on;
+    this.group.visible = on && this.presetOn && !!this.track;
+  }
+
+  setPreset(on: boolean): void {
+    this.presetOn = on;
+    this.group.visible = this.enabled && on && !!this.track;
+  }
+
+  get active(): boolean {
+    return this.enabled && this.presetOn && !!this.track;
+  }
+
+  update(dt: number, time: number, carPos: THREE.Vector3): void {
+    if (!this.active) return;
+    const step = Math.min(0.05, dt);
+    // ---- Birds: flock circles above the road a little ahead of the car ----
+    const fc = this.flockCentre;
+    const far = fc.distanceToSquared(carPos) > 150 * 150;
+    this.flockT += step;
+    if (far || this.flockT > 9) {
+      this.flockT = 0;
+      // Move the flock to a new spot around the car
+      fc.set(carPos.x + (Math.random() - 0.5) * 90, carPos.y + 26 + Math.random() * 10, carPos.z + (Math.random() - 0.5) * 90);
+    }
+    if (this.birdMesh) {
+      for (let i = 0; i < BIRD_N; i++) {
+        const b = this.birds[i];
+        const a = b.phase + time * b.speed;
+        _p.set(fc.x + Math.cos(a) * b.r, fc.y + b.height * 0.35 + Math.sin(a * 2.3 + i) * 1.8, fc.z + Math.sin(a) * b.r);
+        _e.set(0, -a + Math.PI, Math.sin(a * 3 + i) * 0.25, 'YXZ');
+        _q.setFromEuler(_e);
+        const flap = 0.7 + 0.3 * Math.sin(time * 7 + i * 1.3);
+        _s.set(flap, 1, 1);
+        _m.compose(_p, _q, _s);
+        this.birdMesh.setMatrixAt(i, _m);
+      }
+      this.birdMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (!this.coast) return;
+    const waterY = this.track!.waterY;
+    // ---- Boats ----
+    if (this.hullMesh && this.sailMesh) {
+      for (let i = 0; i < this.boats.length; i++) {
+        const b = this.boats[i];
+        b.x += Math.sin(b.yaw) * b.speed * step;
+        b.z += Math.cos(b.yaw) * b.speed * step;
+        b.yaw = b.baseYaw + Math.sin(time * 0.12 + b.phase) * 0.35;
+        const bob = Math.sin(time * 1.3 + b.phase) * 0.18;
+        _p.set(b.x, waterY + 0.25 + bob, b.z);
+        _q.setFromAxisAngle(_up, b.yaw);
+        _e.set(Math.sin(time * 1.1 + b.phase) * 0.05, 0, Math.sin(time * 1.5 + b.phase) * 0.08, 'YXZ');
+        _q.multiply(new THREE.Quaternion().setFromEuler(_e));
+        _s.set(1, 1, 1);
+        _m.compose(_p, _q, _s);
+        this.hullMesh.setMatrixAt(i, _m);
+        this.sailMesh.setMatrixAt(i, _m);
+      }
+      this.hullMesh.instanceMatrix.needsUpdate = true;
+      this.sailMesh.instanceMatrix.needsUpdate = true;
+    }
+    // ---- Foam: rings breathe and slide gently toward the shore ----
+    if (this.foamMesh && this.foamMat) {
+      const ring = 0.5 + 0.5 * Math.sin(time * 1.6);
+      for (let i = 0; i < this.foams.length; i++) {
+        const f = this.foams[i];
+        const k = 0.72 + 0.28 * Math.sin(time * 0.9 + f.phase);
+        _p.set(f.x, f.y, f.z);
+        _q.setFromAxisAngle(_up, f.yaw);
+        _s.set(f.sx * k, 1, f.sz * k);
+        _m.compose(_p, _q, _s);
+        this.foamMesh.setMatrixAt(i, _m);
+      }
+      this.foamMesh.instanceMatrix.needsUpdate = true;
+      this.foamMat.opacity = 0.32 + 0.3 * ring;
+    }
+    // ---- Distant traffic: loop along the parallel lane ----
+    if (this.trafficMesh) {
+      const t = this.track!;
+      const N = t.sampleCount;
+      const len = N * t.spacing;
+      for (let k = 0; k < this.traffic.length; k++) {
+        const c = this.traffic[k];
+        c.s += c.dir * c.speed * step;
+        if (c.s > len) c.s -= len;
+        if (c.s < 0) c.s += len;
+        const fi = (c.s / len) * N;
+        const i0 = Math.floor(fi) % N;
+        const i1 = (i0 + 1) % N;
+        const f = fi - Math.floor(fi);
+        const a = t.samples[i0];
+        const b = t.samples[i1];
+        const ax = a.x + a.rx * c.lat;
+        const az = a.z + a.rz * c.lat;
+        const bx = b.x + b.rx * c.lat;
+        const bz = b.z + b.rz * c.lat;
+        const x = ax + (bx - ax) * f;
+        const z = az + (bz - az) * f;
+        let y = a.y + c.lat * a.bank + 0.55;
+        if (t.yAt) {
+          const ty = t.yAt(i0, c.lat);
+          // Follow the ground if the lane is near the road height, else float at the road edge height
+          y = Math.abs(ty - a.y) < 3 ? ty + 0.55 : y;
+        }
+        c.yaw = Math.atan2(bx - ax, bz - az) + (c.dir < 0 ? Math.PI : 0);
+        _p.set(x, y, z);
+        _q.setFromAxisAngle(_up, c.yaw);
+        _s.set(1, 1, 1);
+        _m.compose(_p, _q, _s);
+        this.trafficMesh.setMatrixAt(k, _m);
+      }
+      this.trafficMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  stats() {
+    return {
+      active: this.active,
+      birds: this.birdMesh ? BIRD_N : 0,
+      coast: this.coast,
+      boats: this.boats.length,
+      foam: this.foams.length,
+      traffic: this.traffic.length,
+    };
+  }
+
+  dispose(): void {
+    const bird = this.birdMesh;
+    const birdGeo = bird?.geometry;
+    const birdMat = bird?.material;
+    for (const d of this.disposables) {
+      if (d === bird || d === birdGeo || d === birdMat) continue;
+      d.dispose();
+    }
+    this.disposables = [];
+    if (bird) this.group.remove(bird);
+    this.birdMesh = null;
+    this.hullMesh = null;
+    this.sailMesh = null;
+    this.foamMesh = null;
+    this.trafficMesh = null;
+  }
+}
+
+function mergeTwo(a: THREE.BufferGeometry, b: THREE.BufferGeometry): THREE.BufferGeometry {
+  const pa = a.getAttribute('position');
+  const pb = b.getAttribute('position');
+  const na = a.getAttribute('normal');
+  const nb = b.getAttribute('normal');
+  const ua = a.getAttribute('uv');
+  const ub = b.getAttribute('uv');
+  const out = new THREE.BufferGeometry();
+  const pos = new Float32Array((pa.count + pb.count) * 3);
+  pos.set(pa.array as Float32Array, 0);
+  pos.set(pb.array as Float32Array, pa.count * 3);
+  const nor = new Float32Array((pa.count + pb.count) * 3);
+  if (na) nor.set(na.array as Float32Array, 0);
+  if (nb) nor.set(nb.array as Float32Array, pa.count * 3);
+  const uv = new Float32Array((pa.count + pb.count) * 2);
+  if (ua) uv.set(ua.array as Float32Array, 0);
+  if (ub) uv.set(ub.array as Float32Array, pa.count * 2);
+  const ia = a.getIndex();
+  const ib = b.getIndex();
+  const idx = new Uint16Array((ia ? ia.count : pa.count) + (ib ? ib.count : pb.count));
+  let o = 0;
+  if (ia) {
+    for (let k = 0; k < ia.count; k++) idx[o + k] = ia.getX(k);
+    o += ia.count;
+  } else {
+    for (let k = 0; k < pa.count; k++) idx[o + k] = k;
+    o += pa.count;
+  }
+  if (ib) {
+    for (let k = 0; k < ib.count; k++) idx[o + k] = ib.getX(k) + pa.count;
+    o += ib.count;
+  } else {
+    for (let k = 0; k < pb.count; k++) idx[o + k] = pa.count + k;
+    o += pb.count;
+  }
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}

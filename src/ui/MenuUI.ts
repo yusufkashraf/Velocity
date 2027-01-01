@@ -42,6 +42,8 @@ export interface MenuValues {
   hudScale: number;
   highContrast: boolean;
   reduceMotion: boolean;
+  mirrors: string;
+  ambientLife: boolean;
   champRound: number;
   champRounds: number;
   champPoints: number;
@@ -124,6 +126,18 @@ const SETTINGS_GROUPS: Group[] = [
         step: 0.25,
       },
       { type: 'toggle', key: 'timeCycle', label: 'Slow day / night cycle', hint: 'The clock moves while you drive' },
+      {
+        type: 'chips',
+        key: 'mirrors',
+        label: 'Rear-view mirrors',
+        hint: 'Cockpit mirrors: off, low-res or real view. The preset can cap this',
+        options: [
+          { value: 'off', label: 'Off' },
+          { value: 'low', label: 'Low' },
+          { value: 'real', label: 'Real' },
+        ],
+      },
+      { type: 'toggle', key: 'ambientLife', label: 'Ambient life', hint: 'Birds, boats, waves and distant traffic' },
     ],
   },
   {
@@ -178,6 +192,7 @@ function fmtSetting(key: string, v: SettingValue): string {
   if (typeof v === 'string') {
     if (key === 'weather') return WEATHER_DEFS.find((w) => w.id === v)?.label ?? v;
     if (key === 'graphics') return GFX_LABELS[v] ?? v;
+    if (key === 'mirrors') return v === 'off' ? 'Off' : v === 'low' ? 'Low' : 'Real';
     return v;
   }
   switch (key) {

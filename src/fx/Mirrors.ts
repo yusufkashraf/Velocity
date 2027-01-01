@@ -1,0 +1,230 @@
+import * as THREE from 'three';
+import type { MirrorQuality } from '../systems/Graphics';
+
+/**
+ * Cockpit mirrors (rear-view + two door mirrors) drawn from ONE low-resolution rear camera.
+ *
+ * The rear camera sits just behind the cabin and looks straight back along the car, with a wide
+ * field of view. Its render target is mapped onto three mirror planes: the centre crop goes to the
+ * rear-view mirror and the left / right crops go to the door mirrors. So one extra scene pass
+ * gives all three mirrors a live view of the cars behind.
+ *
+ *  - off:  no render at all, no mirror meshes
+ *  - low:  192 x 64 target, camera far plane 120 m, refreshed every second frame
+ *  - real: 320 x 112 target, camera far plane 260 m, every frame
+ *
+ * The caller hides the mirror planes, particles and glass effects during the mirror pass.
+ */
+
+const MIRROR_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+const MIRROR_FRAG = /* glsl */ `
+  varying vec2 vUv;
+  uniform sampler2D tMap;
+  uniform vec4 uRect;
+  void main() {
+    vec2 uv = uRect.xy + vUv * uRect.zw;
+    vec3 c = texture2D(tMap, uv).rgb;
+    gl_FragColor = vec4(c, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
+
+export class Mirrors {
+  readonly group = new THREE.Group();
+  private readonly cam = new THREE.PerspectiveCamera(30, 192 / 64, 0.25, 120);
+  private rt: THREE.WebGLRenderTarget | null = null;
+  private quality: MirrorQuality = 'off';
+  private frame = 0;
+  private lastRendered = false;
+  private readonly rear: THREE.Mesh;
+  private readonly rearFrame: THREE.Mesh;
+  private readonly left: THREE.Mesh;
+  private readonly leftFrame: THREE.Mesh;
+  private readonly right: THREE.Mesh;
+  private readonly rightFrame: THREE.Mesh;
+  private readonly mats: THREE.ShaderMaterial[] = [];
+  private readonly frameMat: THREE.MeshBasicMaterial;
+  private readonly disposables: Array<{ dispose(): void }> = [];
+  private readonly _v = new THREE.Vector3();
+  private readonly _q = new THREE.Quaternion();
+  private readonly _up = new THREE.Vector3(0, 1, 0);
+
+  constructor(private readonly scene: THREE.Scene) {
+    this.frameMat = new THREE.MeshBasicMaterial({ color: 0x0b0d10, toneMapped: false, depthTest: false, fog: false });
+    const plane = new THREE.PlaneGeometry(1, 1);
+    const mk = (w: number, h: number, rect: [number, number, number, number]) => {
+      const f = new THREE.Mesh(plane, this.frameMat);
+      f.scale.set(w + 0.018, h + 0.016, 1);
+      f.renderOrder = 30;
+      f.frustumCulled = false;
+      f.visible = false;
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: MIRROR_VERT,
+        fragmentShader: MIRROR_FRAG,
+        uniforms: {
+          tMap: { value: null as THREE.Texture | null },
+          uRect: { value: new THREE.Vector4(rect[0], rect[1], rect[2], rect[3]) },
+        },
+        depthTest: false,
+        depthWrite: false,
+        fog: false,
+      });
+      this.mats.push(mat);
+      const g = new THREE.Mesh(plane, mat);
+      g.scale.set(w, h, 1);
+      g.position.z = 0.001;
+      g.renderOrder = 31;
+      g.frustumCulled = false;
+      g.visible = false;
+      this.group.add(f, g);
+      return { g, f };
+    };
+    // uv rects into the wide rear-camera image: [offsetX, offsetY, repeatX, repeatY]
+    const r = mk(0.26, 0.07, [0.36, 0, 0.28, 1]);
+    this.rear = r.g;
+    this.rearFrame = r.f;
+    const l = mk(0.16, 0.1, [0.02, 0, 0.22, 1]);
+    this.left = l.g;
+    this.leftFrame = l.f;
+    const rr = mk(0.16, 0.1, [0.76, 0, 0.22, 1]);
+    this.right = rr.g;
+    this.rightFrame = rr.f;
+    this.disposables.push(plane, this.frameMat, ...this.mats);
+    this.group.visible = false;
+    this.scene.add(this.group);
+  }
+
+  get currentQuality(): MirrorQuality {
+    return this.quality;
+  }
+  get targetSize(): [number, number] {
+    return this.rt ? [this.rt.width, this.rt.height] : [0, 0];
+  }
+  /** True when the mirror pass drew a new image on the last render call. */
+  get renderedThisFrame(): boolean {
+    return this.lastRendered;
+  }
+
+  setQuality(q: MirrorQuality): void {
+    if (q === this.quality) return;
+    this.quality = q;
+    if (q === 'off') {
+      this.rt?.dispose();
+      this.rt = null;
+      this.group.visible = false;
+      this.setVisible(false);
+      return;
+    }
+    const w = q === 'low' ? 192 : 320;
+    const h = q === 'low' ? 64 : 112;
+    if (!this.rt || this.rt.width !== w || this.rt.height !== h) {
+      this.rt?.dispose();
+      const rt = new THREE.WebGLRenderTarget(w, h, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: true,
+        stencilBuffer: false,
+        type: THREE.UnsignedByteType,
+      });
+      rt.texture.generateMipmaps = false;
+      this.rt = rt;
+      this.cam.aspect = w / h;
+      this.cam.updateProjectionMatrix();
+      for (const m of this.mats) {
+        m.uniforms.tMap.value = rt.texture;
+        m.needsUpdate = true;
+      }
+    }
+    this.frame = 0;
+  }
+
+  private setVisible(on: boolean): void {
+    this.rear.visible = on;
+    this.left.visible = on;
+    this.right.visible = on;
+    this.rearFrame.visible = on;
+    this.leftFrame.visible = on;
+    this.rightFrame.visible = on;
+  }
+
+  /**
+   * Place the mirror meshes in the cockpit and (when active) render the rear view.
+   * `hidden.before()` / `hidden.after()` hide objects during the mirror pass (particles, glass,
+   * ambient life and the mirror planes themselves).
+   */
+  render(
+    renderer: THREE.WebGLRenderer,
+    mode: 'off' | 'low' | 'real',
+    carPos: THREE.Vector3,
+    carQuat: THREE.Quaternion,
+    eye: [number, number, number],
+    cog: number,
+    width: number,
+    hidden: { before(): void; after(): void },
+  ): void {
+    const q: MirrorQuality = mode === 'off' ? 'off' : this.quality === 'off' ? 'off' : this.quality;
+    this.lastRendered = false;
+    if (q === 'off' || !this.rt) {
+      this.group.visible = false;
+      this.setVisible(false);
+      return;
+    }
+    // Mirror planes ride with the body
+    this.group.position.copy(carPos);
+    this.group.quaternion.copy(carQuat);
+    this.group.visible = true;
+    this.setVisible(true);
+    // Local layout in body coordinates (x right, y up from ground, z back)
+    this.rear.position.set(eye[0], eye[1] + 0.105 - cog, eye[2] - 0.5);
+    this.rearFrame.position.copy(this.rear.position);
+    this.rearFrame.position.z -= 0.001;
+    const sideX = width * 0.5 + 0.02;
+    this.left.position.set(-sideX, eye[1] - 0.02 - cog, eye[2] - 0.6);
+    this.leftFrame.position.copy(this.left.position);
+    this.leftFrame.position.z -= 0.001;
+    this.left.rotation.set(0, 0.55, 0);
+    this.leftFrame.rotation.set(0, 0.55, 0);
+    this.right.position.set(sideX, eye[1] - 0.02 - cog, eye[2] - 0.6);
+    this.rightFrame.position.copy(this.right.position);
+    this.rightFrame.position.z -= 0.001;
+    this.right.rotation.set(0, -0.55, 0);
+    this.rightFrame.rotation.set(0, -0.55, 0);
+
+    // Low quality refreshes every second frame; the last image stays on the mirrors in between
+    this.frame++;
+    if (q === 'low' && this.frame % 2 === 0) return;
+    // Rear camera: just behind the cabin, looking back along the car
+    this._v.set(0, 1.12 - cog, 0.86).applyQuaternion(carQuat).add(carPos);
+    this.cam.position.copy(this._v);
+    this._q.setFromAxisAngle(this._up, Math.PI);
+    this.cam.quaternion.copy(carQuat).multiply(this._q);
+    this.cam.far = q === 'low' ? 120 : 260;
+    this.cam.updateProjectionMatrix();
+    this.cam.updateMatrixWorld(true);
+
+    const prevTarget = renderer.getRenderTarget();
+    hidden.before();
+    renderer.setRenderTarget(this.rt);
+    renderer.clear();
+    renderer.render(this.scene, this.cam);
+    renderer.setRenderTarget(prevTarget);
+    hidden.after();
+    this.lastRendered = true;
+  }
+
+  dispose(): void {
+    this.rt?.dispose();
+    for (const d of this.disposables) d.dispose();
+    this.scene.remove(this.group);
+  }
+
+  stats() {
+    return { quality: this.quality, size: this.targetSize, drawnLastFrame: this.lastRendered };
+  }
+}

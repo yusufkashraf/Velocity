@@ -8,7 +8,7 @@ import * as THREE from 'three';
 
 const SMOKE_MAX = 260;
 const SPARK_MAX = 120;
-const SKID_QUADS = 520; // ring buffer of mark segments (oldest overwritten first)
+const SKID_QUADS = 900; // ring buffer of mark segments (oldest overwritten first; no time fade, lasts the session)
 
 const SMOKE_VERT = /* glsl */ `
   attribute float aSize;

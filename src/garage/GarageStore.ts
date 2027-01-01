@@ -4,6 +4,7 @@ import { CIRCUITS, DEFAULT_CIRCUIT_ID } from '../tracks/circuits';
 import { ENDLESS_IDS, type EndlessModeId } from '../tracks/endlessModes';
 import { isWeatherId, type WeatherId } from '../systems/Weather';
 import type { DifficultyId, RaceModeId } from '../systems/RaceSession';
+import type { MirrorQuality } from '../systems/Graphics';
 
 export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
 export const GRAPHICS_PRESETS: Array<{ id: GraphicsPreset; label: string }> = [
@@ -73,6 +74,10 @@ export interface AccessibilitySettings {
   highContrast: boolean;
   /** Reduce motion: no camera shake, no pull, no dynamic field of view */
   reduceMotion: boolean;
+  /** Mirror quality preference: off, low (low-res, short view) or real; the graphics preset caps it */
+  mirrorQuality: MirrorQuality;
+  /** Ambient life: birds, boats, foam and distant traffic */
+  ambientLife: boolean;
 }
 
 export const DEFAULT_ACCESSIBILITY: AccessibilitySettings = {
@@ -83,6 +88,8 @@ export const DEFAULT_ACCESSIBILITY: AccessibilitySettings = {
   hudScale: 1,
   highContrast: false,
   reduceMotion: false,
+  mirrorQuality: 'real',
+  ambientLife: true,
 };
 
 export interface GarageState {
@@ -262,6 +269,8 @@ export class GarageStore {
         if (typeof pa.hudScale === 'number' && isFinite(pa.hudScale)) base.accessibility.hudScale = clamp(pa.hudScale, 0.85, 1.25);
         if (typeof pa.highContrast === 'boolean') base.accessibility.highContrast = pa.highContrast;
         if (typeof pa.reduceMotion === 'boolean') base.accessibility.reduceMotion = pa.reduceMotion;
+        if (pa.mirrorQuality === 'off' || pa.mirrorQuality === 'low' || pa.mirrorQuality === 'real') base.accessibility.mirrorQuality = pa.mirrorQuality;
+        if (typeof pa.ambientLife === 'boolean') base.accessibility.ambientLife = pa.ambientLife;
       }
       if (parsed.cars && typeof parsed.cars === 'object') {
         for (const cfg of CARS) {

@@ -305,9 +305,85 @@ state. Each preset changes real renderer state:
 | Ultra | up to 2.0 | on | 4096 | 130 m | 100 % | ×1.1 | 0.85 |
 
 Pixel ratio is capped by the screen's device pixel ratio. Measured on the Coast circuit in heavy
-rain: Low 125 draw calls / 53,584 triangles (no shadow pass, 480 rain streaks, fog far 378 m);
-Medium 141 / 72,356 / 1024 shadow map / 960 streaks / fog far 630 m; High and Ultra 141 / 72,356
-with 2048 / 4096 shadow maps, 1600 streaks and fog far 840 / 924 m.
+rain before Phase 10: Low 125 draw calls / 53,584 triangles (no shadow pass, 480 rain streaks, fog
+far 378 m); Medium 141 / 72,356 / 1024 shadow map / 960 streaks / fog far 630 m; High and Ultra
+141 / 72,356 with 2048 / 4096 shadow maps, 1600 streaks and fog far 840 / 924 m.
+
+Phase 10 environment features follow the preset:
+
+| Preset | Mirrors | Bloom | Windscreen rain | Ambient life | Sway | Reflections | Puddles |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Low | off | off | off | off | off | off | 35 % |
+| Medium | low (192 × 64, every 2nd frame) | off | plain overlay | on | on | on | 70 % |
+| High | real (320 × 112, every frame) | 0.55 | refract | on | on | on | 100 % |
+| Ultra | real | 0.90 | refract | on | on | on | 100 % |
+
+Measured in the same cockpit / heavy rain Coast scene (default preset High, software test
+browser): Low 71 draw calls / 50,248 triangles; Medium 155 / 134,128; High 159 / 133,046; Ultra
+159 / 133,046.
+
+## Environment realism (Phase 10)
+
+- **Cockpit mirrors** – rear-view mirror plus two door mirrors, live in the cockpit camera. One
+  wide rear camera behind the cabin is cropped onto the three mirrors (rear view = centre of the
+  image, door mirrors = left / right thirds), so all three cost one extra pass. Setting: off /
+  low / real. Low = 192 × 64 target, 120 m view, every second frame; real = 320 × 112 target,
+  260 m view, every frame. The preset caps the setting (Low off, Medium low, High / Ultra real).
+- **Road that reacts** – a dark rubbered ribbon grows on the racing line with each completed valid
+  lap (saved per circuit and per car class in `velocity.rubber.v1`); pooled skid marks (900
+  quads, ring buffer, last the session); puddles that fill during rain and dry out in about a
+  minute; tyre spray behind the rear wheels in the wet; snow / slush ribbons on the kerb edges
+  when it snows.
+- **Windscreen rain** – drops build up on the glass in the cockpit view, a wiper sweeps them
+  every 2.4 s and speed blows water off above 70 km/h. Low: off; Medium: plain translucent
+  drops; High / Ultra: the view behind the drops is bent by refraction.
+- **Living sky** – drifting clouds, weather / time-matched distance haze, procedural light shafts
+  around the sun in fog (sky shader only), and a colour grade overlay (warm dusk, blue night, cool
+  cloud / rain, pale snow). No per-frame texture uploads.
+- **Swaying vegetation** – tree crowns, bushes and new grass tufts sway with the wind in the
+  vertex shader and push away from the car when it passes close at speed.
+- **Trackside detail** – braking boards (100 / 50) before every corner, distance markers before
+  the start line, marshal posts with yellow flags, tyre walls outside tight corners, gravel traps
+  that catch the car (own `gravel` surface: grip 0.40, high rolling drag, so running wide costs
+  time), two grandstands with a crowd and readable sponsor boards at the start line with invented
+  names (NORTHWIND, VECTRA OIL, BLUEFIN AERO, MONTARA, HERON FUEL, SOLIS TYRES). Merged per
+  material: 18–22 draw calls per circuit.
+- **Ambient life** – birds above every circuit; on Coast four sailing boats, foam rings at the
+  water line and distant traffic on the highway side. Switch: ambient life (Low preset: off).
+- **Reflections and bloom** – wet tarmac gloss (env-map intensity), car paint clearcoat
+  reflection, reflective puddles, and a lightweight bloom (bright pass + two ¼-resolution blurs +
+  composite) on High / Ultra. All off on Low.
+
+Cost of each item at the default preset (High, Coast, software test browser; “on → off”):
+
+| Item | Draw calls / triangles | Submit ms (on → off) |
+| --- | --- | --- |
+| Ambient life | 5 calls / 844 tris (Coast: birds, boats, foam, traffic) | 2.2 → 1.5 (noise) |
+| Trackside detail | 12 calls / 888 tris (Coast; 18–22 meshes exist, rest culled) | 2.2 → 1.3 |
+| Swaying vegetation | 0 calls, 0 tris (vertex shader) | below noise |
+| Snow / slush edges | 2 calls / 3,840 tris | 1.2 → 1.5 (noise) |
+| Reflections | 0 calls, 0 tris (material gloss only) | below noise |
+| Bloom | 4 calls (+8 tris) + 3 quarter-res blur passes | 1.1 → 1.3 (noise) |
+| Rubbered racing line | 1 call / 1,920 tris | 1.2 → 1.4 (noise) |
+| Puddles (36 shown) | 1 call / 504 tris | 1.7 → 1.1 (noise) |
+| Light shafts + colour grade | 0 calls, 0 tris | below noise |
+| Cockpit mirrors (real) | +64 calls / +64,676 tris in the mirror pass + 6 planes | 3.12 → 1.08 (all cockpit items on → off) |
+| Cockpit mirrors (low) | half-rate 192 × 64 pass + 6 planes | 1.85 |
+| Windscreen refract rain | 1 scene target pass + 1 full-screen composite (+1 call) | +3.9 (High / Ultra only) |
+| Windscreen plain rain | +1 call | +1.1 (Medium) |
+
+Submit ms is CPU time to queue a frame in the software test browser and is noisy (±0.3 ms);
+draw calls and triangles are exact. Full tables, preset checks and the Phase 10 regression run
+are in [docs/CHECKLIST.md](docs/CHECKLIST.md).
+
+Engine voices were re-checked with the offline spectrum probe: all six cars differ in dominant
+order (1.5 / 2 / 3 / 4), spectral centroid (717–2,143 Hz) and high-energy share (0.30–0.93). The
+Zephyr (quietest, closest to the Hikari) and Hikari got more drive and loudness, the Sovereign
+and Aurelia more aggression.
+
+Known rough edges: the three mirrors share one rear image (no independent side views); the Coast
+sea is far below the cliff so boats and foam are distant; Coast and the snow Alpine circuit have
+no gravel traps; ambient life is off in endless modes; track rubber is one fixed-width ribbon.
 
 ## Garage
 
@@ -342,7 +418,8 @@ Since Phase 9 the game boots to a main menu (game logo, styled panels):
 - **Settings** – graphics preset, weather, time of day, day / night cycle, master volume, mute,
   stick dead zone, stick sensitivity, keyboard steering smoothing, vibration strength, camera
   stiffness, camera distance, camera shake, speed-based field of view, brake / throttle camera pull,
-  circuit minimap, key / button hints, HUD scale, high-contrast HUD and reduce motion.
+  circuit minimap, key / button hints, HUD scale, high-contrast HUD, reduce motion, rear-view
+  mirrors (off / low / real) and ambient life.
 - **About / Credits**.
 
 Every menu works with the keyboard and with a gamepad; the hint line at the bottom switches between
@@ -370,10 +447,15 @@ src/
   tracks/       circuits.ts (five circuit definitions + path builder), centerline.ts (samples,
                 curvature, banking), Track.ts (geometry, colliders, terrain, scenery, landmarks),
                 endlessModes.ts (endless definitions, palettes, best-run storage, road plan),
-                EndlessRoad.ts (chunk streaming, geometry, terrain, scenery, colliders)
+                EndlessRoad.ts (chunk streaming, geometry, terrain, scenery, colliders),
+                TracksideDetail.ts (braking boards, distance markers, marshal posts, tyre walls,
+                gravel traps, grandstands, sponsor boards)
   cameras/      ChaseCamera
   fx/           WeatherFx (rain, snow, splashes), Effects (smoke, dust, marks, sparks),
-                Textures (procedural asphalt, contact shadow, cracks)
+                Textures (procedural asphalt, contact shadow, cracks), Mirrors (cockpit mirrors),
+                PostFx (bloom + rain-refraction composite), WindscreenFx (cockpit rain drops),
+                RoadFx (rubber line, puddles, slush, spray), AmbientLife (birds, boats, foam,
+                distant traffic)
   systems/      LapTimer (laps, sectors, validity, best lap per circuit),
                 EndlessRun (distance, time, top speed, crashes, resets, score, best run),
                 Weather (7 weather types, blending, endless random walk), TimeOfDay (sun position,
@@ -403,7 +485,7 @@ docs/
 - Tyres: simplified Pacejka magic formula for slip ratio and slip angle, load-sensitive friction
   coefficient, combined slip clipped to a friction circle, surface grip and rolling resistance;
   compound multiplier from the setup. Surfaces: asphalt (1.0), grass (0.55), sand (0.5), snow
-  (0.45), wall (0.6).
+  (0.45), gravel (0.40, high rolling drag), wall (0.6).
 - Drivetrain: torque curve, idle, rev limiter, engine braking, 6–8 speed gearbox (auto or manual)
   with shift delay, final drive, LSD or open differential, FWD / RWD / AWD.
 - Aero: drag plus speed-dependent front and rear downforce.

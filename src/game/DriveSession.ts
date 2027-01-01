@@ -26,7 +26,12 @@ import { WeatherFx } from '../fx/WeatherFx';
 import { Effects, type WheelFx } from '../fx/Effects';
 import { GameAudio } from '../systems/Audio';
 import { VehicleCondition } from '../systems/Damage';
-import { GRAPHICS_DEFS, type GraphicsDef } from '../systems/Graphics';
+import { GRAPHICS_DEFS, type GraphicsDef, type MirrorQuality } from '../systems/Graphics';
+import { Mirrors } from '../fx/Mirrors';
+import { PostFx } from '../fx/PostFx';
+import { WindscreenFx } from '../fx/WindscreenFx';
+import { RoadFx } from '../fx/RoadFx';
+import { AmbientLife } from '../fx/AmbientLife';
 import type { GraphicsPreset } from '../garage/GarageStore';
 import { CYCLE_HOURS_PER_SECOND, sunAt } from '../systems/TimeOfDay';
 import { buildRacingLine, type RacingLine } from '../systems/RacingLine';
@@ -85,6 +90,7 @@ const SKY_FRAG = /* glsl */ `
   uniform float cloudTime;
   uniform float grey;
   uniform float starPower;
+  uniform float shaftPower;
   float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -137,6 +143,17 @@ const SKY_FRAG = /* glsl */ `
       vec3 ccol = mix(cloudShade, cloudLit, clamp(shade * 1.3 + (1.0 - cloudCover) * 0.35, 0.0, 1.0));
       ccol += sunTint * pow(s, 6.0) * 0.9 * (1.0 - cloudCover * 0.6);
       col = mix(col, ccol, cov * fade * 0.95);
+    }
+    // Light shafts: streaky glow rays around the sun, shown when fog scatters the light
+    if (shaftPower > 0.01 && h > -0.02) {
+      vec3 sd = normalize(sunDir);
+      float ang = acos(clamp(dot(d, sd), -1.0, 1.0));
+      vec3 sx = normalize(cross(vec3(0.0, 1.0, 0.0), sd) + vec3(0.0001));
+      vec3 sy = cross(sd, sx);
+      float a = atan(dot(d, sy), dot(d, sx));
+      float rays = fbm(vec2(a * 3.0 + 4.0, ang * 1.5)) * 0.62 + fbm(vec2(a * 7.0, ang * 0.7 + 3.0)) * 0.38;
+      float smask = smoothstep(1.5, 0.12, ang) * smoothstep(0.015, 0.28, ang) * smoothstep(-0.03, 0.1, h);
+      col += sunTint * shaftPower * rays * smask * 0.9;
     }
     // Weather wash: desaturate and slightly darken
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
@@ -257,6 +274,31 @@ export class DriveSession {
   private cockpitLightBase = 1.6;
   private readonly disposables: Array<{ dispose(): void }> = [];
 
+  // ---- Environment realism (Phase 10) ----
+  private mirrors!: Mirrors;
+  private postFx!: PostFx;
+  private windscreen!: WindscreenFx;
+  private roadFx!: RoadFx;
+  private ambient!: AmbientLife;
+  private gradeEl: HTMLElement | null = null;
+  private gradeKey = '';
+  private duskNow = 0;
+  private envUser: { mirrorQuality: MirrorQuality; ambientLife: boolean } = { mirrorQuality: 'real', ambientLife: true };
+  private lapsCarCounted = 0;
+  private readonly _vel = new THREE.Vector3();
+  private readonly perfNow = {
+    mirrorCalls: 0,
+    mirrorTris: 0,
+    mirrorMs: 0,
+    mainCalls: 0,
+    mainTris: 0,
+    renderCalls: 0,
+    renderTris: 0,
+    renderMs: 0,
+    postCalls: 0,
+    totalMs: 0,
+  };
+
   private cfg!: CarConfig;
   private cameraFov = 58;
   // ---- Feel: rumble + camera shake inputs ----
@@ -315,6 +357,7 @@ export class DriveSession {
         cloudTime: { value: 0 },
         grey: { value: 0 },
         starPower: { value: 0 },
+        shaftPower: { value: 0 },
       },
     });
     const skyGeo = new THREE.SphereGeometry(2600, 32, 16);
@@ -328,6 +371,17 @@ export class DriveSession {
     this.carFx = new Effects();
     this.scene.add(this.carFx.group);
     this.audio = new GameAudio();
+
+    // Environment realism systems (mirrors, post / bloom, windscreen rain, road reaction, ambient life)
+    this.mirrors = new Mirrors(this.scene);
+    this.windscreen = new WindscreenFx();
+    this.postFx = new PostFx(this.windscreen.uniforms);
+    this.roadFx = new RoadFx();
+    this.scene.add(this.roadFx.group);
+    this.ambient = new AmbientLife();
+    this.scene.add(this.ambient.group);
+    this.gradeEl = document.getElementById('grade');
+    this.renderer.info.autoReset = false;
 
     this.hemi = new THREE.HemisphereLight(0xaecbff, 0x51603f, 0.85);
     this.scene.add(this.hemi);
@@ -393,6 +447,8 @@ export class DriveSession {
     this.scene.add(this.track.group);
     this.timer = this.makeTimer();
     this.applyTheme();
+    this.roadFx.setTrack(this.track, null);
+    this.ambient.setTrack(this.track);
     this.setCar(cfg, options, setup);
 
     window.addEventListener('resize', this.onResize);
@@ -546,6 +602,7 @@ export class DriveSession {
     const nightK = sun.nightK;
     const duskK = sun.duskK;
     this.dayKNow = dayK;
+    this.duskNow = duskK;
     this.nightLevelNow = nightK;
     this.sunElevationNow = sun.elevation;
     this.sunDir.set(sun.dir[0], sun.dir[1], sun.dir[2]).normalize();
@@ -584,6 +641,8 @@ export class DriveSession {
     u.cloudTime.value = this.cloudTime;
     u.grey.value = cloud * 0.35;
     u.starPower.value = nightK * (1 - cloud) * 0.95;
+    // Light shafts grow with fog thickness while the sun is up (clear air = no shafts)
+    u.shaftPower.value = clamp01((1 - wx.fogScale) * 1.6) * (1 - cloud * 0.55) * (dayK * 0.85 + duskK * 0.45) * (1 - nightK);
 
     // ---- Fog ----
     this._c1.copy(this.nightFogC).lerp(this.baseFog, dayK);
@@ -657,6 +716,10 @@ export class DriveSession {
     this.timer = this.makeTimer();
     this.carFx?.clear();
     this.wetnessApplied = -1;
+    this.lapsCarCounted = 0;
+    this.roadFx.setTrack(this.track, null);
+    if (this.cfg) this.roadFx.setRubber(this.track.id, this.cfg.carClass);
+    this.ambient.setTrack(this.track);
     this.applyTheme();
     this.setWeatherAuto(false);
     this.startWeather(this.selectedWeather, true);
@@ -695,6 +758,8 @@ export class DriveSession {
     this.road = new EndlessRoad(this.world, def.id);
     this.scene.add(this.road.group);
     this.run = new EndlessRun(def);
+    this.roadFx.setTrack(null, null);
+    this.ambient.setTrack(null);
     this.carFx?.clear();
     this.wetnessApplied = -1;
     this.applyTheme();
@@ -729,6 +794,10 @@ export class DriveSession {
     this.car = new Car(cfg, this.world);
     this.car.setSetup(setup);
     this.model = new CarModel(cfg, this.scene, options);
+    this.lapsCarCounted = 0;
+    this.roadFx.setRubber(this.road ? this.road.id : this.track.id, cfg.carClass);
+    if (this.line && this.circuitLive) this.roadFx.ensureRubber(this.line);
+    this.applyEnvGraphics();
     if (place) {
       if (this.road) {
         this.run?.reset();
@@ -749,6 +818,7 @@ export class DriveSession {
     if (!this.line || this.raceLineCircuit !== this.track.id) {
       this.line = buildRacingLine(this.track);
       this.raceLineCircuit = this.track.id;
+      this.roadFx.ensureRubber(this.line);
     }
     return this.line;
   }
@@ -930,6 +1000,11 @@ export class DriveSession {
     this.model?.dispose();
     this.fx?.dispose();
     this.carFx?.dispose();
+    this.mirrors?.dispose();
+    this.windscreen?.dispose();
+    this.postFx?.dispose();
+    this.roadFx?.dispose();
+    this.ambient?.dispose();
     this.audio?.dispose();
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;
@@ -942,6 +1017,7 @@ export class DriveSession {
   resize(): void {
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.chase.resize(aspect);
+    this.windscreen?.setAspect(aspect);
   }
 
   private placeCarAt(idx: number, isInitial: boolean): void {
@@ -1086,6 +1162,13 @@ export class DriveSession {
       }
     } else {
       this.timer.update(dt, idx, this.lateral);
+    }
+    // Completed valid laps lay rubber on the racing line (saved per circuit and car class)
+    if (!this.road && this.timer.validLaps > this.lapsCarCounted) {
+      this.lapsCarCounted = this.timer.validLaps;
+      RoadFx.addLap(this.track.id, this.cfg.carClass);
+      this.roadFx.setRubber(this.track.id, this.cfg.carClass);
+      this.roadFx.ensureRubber(this.line);
     }
   }
 
@@ -1399,7 +1482,199 @@ export class DriveSession {
       this.cockpitLight.intensity = 0;
     }
 
-    this.renderer.render(this.scene, camera);
+    // ---- Environment update (Phase 10): sway, windscreen rain, ambient life, road reaction, grade ----
+    {
+      const cockpit = mode === 2 && !this.road;
+      const lv = this.car.body.linvel();
+      this._vel.set(lv.x, lv.y, lv.z);
+      if (this.circuitLive && this.track) this.track.setSway(this.simTime, this.carPos, this._vel, this.gfxDef.sway);
+      this.windscreen.update(frameDt, this.wx.rain, speedKmh, cockpit);
+      this.ambient.update(frameDt, this.simTime, this.carPos);
+      const w0 = this.car.wheels[0];
+      this.roadFx.update(
+        frameDt,
+        this.wx,
+        this.carPos,
+        this.carQuat,
+        this.car.speedAbs,
+        this.cfg.width,
+        !!w0 && w0.contact && w0.surface.id === 'asphalt',
+      );
+      this.updateGrade();
+    }
+
+    // ---- Render pipeline with frame statistics ----
+    const info = this.renderer.info;
+    info.reset();
+    const perf = this.perfNow;
+    perf.mirrorCalls = 0;
+    perf.mirrorTris = 0;
+    perf.mirrorMs = 0;
+    perf.mainCalls = 0;
+    perf.mainTris = 0;
+    perf.renderCalls = 0;
+    perf.renderTris = 0;
+    perf.renderMs = 0;
+    perf.postCalls = 0;
+    perf.totalMs = 0;
+    {
+      const cockpit = mode === 2 && !this.road;
+      let tMark = performance.now();
+      const mirrorMode: MirrorQuality = cockpit && this.circuitLive ? this.mirrorCap() : 'off';
+      if (mirrorMode !== 'off') {
+        const c0 = info.render.calls;
+        const t0 = info.render.triangles;
+        const hiddenState = {
+          before: () => {
+            this.mirrors.group.visible = false;
+            this.fx.group.visible = false;
+            this.carFx.group.visible = false;
+            this.ambient.group.visible = false;
+            this.roadFx.group.visible = false;
+          },
+          after: () => {
+            this.mirrors.group.visible = true;
+            this.fx.group.visible = true;
+            this.carFx.group.visible = true;
+            this.ambient.group.visible = this.ambient.active;
+            this.roadFx.group.visible = true;
+            this.mirrorCallsAfter = info.render.calls - c0;
+            this.mirrorTrisAfter = info.render.triangles - t0;
+          },
+        };
+        this.mirrors.render(this.renderer, mirrorMode, this.carPos, this.carQuat, this.cfg.body.cockpit.eye, this.cfg.cogHeight, this.cfg.width, hiddenState);
+        if (this.mirrors.renderedThisFrame) {
+          perf.mirrorCalls = this.mirrorCallsAfter;
+          perf.mirrorTris = this.mirrorTrisAfter;
+        }
+        perf.mirrorMs = performance.now() - tMark;
+        tMark = performance.now();
+      } else {
+        this.mirrors.render(this.renderer, 'off', this.carPos, this.carQuat, [0, 0, 0], 0, this.cfg.width, { before() {}, after() {} });
+      }
+      const c1 = info.render.calls;
+      const t1 = info.render.triangles;
+      const bloomOn = this.gfxDef.bloom > 0;
+      const glassOn = cockpit && this.windscreen.refractActive(cockpit);
+      const aspect = this.renderer.domElement.width / Math.max(1, this.renderer.domElement.height);
+      if (glassOn || bloomOn) {
+        this.postFx.resize(this.renderer.domElement.width, this.renderer.domElement.height);
+        this.postFx.beginScene(this.renderer);
+        this.renderer.render(this.scene, camera);
+        this.postFx.composite(this.renderer, { bloomOn, bloom: this.gfxDef.bloom, glassOn, aspect });
+      } else {
+        this.renderer.render(this.scene, camera);
+        this.postFx.markIdle();
+      }
+      if (cockpit) this.windscreen.renderOverlay(this.renderer, cockpit);
+      perf.mainCalls = info.render.calls - c1;
+      perf.mainTris = info.render.triangles - t1;
+      perf.renderCalls = info.render.calls;
+      perf.renderTris = info.render.triangles;
+      perf.renderMs = performance.now() - tMark;
+      perf.postCalls = this.postFx.stats.passes.scene + this.postFx.stats.passes.bloom + this.postFx.stats.passes.composite;
+      perf.totalMs = perf.mirrorMs + perf.renderMs;
+    }
+  }
+
+  private mirrorCallsAfter = 0;
+  private mirrorTrisAfter = 0;
+
+  /** Effective mirror quality: the user setting, capped by the graphics preset. */
+  private mirrorCap(): MirrorQuality {
+    const cap = this.gfxDef.mirrors;
+    const u = this.envUser.mirrorQuality;
+    if (cap === 'off' || u === 'off') return 'off';
+    if (cap === 'low') return 'low';
+    return u;
+  }
+
+  /** Apply the user environment settings and the graphics preset caps to all environment systems. */
+  private applyEnvGraphics(): void {
+    const g = this.gfxDef;
+    if (!this.mirrors) return;
+    this.mirrors.setQuality(this.mirrorCap());
+    this.windscreen.setQuality(g.screenRain);
+    this.roadFx.setPreset(g);
+    this.ambient.setEnabled(this.envUser.ambientLife);
+    this.ambient.setPreset(g.ambient);
+    if (this.circuitLive && this.track) {
+      this.track.setReflections(g.reflections);
+      this.track.setWetness(this.wx.wetness);
+    }
+    this.wetnessApplied = -1;
+    if (this.model) this.model.setPaintReflections(g.reflections);
+  }
+
+  /** User environment settings (mirror quality, ambient life). Saved by the game store. */
+  setEnvSettings(partial: { mirrorQuality?: MirrorQuality; ambientLife?: boolean }): void {
+    if (partial.mirrorQuality) this.envUser.mirrorQuality = partial.mirrorQuality;
+    if (typeof partial.ambientLife === 'boolean') this.envUser.ambientLife = partial.ambientLife;
+    this.applyEnvGraphics();
+  }
+
+  /** Colour grade overlay: warm at dusk, deep blue at night, cool and grey in cloud / rain, pale in snow. */
+  private updateGrade(): void {
+    const el = this.gradeEl;
+    if (!el) return;
+    const dayK = this.dayKNow;
+    const nightK = this.nightLevelNow;
+    const duskK = this.duskNow;
+    const cloud = this.wx.cloud;
+    const rain = this.wx.rain;
+    const snow = this.wx.snow;
+    // Weighted tint contributions
+    let r = 0, g = 0, b = 0, a = 0;
+    const add = (cr: number, cg: number, cb: number, w: number) => {
+      r += cr * w;
+      g += cg * w;
+      b += cb * w;
+      a += w;
+    };
+    add(255, 138, 70, duskK * 0.22 * dayK);
+    add(18, 32, 78, nightK * 0.3);
+    add(110, 128, 148, cloud * 0.18);
+    add(60, 84, 108, rain * 0.2);
+    add(214, 226, 238, snow * 0.16);
+    if (a < 0.01) {
+      if (this.gradeKey !== 'none') {
+        this.gradeKey = 'none';
+        el.style.display = 'none';
+      }
+      return;
+    }
+    const cr = Math.round(r / a), cg = Math.round(g / a), cb = Math.round(b / a);
+    const al = Math.min(0.4, a).toFixed(3);
+    const key = `${cr},${cg},${cb},${al}`;
+    if (key === this.gradeKey) return;
+    this.gradeKey = key;
+    el.style.display = 'block';
+    el.style.background = `linear-gradient(180deg, rgba(${cr},${cg},${cb},${al}) 0%, rgba(${cr},${cg},${cb},${(Number(al) * 0.35).toFixed(3)}) 100%)`;
+  }
+
+  /** Live state of all environment systems, for telemetry and the cost tests. */
+  getEnvState() {
+    const g = this.gfxDef;
+    const cockpit = this.cameraMode === 2 && !this.road;
+    return {
+      presets: { mirrors: g.mirrors, bloom: g.bloom, screenRain: g.screenRain, ambient: g.ambient, sway: g.sway, reflections: g.reflections, puddles: g.puddles },
+      settings: { ...this.envUser },
+      mirrors: { ...this.mirrors.stats(), effective: this.mirrorCap(), cockpit },
+      windscreen: {
+        quality: this.windscreen.currentQuality,
+        wet: +this.windscreen.wet.toFixed(3),
+        wiper: +this.windscreen.wiper.toFixed(2),
+        refract: this.windscreen.refractActive(cockpit),
+        plain: this.windscreen.plainActive(cockpit),
+      },
+      road: this.roadFx.stats(),
+      ambient: this.ambient.stats(),
+      post: this.postFx.stats,
+      sway: this.circuitLive && this.track ? this.track.swayStats() : { meshes: 0, enabled: false },
+      trackside: this.circuitLive && this.track ? this.track.tracksideStats() : null,
+      grade: this.gradeKey,
+      perf: { ...this.perfNow },
+    };
   }
 
   /** Upper body height (m above ground) at a body-local z position. */
@@ -1462,6 +1737,8 @@ export class DriveSession {
     this.sun.castShadow = g.shadows;
     this.fx.setQuality(g.particles);
     this.carFx.setQuality(Math.min(1, g.particles));
+    this.envUser.mirrorQuality = this.envUser.mirrorQuality ?? 'real';
+    this.applyEnvGraphics();
   }
 
   /** Live graphics state for telemetry / tests. */
@@ -1479,6 +1756,13 @@ export class DriveSession {
       particles: g.particles,
       fogScale: g.fogScale,
       vignette: g.vignette,
+      mirrors: g.mirrors,
+      bloom: g.bloom,
+      screenRain: g.screenRain,
+      ambient: g.ambient,
+      sway: g.sway,
+      reflections: g.reflections,
+      puddles: g.puddles,
     };
   }
 
@@ -1570,6 +1854,7 @@ export class DriveSession {
       angvel: { x: a.x, y: a.y, z: a.z },
       physicsMs: this.physicsMs,
       fx: this.carFx ? this.carFx.stats() : { smoke: 0, sparks: 0, skidQuads: 0 },
+      env: this.mirrors ? this.getEnvState() : null,
       weatherFx: this.fx ? this.fx.stats() : { rain: 0, snow: 0, splash: 0 },
       damage: this.condition.telemetry(),
       time: {

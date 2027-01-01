@@ -9,6 +9,9 @@ import type { GraphicsPreset } from '../garage/GarageStore';
  *  - fogScale: visibility distance multiplier (fog far and near)
  *  - vignette: screen-space vignette overlay opacity
  */
+export type MirrorQuality = 'off' | 'low' | 'real';
+export type ScreenRainQuality = 'off' | 'plain' | 'refract';
+
 export interface GraphicsDef {
   id: GraphicsPreset;
   label: string;
@@ -19,13 +22,27 @@ export interface GraphicsDef {
   particles: number;
   fogScale: number;
   vignette: number;
+  /** Rear-view / side mirror render limit on this preset (off, low-res or real) */
+  mirrors: MirrorQuality;
+  /** Bloom strength (0 = off). One extra full-screen pass plus 3 quarter-res passes */
+  bloom: number;
+  /** Windscreen rain: off, plain overlay drops, or drops that refract the scene behind them */
+  screenRain: ScreenRainQuality;
+  /** Ambient life: birds, boats, foam and distant traffic */
+  ambient: boolean;
+  /** Wind sway on trees, bushes and grass */
+  sway: boolean;
+  /** Environment reflections on wet tarmac and car paint */
+  reflections: boolean;
+  /** Puddle patch fraction (0 = none) */
+  puddles: number;
 }
 
 export const GRAPHICS_DEFS: Record<GraphicsPreset, GraphicsDef> = {
-  low: { id: 'low', label: 'Low', pixelRatio: 0.7, shadows: false, shadowMapSize: 512, shadowExtent: 40, particles: 0.3, fogScale: 0.45, vignette: 0 },
-  medium: { id: 'medium', label: 'Medium', pixelRatio: 1.0, shadows: true, shadowMapSize: 1024, shadowExtent: 46, particles: 0.6, fogScale: 0.75, vignette: 0 },
-  high: { id: 'high', label: 'High', pixelRatio: 1.5, shadows: true, shadowMapSize: 2048, shadowExtent: 55, particles: 1.0, fogScale: 1.0, vignette: 0.55 },
-  ultra: { id: 'ultra', label: 'Ultra', pixelRatio: 2.0, shadows: true, shadowMapSize: 4096, shadowExtent: 65, particles: 1.0, fogScale: 1.1, vignette: 0.85 },
+  low: { id: 'low', label: 'Low', pixelRatio: 0.7, shadows: false, shadowMapSize: 512, shadowExtent: 40, particles: 0.3, fogScale: 0.45, vignette: 0, mirrors: 'off', bloom: 0, screenRain: 'off', ambient: false, sway: false, reflections: false, puddles: 0.35 },
+  medium: { id: 'medium', label: 'Medium', pixelRatio: 1.0, shadows: true, shadowMapSize: 1024, shadowExtent: 46, particles: 0.6, fogScale: 0.75, vignette: 0, mirrors: 'low', bloom: 0, screenRain: 'plain', ambient: true, sway: true, reflections: true, puddles: 0.7 },
+  high: { id: 'high', label: 'High', pixelRatio: 1.5, shadows: true, shadowMapSize: 2048, shadowExtent: 55, particles: 1.0, fogScale: 1.0, vignette: 0.55, mirrors: 'real', bloom: 0.55, screenRain: 'refract', ambient: true, sway: true, reflections: true, puddles: 1 },
+  ultra: { id: 'ultra', label: 'Ultra', pixelRatio: 2.0, shadows: true, shadowMapSize: 4096, shadowExtent: 65, particles: 1.0, fogScale: 1.1, vignette: 0.85, mirrors: 'real', bloom: 0.9, screenRain: 'refract', ambient: true, sway: true, reflections: true, puddles: 1 },
 };
 
 export function isGraphicsPreset(v: string): v is GraphicsPreset {

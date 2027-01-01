@@ -4,6 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { SURFACES, type SurfaceDef } from '../engine/Surface';
 import { getCircuitDef, type TrackDef } from './circuits';
 import { buildCenterline, type CenterSample } from './centerline';
+import { TracksideDetail } from './TracksideDetail';
 
 export { type CenterSample };
 
@@ -106,6 +107,17 @@ export class Track {
   private bldgMatRef: THREE.MeshStandardMaterial | null = null;
   private readonly neonMats: THREE.MeshBasicMaterial[] = [];
   private nightLevel = -1;
+  /** Reflections on wet tarmac (off on the Low preset) */
+  private reflectionsOn = true;
+  /** Wind sway uniforms shared by all foliage materials */
+  private readonly swayUniforms = {
+    time: { value: 0 },
+    carPos: { value: new THREE.Vector3(0, -999, 0) },
+    carVel: { value: new THREE.Vector3() },
+  };
+  private readonly swayAmps: Array<{ value: number }> = [];
+  private swayMeshCount = 0;
+  trackside: TracksideDetail | null = null;
   private readonly fixedBodies: RAPIER.RigidBody[] = [];
   private readonly terrainCell: number;
   private readonly terrainMargin = 140;
@@ -165,7 +177,28 @@ export class Track {
     this.buildSurface();
     this.buildTerrain();
     this.buildColliders();
+    this.trackside = new TracksideDetail(
+      {
+        id: this.id,
+        theme: this.def.theme,
+        halfWidth: this.halfWidth,
+        kerbWidth: this.kerbWidth,
+        barrierOffset: this.barrierOffset,
+        barrierHeight: this.barrierHeight,
+        sampleCount: this.sampleCount,
+        spacing: this.spacing,
+        gridSample: this.gridSample,
+        samples: this.samples,
+        offSurface: this.def.palette.offSurface,
+      },
+      this.world,
+      (body) => this.fixedBodies.push(body),
+      (handle, id) => this.surfaceMap.set(handle, (SURFACES as unknown as Record<string, SurfaceDef>)[id] ?? SURFACES.grass),
+    );
+    this.trackside.build();
+    this.group.add(this.trackside.group);
     this.buildScenery();
+    this.setupSway();
     this.buildLandmarks();
     this.buildTerrainCollider();
   }
@@ -753,6 +786,49 @@ export class Track {
   // Scenery (trees, rocks, buildings, street furniture)
   // =============================================================================================
 
+  /** Low grass tufts at the edge of the run-off (one instanced draw call, swaying with the wind). */
+  private scatterGrass(rng: () => number, count: number, spread: number): void {
+    const pts = this.scatter(rng, count, { minClear: 0, maxSpread: spread, radius: 0.4, minLat: this.barrierOffset + 0.8 });
+    if (pts.length === 0) return;
+    const geo = new THREE.ConeGeometry(0.16, 0.7, 3);
+    geo.translate(0, 0.35, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: 0x5c7a3a, roughness: 1, flatShading: true });
+    mat.name = 'sway';
+    this.disposables.push(geo, mat);
+    this.addInstanced(
+      geo,
+      mat,
+      pts.map((p) => ({ x: p.x, y: p.y - 0.02, z: p.z, yaw: rng() * 6, sx: 1 + rng() * 0.6, sy: 0.7 + rng() * 0.9, sz: 1 + rng() * 0.6 })),
+    );
+  }
+
+  /** Patch foliage materials so vertices sway with wind and push away from a car at speed. */
+  private setupSway(): void {
+    const uTime = this.swayUniforms.time;
+    const uCar = this.swayUniforms.carPos;
+    const uVel = this.swayUniforms.carVel;
+    this.group.traverse((o) => {
+      const mesh = o as THREE.InstancedMesh;
+      if (!(mesh as unknown as { isInstancedMesh?: boolean }).isInstancedMesh) return;
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (!mat || mat.name !== 'sway' || mat.userData.swayPatched) return;
+      mat.userData.swayPatched = true;
+      const amp = { value: 0.24 };
+      this.swayAmps.push(amp);
+      this.swayMeshCount++;
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uSwayTime = uTime;
+        shader.uniforms.uSwayCar = uCar;
+        shader.uniforms.uSwayVel = uVel;
+        shader.uniforms.uSwayAmp = amp;
+        shader.vertexShader =
+          'uniform float uSwayTime; uniform float uSwayAmp; uniform vec3 uSwayCar; uniform vec3 uSwayVel;\n' +
+          shader.vertexShader.replace('#include <project_vertex>', SWAY_PROJECT);
+      };
+      mat.needsUpdate = true;
+    });
+  }
+
   private buildScenery(): void {
     const theme = this.def.theme;
     const rng = mulberry32(2027 + this.id.length * 97);
@@ -771,7 +847,8 @@ export class Track {
     const crownGeo = new THREE.ConeGeometry(2.6, 1.9, 7);
     crownGeo.translate(0, 6.2, 0);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7a5c3c, roughness: 0.95 });
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0x3d7a34, roughness: 0.9 });
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0x3d7a34, roughness: 0.9 })
+    crownMat.name = 'sway';
     this.disposables.push(trunkGeo, crownGeo, trunkMat, crownMat);
     const items = pts.map((p) => ({ x: p.x, y: p.y - 0.1, z: p.z, yaw: rng() * Math.PI * 2, sx: 1, sy: 0.85 + rng() * 0.45, sz: 1 }));
     this.addInstanced(trunkGeo, trunkMat, items, true);
@@ -780,7 +857,8 @@ export class Track {
     // Scrub and rocks on the cliff side
     const bushy = this.scatter(rng, 150, { minClear: 0, maxSpread: 60, radius: 2, side: -1 });
     const bushGeo = new THREE.IcosahedronGeometry(1.4, 0);
-    const bushMat = new THREE.MeshStandardMaterial({ color: 0x6f8a3e, roughness: 1, flatShading: true });
+    const bushMat = new THREE.MeshStandardMaterial({ color: 0x6f8a3e, roughness: 1, flatShading: true })
+    bushMat.name = 'sway';
     this.disposables.push(bushGeo, bushMat);
     const cols = [new THREE.Color(0x8a7a5c), new THREE.Color(0x6f8a3e), new THREE.Color(0x9a8a6a)];
     this.addInstanced(
@@ -797,6 +875,8 @@ export class Track {
     water.position.y = this.waterY;
     this.group.add(water);
     this.disposables.push(waterGeo, waterMat);
+
+    this.scatterGrass(rng, 140, 26);
 
     // Bridge piers
     const bridgeSamples: number[] = [];
@@ -821,7 +901,8 @@ export class Track {
     const crownGeo = new THREE.ConeGeometry(1.7, 5.2, 6);
     crownGeo.translate(0, 3.4, 0);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 0.95 });
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0x24483a, roughness: 0.9 });
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0x24483a, roughness: 0.9 })
+    crownMat.name = 'sway';
     this.disposables.push(trunkGeo, crownGeo, trunkMat, crownMat);
     const items = pts.map((p) => ({ x: p.x, y: p.y - 0.1, z: p.z, yaw: rng() * 6, sx: 1, sy: 0.8 + rng() * 0.8, sz: 1 }));
     this.addInstanced(trunkGeo, trunkMat, items, true);
@@ -863,6 +944,7 @@ export class Track {
     }
     this.addInstanced(peakGeo, rockPeakMat, base, false);
     this.addInstanced(peakGeo, snowPeakMat, caps, false);
+    this.scatterGrass(rng, 160, 24);
   }
 
   private sceneryForest(rng: () => number): void {
@@ -873,7 +955,8 @@ export class Track {
     const crownGeo = new THREE.IcosahedronGeometry(2.6, 0);
     crownGeo.translate(0, 5.2, 0);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x40301f, roughness: 0.95 });
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0x3d6a2c, roughness: 0.95, flatShading: true });
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0x3d6a2c, roughness: 0.95, flatShading: true })
+    crownMat.name = 'sway';
     this.disposables.push(trunkGeo, crownGeo, trunkMat, crownMat);
     const greens = [new THREE.Color(0x3d6a2c), new THREE.Color(0x4f7a30), new THREE.Color(0x2f5c2c), new THREE.Color(0x5b8238)];
     const items = pts.map((p) => ({
@@ -892,13 +975,15 @@ export class Track {
     // Undergrowth
     const bushes = this.scatter(rng, 220, { minClear: 0, maxSpread: 40, radius: 1.4 });
     const bushGeo = new THREE.IcosahedronGeometry(1.0, 0);
-    const bushMat = new THREE.MeshStandardMaterial({ color: 0x4d7a34, roughness: 1, flatShading: true });
+    const bushMat = new THREE.MeshStandardMaterial({ color: 0x4d7a34, roughness: 1, flatShading: true })
+    bushMat.name = 'sway';
     this.disposables.push(bushGeo, bushMat);
     this.addInstanced(
       bushGeo,
       bushMat,
       bushes.map((p) => ({ x: p.x, y: p.y + 0.3, z: p.z, yaw: rng() * 6, sx: 0.8 + rng() * 1.2, sy: 0.5 + rng() * 0.6, sz: 0.8 + rng() * 1.2 })),
     );
+    this.scatterGrass(rng, 180, 24);
   }
 
   private sceneryDesert(rng: () => number): void {
@@ -1364,6 +1449,11 @@ export class Track {
     };
   }
 
+  /** Circuit theme (coast, alpine, forest, desert, urban). */
+  get theme(): string {
+    return this.def.theme;
+  }
+
   /** 0..1 night level: street lamps, lamp glow pools, lit windows and neon come on as it gets dark. */
   setNight(level: number): void {
     const k = Math.max(0, Math.min(1, level));
@@ -1391,12 +1481,40 @@ export class Track {
       m.mat.roughness = roughDry + (roughWet - roughDry) * wet;
       m.mat.metalness = (isRunoff ? 0.0 : 0.05) + (isRunoff ? 0.05 : 0.28) * wet;
       m.mat.color.copy(m.color).multiplyScalar(1 - (isRunoff ? 0.22 : 0.34) * wet);
-      m.mat.envMapIntensity = 0.6 + 1.3 * wet;
+      m.mat.envMapIntensity = (0.6 + 1.3 * wet) * (this.reflectionsOn ? 1 : 0.4);
     }
+  }
+
+  /** Wet-tarmac reflections (glossy env-map sheen): off on the Low preset. */
+  setReflections(on: boolean): void {
+    if (this.reflectionsOn === on) return;
+    this.reflectionsOn = on;
+    const w = this.wetness;
+    this.wetness = -1;
+    this.setWetness(w);
+  }
+
+  /** Per-frame sway: wind time, car position and velocity (reacts to cars passing close at speed). */
+  setSway(time: number, carPos: THREE.Vector3, vel: THREE.Vector3, enabled: boolean): void {
+    this.swayUniforms.time.value = time;
+    this.swayUniforms.carPos.value.copy(carPos);
+    this.swayUniforms.carVel.value.copy(vel);
+    const target = enabled ? 0.24 : 0.0;
+    for (const a of this.swayAmps) a.value = target;
+  }
+
+  swayStats(): { meshes: number; enabled: boolean } {
+    return { meshes: this.swayMeshCount, enabled: this.swayAmps.some((a) => a.value > 0.01) };
+  }
+
+  tracksideStats() {
+    return this.trackside ? this.trackside.stats() : null;
   }
 
   dispose(scene: THREE.Scene): void {
     scene.remove(this.group);
+    this.trackside?.dispose();
+    this.trackside = null;
     for (const d of this.disposables) d.dispose();
     for (const body of this.fixedBodies) this.world.removeRigidBody(body);
     this.fixedBodies.length = 0;
@@ -1405,3 +1523,24 @@ export class Track {
 }
 
 export { Track as Circuit };
+
+
+/** Vertex replacement: wind sway (world space) + push from a passing car. */
+const SWAY_PROJECT = /* glsl */ `
+  vec4 wPos = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    wPos = instanceMatrix * wPos;
+  #endif
+  wPos = modelMatrix * wPos;
+  float swayH = clamp(transformed.y * 0.4, 0.0, 1.3);
+  float gust = sin(uSwayTime * 1.25 + wPos.x * 0.06 + wPos.z * 0.045) * 0.62 + sin(uSwayTime * 2.9 + wPos.x * 0.19 + wPos.z * 0.13) * 0.38;
+  vec2 sd = wPos.xz - uSwayCar.xz;
+  float sdist = max(length(sd), 0.001);
+  float spd = length(uSwayVel.xz);
+  float push = (1.0 - smoothstep(0.6, 8.0, sdist)) * clamp(spd / 14.0, 0.0, 1.0) * (0.55 + swayH * 0.5);
+  vec2 swayOff = vec2(gust, gust * 0.45) * uSwayAmp + (sd / sdist) * push;
+  wPos.x += swayOff.x * swayH;
+  wPos.z += swayOff.y * swayH;
+  vec4 mvPosition = viewMatrix * wPos;
+  gl_Position = projectionMatrix * mvPosition;
+`;

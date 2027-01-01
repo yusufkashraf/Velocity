@@ -61,7 +61,7 @@ export const ENGINE_VOICES: Record<string, EngineVoice> = {
     drive: 0.82, preGain: 2.2,
     cutBase: 520, cutRpm: 1900, cutThr: 2600,
     resHz: 1750, resDb: 7, intakeHz: 4200, intakeDb: 5,
-    induction: 0.35, turbo: 0.0, crackle: 0.85, exhaust: 0.55, loud: 0.96,
+    induction: 0.35, turbo: 0.0, crackle: 0.85, exhaust: 0.55, loud: 1.0,
   },
   // Hard flat-six howl: strong firing + 1.5/3rd orders, boxer burble in the half order
   kestrel: {
@@ -75,11 +75,11 @@ export const ENGINE_VOICES: Record<string, EngineVoice> = {
   // Turbo-charged rush: softer low end, big induction hiss + whistle, boost builds with throttle
   hikari: {
     id: 'hikari', label: 'turbocharged inline-four', cylinders: 4,
-    fire: 0.46, lope: 0.12, hard: 0.3, scream: 0.3, sub: 0.2, buzz: 0.24, rasp: 0.22,
-    drive: 0.62, preGain: 1.9,
+    fire: 0.46, lope: 0.12, hard: 0.34, scream: 0.32, sub: 0.2, buzz: 0.24, rasp: 0.22,
+    drive: 0.72, preGain: 2.15,
     cutBase: 360, cutRpm: 1150, cutThr: 1900,
     resHz: 900, resDb: 5, intakeHz: 2400, intakeDb: 6,
-    induction: 0.85, turbo: 0.95, crackle: 0.5, exhaust: 0.3, loud: 0.9,
+    induction: 0.88, turbo: 1.0, crackle: 0.55, exhaust: 0.34, loud: 0.94,
   },
   // Deep lopey pushrod V8: heavy half-order lope at idle, big sub, low filter, loud crackle
   vanguard: {
@@ -92,21 +92,21 @@ export const ENGINE_VOICES: Record<string, EngineVoice> = {
   },
   // Raspy, buzzy lightweight four: thin sub, strong 2nd/3rd orders and detuned buzz, high cutoff
   zephyr: {
-    id: 'zephyr', label: 'raspy inline-four', cylinders: 4,
-    fire: 0.42, lope: 0.06, hard: 0.4, scream: 0.44, sub: 0.06, buzz: 0.5, rasp: 0.3,
-    drive: 0.8, preGain: 1.7,
+    id: 'zephyr', label: 'angry buzzy inline-four', cylinders: 4,
+    fire: 0.42, lope: 0.06, hard: 0.42, scream: 0.5, sub: 0.06, buzz: 0.55, rasp: 0.32,
+    drive: 0.86, preGain: 1.8,
     cutBase: 620, cutRpm: 1700, cutThr: 2400,
     resHz: 1500, resDb: 6, intakeHz: 3400, intakeDb: 6,
-    induction: 0.55, turbo: 0.0, crackle: 0.65, exhaust: 0.6, loud: 0.86,
+    induction: 0.55, turbo: 0.0, crackle: 0.72, exhaust: 0.64, loud: 1.04,
   },
   // Smooth big-capacity GT V8: strong low end, rounder filter, lower drive, mellow crackle
   sovereign: {
-    id: 'sovereign', label: 'smooth GT V8', cylinders: 8,
-    fire: 0.55, lope: 0.3, hard: 0.18, scream: 0.16, sub: 0.34, buzz: 0.12, rasp: 0.14,
-    drive: 0.52, preGain: 1.7,
+    id: 'sovereign', label: 'muscular GT V8', cylinders: 8,
+    fire: 0.56, lope: 0.32, hard: 0.2, scream: 0.18, sub: 0.34, buzz: 0.12, rasp: 0.14,
+    drive: 0.6, preGain: 1.85,
     cutBase: 300, cutRpm: 860, cutThr: 1700,
     resHz: 620, resDb: 6, intakeHz: 2000, intakeDb: 4,
-    induction: 0.25, turbo: 0.0, crackle: 0.45, exhaust: 0.25, loud: 0.98,
+    induction: 0.25, turbo: 0.0, crackle: 0.55, exhaust: 0.32, loud: 1.0,
   },
 };
 
