@@ -2,14 +2,18 @@
 
 A 3D browser racing simulator built with TypeScript, Three.js, Rapier 3D and Vite.
 
-This repository currently contains **Phase 1 to Phase 7** of the brief: the project setup, a
-fixed-step physics loop with interpolated rendering, six distinct cars with their own models,
-cockpits, engines, drivetrains and handling, a 3D garage with paint, wheels and setup controls,
-five circuits with full scenery, drive cameras, a HUD with lap, sector and invalid-lap timing,
-three endless driving modes (Highway, Mountain, Scenic) that generate their road in streaming
-chunks, a weather and day/night system, a visual effects pass (sky, textures, contact shadows,
-tyre smoke, marks, sparks), synthesised Web Audio, damage and tyre wear, and saved graphics and
-audio settings. There are no AI opponents and no main menu yet (Phases 8 and 9).
+This repository contains **Phase 1 to Phase 12** (first release): a fixed-step physics loop with
+interpolated rendering, six distinct cars with their own models, cockpits, engines, drivetrains
+and handling, a 3D garage with paint, wheels and setup controls, five circuits with full scenery
+and a weather / day / night pass, three endless driving modes, synthesised Web Audio, damage and
+tyre wear, a main menu with Quick Race, Championship, Free Practice, Endless, Garage and
+Settings, AI opponents with qualifying, penalties and points, visual effect and environment
+passes, hot-lap tools (ghost car, live delta, telemetry overlay), a built-in Auto quality
+benchmark, an installable offline PWA shell and a GitHub Pages deploy workflow.
+
+Quick start: [PLAYING.md](PLAYING.md). Online target:
+https://yusufkashraf.github.io/Velocity/ (Pages must be switched on once in the repo settings,
+see the workflow note below and the Phase 12 section).
 
 ## Run
 
@@ -436,6 +440,50 @@ Which modes get what:
 Race panel note: the delta row sits under BEST LAP; sector splits stay in the lap panel (hidden
 during a race). Settings save / restore on reload; the regression harness (solo laps, race
 spreads, difficulty spread, penalty, qualifying) gives the same numbers as Phase 10.
+
+## First release (Phase 12)
+
+- **Optimization pass** – no look or behaviour change; draw calls and material / geometry counts
+  cut by merging static car geometry per material and sharing materials and textures across car
+  models, plus small per-frame allocation cleanups in the HUD, minimap and ambient life. On Coast:
+
+  | Scene | Before (draw calls / triangles) | After (draw calls / triangles) |
+  | --- | --- | --- |
+  | Free practice, Low | 92 / 51,080 | 56 / 51,080 |
+  | Free practice, High | 113 / 70,480 | 77 / 70,480 |
+  | Race (6 cars), Low | 367 / 65,826 | 147 / 65,826 |
+  | Race (6 cars), High | 399 / 86,118 | 179 / 86,118 |
+
+  Race scene: 785 → 358 meshes, 185 → 109 materials, 662 → 343 geometries. Triangles are
+  unchanged by design. Full table and notes in [docs/CHECKLIST.md](docs/CHECKLIST.md).
+- **Benchmark and Auto quality** – Settings → **Benchmark this device → RUN AUTO QUALITY** runs a
+  fixed scene (Coast, clear, 11:00, chase camera, solo, ghost and telemetry off, the selected car
+  on the grid driven by the autopilot, two physics steps per rendered frame, 12 warm-up + 150
+  measured frames). It reports average and 1% low frame time and picks the preset and resolution
+  scale: average ≤ 8.5 ms → Ultra; ≤ 17.5 ms → High; ≤ 62 ms → Medium with scale
+  16.7 / avg (clamped 0.5–1); slower → Low with scale √(16.7 / avg) (clamped 0.5–1); scale is
+  rounded to 0.05. The new **Resolution scale** slider (50–150 %) multiplies the preset pixel
+  ratio. The result and its settings are saved and shown in Settings.
+- **PWA** – `public/manifest.webmanifest`, icon set in `public/icons/` (192, 512, 512 maskable,
+  180), `public/offline.html`, `public/sw.js`. The service worker precaches the app shell (page,
+  manifest, offline screen, icons) and caches every same-origin asset it fetches (the hashed
+  bundle includes Three.js and the Rapier WASM module; there are no worker files). Navigations
+  are network-first with cached page and offline-screen fallback; all URLs are scope-relative, so
+  it works at the site root and under `/Velocity/`. It is registered in production builds only.
+- **GitHub Pages** – Vite base is `/Velocity/` for builds (dev stays at `/`).
+  `.github/workflows/deploy.yml` builds and deploys on every push to `main` (Node 22, `npm ci`,
+  `npm run build`, `configure-pages`, `upload-pages-artifact`, `deploy-pages`). The first run
+  built the site and then stopped at "Configure GitHub Pages": GitHub Pages is not enabled for
+  the repository yet (Pages API returns 404) and the workflow token cannot create the Pages site.
+  Yusuf must click once: **repo → Settings → Pages → Build and deployment → Source: GitHub
+  Actions**, then re-run the "Deploy to GitHub Pages" workflow (Actions → the run → Re-run all
+  jobs). If Actions are restricted, allow them in Settings → Actions → General.
+- **Whole-game review** – scripted browser pass over every menu screen and mode with no errors
+  (main menu, circuit select, car select, garage, endless ×3, settings, about, practice, pause /
+  options / resume, quick race countdown → racing, championship, all five weather ids, time of
+  day, ghost load, all four presets, resolution slider). Screenshots are not possible in the
+  test browser, so looks were not checked by eye. See [PLAYING.md](PLAYING.md) for how to run
+  and play, controls, and the known rough spots.
 
 ## Garage
 

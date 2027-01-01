@@ -1,7 +1,7 @@
 # Velocity feature checklist
 
 Status values: **Done**, **Partial**, **Not started**.
-Last updated: Phase 8 turn (per-car engine voices, AI opponents, race modes).
+Last updated: Phase 12 turn (first release: optimization, benchmark + auto quality, PWA, Pages deploy, whole-game review).
 
 ## 13. Phase 8 deliverable (per-car engine voices, AI opponents, race modes)
 
@@ -1124,6 +1124,181 @@ Difficulty spread (Coast, Sovereign, 2 laps, seed 777): Easy 58.82, Normal 55.45
 - Overlay history, export or logging – not asked for; the overlay is live only.
 - Race-panel sector splits – skipped: the brief asks for the delta in both panels and the existing sector splits stay where they are (lap panel).
 
+## Phase 12 tests (first release: optimization, benchmark, PWA, Pages deploy, review)
+
+### Optimization pass (Coast, clear, 11:00, chase camera, cloud test browser, software renderer)
+
+What changed (no visual or behaviour change intended):
+
+- `CarModel`: static body parts are merged per material (two buckets: cast shadow and no cast
+  shadow) instead of one mesh per part. The animated parts stay separate: body shell, crack
+  overlay, gauge needles, steering wheel. Wheels are merged per material (rim, tyre, brake disc
+  ...) with the tyre tread kept as its own mesh for the ghost. Shared materials and textures
+  cache across car models (glass, carbon, tyre, rim, disc, interior, seat, dials, needles,
+  strips, accent / rim / caliper by colour, contact shadow, crack texture).
+- `AmbientLife`: one reusable quaternion instead of one per bird / object per frame.
+- `Minimap`: fixed `MAP_UP` constant instead of allocating per frame.
+- `Hud`: race standings HTML is rebuilt only when the standings signature changes.
+
+| Scene | Draw calls before → after | Triangles before → after | Geometries | Textures |
+| --- | --- | --- | --- | --- |
+| Free practice, Low | 92 → 56 | 51,080 → 51,080 | 84 → – | 12 → – |
+| Free practice, High | 113 → 77 | 70,480 → 70,480 | 91 → – | 19 → – |
+| Race (6 cars), Low | 367 → 147 | 65,826 → 65,826 | 321 → 143 | 22 → 17 |
+| Race (6 cars), High | 399 → 179 | 86,118 → 86,118 | 321 → 143 | 24 → 19 |
+
+Race scene total: 785 → 358 meshes, 185 → 109 materials, 662 → 343 geometries; about 61 shader
+programs. Triangles are unchanged by design (the merge does not remove faces). The practice
+Low and High rows were measured before and after in the same conditions (a later spot check
+read 57 / 53,000 for practice Low because the ghost and ambient life vary). CPU submit time in
+the software renderer (median, noisy ±0.3 ms): Low 1.3 → 0.8 ms, High 3.1 → 2.8 ms. Real GPU
+frame time is not measured (the test browser has no GPU).
+
+Things examined and left alone: texture sizes (all procedural, already small), shadow-map
+settings, object pooling (the remaining per-frame objects are pooled or tiny), and the weather
+/ audio / physics update loops (they already skip work when a feature is off).
+
+### Benchmark and Auto quality
+
+`Game.runAutoQuality(framesArg?)`: fixed scene = Coast, clear weather, 11:00, chase camera, solo,
+ghost off, telemetry off, the selected car on the grid driven by the test autopilot
+(latAccel 8.6, brakeDecel 7.5), two physics steps per rendered frame, 12 warm-up frames + 150
+measured frames (about 6–7 s at 60 fps). Frame time is the rAF interval; 1% low is the average of
+the slowest 1 % of frames. Rule: average ≤ 8.5 ms → Ultra; ≤ 17.5 → High; ≤ 62 → Medium with
+resolution scale clamp(16.7 / avg, 0.5–1); slower → Low with scale clamp(√(16.7 / avg), 0.5–1);
+scale rounded to 0.05. The result is saved in `velocity.garage.v1` (`benchmark`, `graphics`,
+`resolutionScale`), the previous scene and settings are restored, and the Settings screen shows
+the result.
+
+New state: `resolutionScale` (0.5–1.5, default 1) and `benchmark` (`{ avgMs, low1Ms, fps, frames,
+preset, scale }`). Pixel ratio = min(3, min(devicePixelRatio, preset.pixelRatio) × resolutionScale).
+Settings has a **Resolution scale** slider and a **Benchmark this device** card with **RUN AUTO
+QUALITY**.
+
+Tested in the browser (`g.runAutoQuality(16)` on the cloud test browser, software renderer):
+average 458.28 ms (2.2 fps), 1% low 480.4 ms → picked Low preset, 50 % resolution
+(pixel ratio 0.35 = 0.7 × 0.5); overlay hid itself, Settings re-opened with "Average 458.3 ms
+(2 fps) · 1% low 480.4 ms → Low preset, 50% resolution"; `benchmark` and `resolutionScale` were
+saved; store state restored; no errors. The slider was tested through `onMenuSet`: 0.8 → pixel
+ratio 0.56, 0.5 → 0.35. Determinism: the path, camera, timesteps and frame count are fixed; only
+the frame timing depends on the device and its load (so the 150-frame run is the real measure,
+the 16-frame run was only for the cloud browser's 10 s limit).
+
+### PWA
+
+- `public/manifest.webmanifest`: name, short name, standalone, landscape, theme `#07090d`,
+  start URL `./`, icons 192 / 512 / 512 maskable; `public/icons/` also has a 180 px apple icon.
+  Icons are generated from the same "V" mark as the favicon (PNG, dark tile, lime mark).
+- `public/offline.html`: styled offline screen with TRY AGAIN and auto-return when online.
+- `public/sw.js` (v1): install precaches `./`, `index.html`, `manifest.webmanifest`,
+  `offline.html` and the four icons; fetch = network-first for navigations (fallback cached
+  `index.html`, then `offline.html`), cache-first for other same-origin GETs (the hashed bundle
+  and every module are stored in the runtime cache; the Rapier WASM is inlined in the JS bundle,
+  there are no worker files); activate deletes older `velocity-*` caches. All URLs are resolved
+  from `self.registration.scope`, so the same worker works at `/` and at `/Velocity/`.
+- `src/main.ts` registers `<base>sw.js` with scope `<base>` in production builds only.
+- Build check: `dist/` has `index.html`, `manifest.webmanifest`, `offline.html`, `sw.js`,
+  `icons/`, `assets/index-*.js` (5.32 MB) and `assets/index-*.css` (32.5 KB); the only absolute
+  URLs in `index.html` are `/Velocity/assets/...` and both files exist; the bundle contains no
+  `new Worker(` and no `import.meta.url`.
+- Browser check (dev preview, worker registered by hand, then removed): install cached the 8
+  shell URLs, the manifest and all icons (PNG content types correct), `offline.html` cached with
+  its heading; after one reload the runtime cache held 57 entries including `/src/main.ts`,
+  `/src/game/Game.ts`, `/src/style.css`, the Three.js bundle and
+  `@dimforge_rapier3d-compat.js`; the worker was in control and the game booted. Not tested:
+  an actual network-off reload (the cloud browser has no offline switch) and the look of the
+  offline screen.
+
+### GitHub Pages
+
+- `vite.config.ts`: base `/Velocity/` for `command === 'build'`, `/` for the dev server.
+- `.github/workflows/deploy.yml`: on push to `main` and `workflow_dispatch`; permissions
+  `contents: read`, `pages: write`, `id-token: write`; build job = checkout, Node 22 with npm
+  cache, `npm ci`, `npm run build`, `actions/configure-pages@v5` (`enablement: true`),
+  `actions/upload-pages-artifact@v3` (path `dist`); deploy job = `actions/deploy-pages@v4` in the
+  `github-pages` environment.
+- Repository visibility: public (`api.github.com/repos/yusufkashraf/Velocity` →
+  `"private": false`); the Actions workflows API answers 200.
+- First run (53111482532, commit 2c022b7): checkout, Node setup, `npm ci` and `npm run build`
+  succeeded in CI; the job failed at step "Configure GitHub Pages" (deploy skipped). The Pages
+  API still returns 404, so Pages is not enabled for the repo and the workflow's token is not
+  allowed to create the Pages site. Site URL `https://yusufkashraf.github.io/Velocity/` returned
+  404 at the time of writing. Nothing was renamed or restructured.
+- Needed from Yusuf (once): repo → **Settings → Pages → Build and deployment → Source: GitHub
+  Actions**, then Actions → **Deploy to GitHub Pages** → **Re-run all jobs** (or push anything).
+  The repo is public, so no plan change is needed. If Actions are limited, set Settings →
+  Actions → General → Allow all actions.
+
+### Whole-game review (browser, scripts + DOM, no screenshots)
+
+All of these ran with an error / unhandled-rejection listener attached and produced no errors:
+main menu items (Quick Race, Championship, Circuit Select, Car Select, Garage, Endless Modes,
+Settings, About); Circuit Select 5 cards with the current one marked, picking Desert changes the
+circuit; Car Select 6 cards, picking Zephyr S changes the car; Garage opens, renders and its
+BACK button returns to the menu; Endless screen lists highway / scenic / mountain and each starts
+a drive with road + run state, steps physics, returns to menu; Settings shows 6 groups, 13
+sliders (including Resolution scale) and the Auto quality card with the last result; About
+renders; Practice starts (Coast, Sovereign) and steps 240 ticks; Pause → pause settings → close →
+resume; Quick Race starts (6 racers), steps 1,000 ticks to state `racing` with HUD visible;
+Championship starts (mode championship, 2 laps, 6 racers); all 5 weather ids and time 21:00 apply
+and step; ghost loads from the stored 54,818-byte Coast file; all four presets set the expected
+pixel ratios (Low 0.35, Medium / High / Ultra 0.5 at resolution scale 0.5 and devicePixelRatio 1);
+Resolution scale slider applies as above. Looks were not inspected by eye (screenshots time
+out in the cloud browser).
+
+### Regression checks (existing harness, same versions as Phase 11)
+
+Identical to Phase 11 (no physics, AI, race, audio, damage, mirror, weather, ghost, delta or
+telemetry logic was changed by the optimization pass; only rendering lists and allocations).
+
+Solo AI laps, Coast, expert, 2 laps, seed 777, best lap (s) — all with 0 off-track, resets,
+recoveries, mistakes: Aurelia 53.71, Kestrel 53.94, Hikari 53.02, Vanguard 53.73, Zephyr 53.14,
+Sovereign 54.15.
+
+Race spread, normal difficulty, 2 laps, player Sovereign driven by the test AI:
+
+| Circuit | Seeds 4242 / 777 / 1234 | Spread (s) | AI resets | Notes |
+| --- | --- | --- | --- | --- |
+| Coast | all three | 5.67 / 5.29 / 4.54 | 0 / 0 / 0 | winner R. Vega, player 6th |
+| Alpine | 4242 | 17.23 | 0 | 22 AI mistakes, winner R. Vega |
+| Desert | all three | 35.61 / 6.86 / 21.04 | 3 / 0 / 0 | seed 4242: 2 AI penalties, player 4th |
+| Urban | 4242 | 11.16 | 0 | 34 AI mistakes |
+| Forest | 4242 | 40.72 | 7 | 4 AI + 1 player penalty, winner L. Duval |
+
+Difficulty spread (Coast, Sovereign, 2 laps, seed 777, average lap): Easy 58.954, Normal 55.492,
+Hard 54.183, Expert 54.292 s → 8.6 % (bests 58.817 / 55.45 / 54.042 / 54.15).
+`testPenalty('forest')`: 1 penalty, +1 s, off-limit hit at 23.4 s. `testQualifyingAndPoints
+('sovereign')`: order ai1, ai2, player, ai3, ai4, ai5; player slot 3; points 10 / 8 / 6 / 5 / 4 /
+3; second race player last. Typecheck (`npx tsc --noEmit`) and production build (`npm run build`)
+pass (the build also passed in the GitHub Actions build job).
+
+### Rough in this phase (see also Known issues)
+
+- Screens were verified by scripts and DOM, not by eye; the new Settings Auto quality card and
+  the benchmark overlay were not reviewed visually.
+- Real-GPU frame time and the real-device benchmark numbers were not measured (software
+  renderer only); the benchmark takes about 6–7 s at 60 fps (about 3–4 minutes in the software
+  test browser, hence the 16-frame test there).
+- A true offline reload (network off in the browser) was not run in the cloud test browser; the
+  cache contents and offline fallback path were checked instead.
+- GitHub Pages is not enabled yet, so the site is not live; the deploy job stops at
+  "Configure GitHub Pages" until Yusuf enables Pages (see above).
+- The service worker uses one cache version (`v1`); a new deploy with the same shell file names
+  works because online pages are fetched network-first and asset names are hashed, but cached
+  shell files (icons, offline screen, manifest) update only when `VERSION` in `sw.js` is bumped.
+- The benchmark uses the selected car, so the result can differ a little between cars; it is
+  meant to compare runs on the same car and scene.
+
+### Skipped or reduced, and why
+
+- Texture downscaling / atlas packing – skipped: all textures are procedural and small; no waste
+  found there.
+- Frustum culling / instancing for scenery – skipped: circuits already merge scenery into 18–22
+  draw calls; the measured waste was in the cars (now merged).
+- Offline sync / background updates – not asked for; the worker only caches the app.
+- Custom Pages domain / HTTPS setup – not asked for; the default `github.io` URL is used.
+- Visual screenshots of every screen – skipped: the cloud test browser times out on screenshots.
+
 ## Known issues and next steps
 
 1. The car models are built procedurally from a side profile. They are more detailed than the old
@@ -1261,4 +1436,9 @@ Difficulty spread (Coast, Sovereign, 2 laps, seed 777): Easy 58.82, Normal 55.45
     path, but the stored ghost frames stay on the older lap until a lap at least as fast as the
     circuit best is driven with the ghost on.
 42. Endless modes have no lap timer, so they get the telemetry overlay only (no ghost, no delta).
-
+43. First release (Phase 12): the Auto quality benchmark is only as steady as the device at that
+    moment and runs on the selected car; on the software test browser it reports about 2 fps.
+    The PWA shell cache is versioned by hand (`VERSION` in `public/sw.js`); bump it when the
+    manifest, offline screen or icons change. The offline screen and Settings card were checked
+    by script and DOM, not by eye. GitHub Pages needs to be switched on once in the repo settings
+    before the workflow can publish `https://yusufkashraf.github.io/Velocity/`.
