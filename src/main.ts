@@ -7,6 +7,17 @@ declare global {
   }
 }
 
+/** Register the offline service worker (production builds only; it lives at <base>sw.js). */
+async function registerServiceWorker(): Promise<void> {
+  if (!('serviceWorker' in navigator) || !import.meta.env.PROD) return;
+  try {
+    const base = import.meta.env.BASE_URL || './';
+    await navigator.serviceWorker.register(`${base}sw.js`, { scope: base });
+  } catch (err) {
+    console.warn('Velocity: service worker registration failed', err);
+  }
+}
+
 async function boot(): Promise<void> {
   const canvas = document.getElementById('viewport') as HTMLCanvasElement;
   const loading = document.getElementById('loading');
@@ -18,6 +29,7 @@ async function boot(): Promise<void> {
     game.start();
     window.__velocity = game;
     loading?.classList.add('hidden');
+    void registerServiceWorker();
   } catch (err) {
     console.error('Velocity failed to start', err);
     if (loadingText) {

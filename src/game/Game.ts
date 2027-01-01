@@ -10,6 +10,8 @@ import {
   type ControlsSettings,
   type CameraSettings,
   type AccessibilitySettings,
+  type BenchmarkResult,
+  type GraphicsPreset,
 } from '../garage/GarageStore';
 import { getCarSpecs } from '../garage/performance';
 import { GarageUI, type GarageUIHandlers } from '../ui/GarageUI';
@@ -31,6 +33,7 @@ import { ENDLESS_MODES, getEndlessDef, isEndlessId } from '../tracks/endlessMode
 import { isWeatherId, type WeatherId } from '../systems/Weather';
 import { formatClock } from '../systems/TimeOfDay';
 import { formatLapTime } from '../systems/LapTimer';
+import { Autopilot } from '../dev/autopilot';
 import {
   raceModeDef,
   loadChampionship,
@@ -63,6 +66,8 @@ export class Game {
   private minimap: Minimap | null = null;
   private telemetryOverlay: TelemetryOverlay | null = null;
   private telemetryMs = 0;
+  private benchRunning = false;
+  private benchFrame = 0;
   private mapPanel: HTMLElement | null = null;
   private mapMs = 0;
   private hudMs = 0;
@@ -494,6 +499,10 @@ export class Game {
       ambientLife: s.accessibility.ambientLife,
       ghost: s.accessibility.ghost,
       telemetry: s.accessibility.telemetry,
+      resolutionScale: s.resolutionScale,
+      autoQuality: s.benchmark
+        ? `Average ${s.benchmark.avgMs.toFixed(1)} ms (${Math.round(s.benchmark.fps)} fps) · 1% low ${s.benchmark.low1Ms.toFixed(1)} ms → ${graphicsDef(s.benchmark.preset).label} preset, ${Math.round(s.benchmark.scale * 100)}% resolution`
+        : 'Not run yet',
       champRound: champ.round,
       champRounds: champMode.rounds,
       champPoints: champ.points[PLAYER_ID] ?? 0,
@@ -568,6 +577,9 @@ export class Game {
         break;
       case 'reset-settings':
         this.resetFeelSettings();
+        break;
+      case 'auto-quality':
+        void this.runAutoQuality();
         break;
       default:
         break;
@@ -676,6 +688,15 @@ export class Game {
       case 'telemetry':
         this.setAccessibilitySettings({ telemetry: Boolean(value) });
         break;
+      case 'resolutionScale': {
+        const v = Number(value);
+        if (isFinite(v)) {
+          this.store.state.resolutionScale = Math.max(0.5, Math.min(1.5, v));
+          this.store.save();
+          this.applyGraphics();
+        }
+        break;
+      }
       default:
         break;
     }
@@ -683,6 +704,150 @@ export class Game {
   }
 
   /** Put controls, camera and accessibility back to their defaults (saved). */
+  // ---------------------------------------------------------------------------------------------
+  // Benchmark mode + one-click auto quality
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Built-in benchmark: a fixed scene (Coast, clear weather, 11:00, chase camera, solo car on
+   * the grid driven by a pure-pursuit path for 2 physics steps per rendered frame), a fixed
+   * number of frames (150 measured + 12 warm-up). Reports average and 1% low frame time and
+   * picks a graphics preset and resolution scale for this machine. The result is saved in
+   * settings. Returns the result so tests can call it directly with a smaller frame count.
+   */
+  async runAutoQuality(framesArg?: number): Promise<BenchmarkResult | null> {
+    if (this.benchRunning) return null;
+    if (this.mode !== 'menu') this.toMenu();
+    this.benchRunning = true;
+    const store = this.store;
+    // Fixed benchmark settings (the user's saved scene / settings are restored afterwards)
+    const prevGhost = store.state.accessibility.ghost;
+    const prevTelemetry = store.state.accessibility.telemetry;
+    const overlay = document.getElementById('bench-overlay');
+    const titleEl = document.getElementById('bench-title');
+    const barEl = document.getElementById('bench-bar-fill');
+    const statusEl = document.getElementById('bench-status');
+    const resultEl = document.getElementById('bench-result');
+    const frames = Math.max(4, Math.round(framesArg ?? 150));
+    const warm = 12;
+    const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+    let result: BenchmarkResult | null = null;
+    try {
+      this.loop.stop();
+      overlay?.classList.remove('hidden');
+      if (titleEl) titleEl.textContent = 'BENCHMARK RUNNING';
+      if (barEl) barEl.style.width = '0%';
+      if (resultEl) resultEl.textContent = '';
+      if (statusEl) statusEl.textContent = 'Preparing fixed benchmark scene…';
+      this.drive.clearRace();
+      this.drive.setCircuit('coast');
+      this.drive.setWeather('clear', true);
+      this.drive.setTime(11, false);
+      const cfg = getCarConfig(store.state.selectedCarId);
+      const custom = store.get(cfg.id);
+      this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
+      this.drive.cameraMode = 0;
+      this.drive.setGhostMode('off');
+      this.drive.setTelemetryEnabled(false);
+      this.telemetryOverlay?.setVisible(false);
+      // Reference preset: Medium at scale 1.0 (measured once, then scaled by the rule below)
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, graphicsDef('medium').pixelRatio));
+      this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+      this.drive.setGraphics('medium');
+      const pilot = new Autopilot(this.drive.benchTrack, cfg, { latAccel: 8.6, brakeDecel: 7.5 });
+      const times: number[] = [];
+      this.benchFrame = 0;
+      const total = warm + frames;
+      let last = performance.now();
+      await new Promise<void>((resolve) => {
+        const stepFrame = () => {
+          // Two fixed physics steps (1/120 s each) per rendered frame: frame-rate independent path
+          for (let k = 0; k < 2; k++) this.drive.benchAutoStep(pilot);
+          this.drive.render(0.5, 1 / 60);
+          const now = performance.now();
+          if (this.benchFrame >= warm) times.push(now - last);
+          last = now;
+          this.benchFrame++;
+          if (barEl) barEl.style.width = `${Math.min(100, (this.benchFrame / total) * 100).toFixed(0)}%`;
+          if (statusEl) statusEl.textContent = `Frame ${Math.min(frames, this.benchFrame)} / ${frames}`;
+          if (this.benchFrame >= total) {
+            resolve();
+            return;
+          }
+          requestAnimationFrame(stepFrame);
+        };
+        requestAnimationFrame(stepFrame);
+      });
+      // Statistics: average frame time and 1% low (mean of the slowest 1% of frames)
+      const sorted = [...times].sort((a, b) => a - b);
+      const avgMs = times.reduce((a, b) => a + b, 0) / Math.max(1, times.length);
+      const worstCount = Math.max(1, Math.ceil(times.length * 0.01));
+      let worstSum = 0;
+      for (let i = 0; i < worstCount; i++) worstSum += sorted[sorted.length - 1 - i];
+      const low1Ms = worstSum / worstCount;
+      const fps = 1000 / avgMs;
+      // Pick a preset and resolution scale: target = 16.7 ms (60 fps)
+      let preset: GraphicsPreset;
+      let scale = 1;
+      if (avgMs <= 8.5) preset = 'ultra';
+      else if (avgMs <= 17.5) preset = 'high';
+      else if (avgMs <= 62) {
+        preset = 'medium';
+        scale = Math.max(0.5, Math.min(1, 16.7 / avgMs));
+      } else {
+        preset = 'low';
+        scale = Math.max(0.5, Math.min(1, Math.sqrt(16.7 / avgMs)));
+      }
+      scale = Math.round(scale * 20) / 20;
+      result = {
+        avgMs: +avgMs.toFixed(2),
+        low1Ms: +low1Ms.toFixed(2),
+        fps: +fps.toFixed(1),
+        frames,
+        preset,
+        scale,
+      };
+      store.state.graphics = preset;
+      store.state.resolutionScale = scale;
+      store.state.benchmark = result;
+      store.save();
+      if (titleEl) titleEl.textContent = 'BENCHMARK COMPLETE';
+      if (barEl) barEl.style.width = '100%';
+      if (statusEl) statusEl.textContent = 'Applied to your settings.';
+      if (resultEl) {
+        resultEl.textContent = `Average ${result.avgMs.toFixed(1)} ms (${Math.round(result.fps)} fps) · 1% low ${result.low1Ms.toFixed(1)} ms\nPicked: ${graphicsDef(preset).label} preset, ${Math.round(scale * 100)}% resolution`;
+      }
+      await sleep(900);
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `Benchmark failed: ${String(err)}`;
+    } finally {
+      overlay?.classList.add('hidden');
+      // Restore the saved scene and the option switches the benchmark changed
+      this.drive.setGhostMode(prevGhost);
+      this.drive.setTelemetryEnabled(prevTelemetry);
+      const s = store.state;
+      this.drive.clearRace();
+      if (s.playMode === 'endless') {
+        this.drive.setEndless(s.endlessModeId);
+      } else {
+        this.drive.setCircuit(s.circuitId);
+      }
+      this.drive.setWeather(s.weather, true);
+      this.drive.setTime(s.timeOfDay, s.timeCycle);
+      const cfg = getCarConfig(s.selectedCarId);
+      const custom = store.get(cfg.id);
+      this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
+      this.drive.cameraMode = 0;
+      this.applyGraphics();
+      this.benchRunning = false;
+      this.menuUI.setValues(this.menuValues());
+      this.menuUI.showScreen('settings');
+      this.refreshMenu(false);
+      this.loop.start();
+    }
+    return result;
+  }
+
   resetFeelSettings(): void {
     this.store.state.controls = { ...DEFAULT_CONTROLS };
     this.store.state.camera = { ...DEFAULT_CAMERA };
@@ -1090,7 +1255,8 @@ export class Game {
   /** Push the saved graphics preset into the renderer, HUD vignette and the drive session. */
   private applyGraphics(): void {
     const def = graphicsDef(this.store.state.graphics);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, def.pixelRatio));
+    const scale = this.store.state.resolutionScale;
+    this.renderer.setPixelRatio(Math.min(3, Math.min(window.devicePixelRatio || 1, def.pixelRatio) * scale));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.drive.setGraphics(def.id);
     const v = document.querySelector<HTMLElement>('.vignette');

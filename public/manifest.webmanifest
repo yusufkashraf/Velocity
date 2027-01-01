@@ -1,0 +1,17 @@
+{
+  "name": "Velocity — Racing Simulator",
+  "short_name": "Velocity",
+  "description": "3D browser racing simulator with quick races, championship, endless modes, a ghost car, live delta and telemetry overlay.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#07090d",
+  "theme_color": "#07090d",
+  "categories": ["games", "sports"],
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

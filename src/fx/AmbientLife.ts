@@ -32,6 +32,7 @@ const _e = new THREE.Euler();
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3(1, 1, 1);
 const _up = new THREE.Vector3(0, 1, 0);
+const _qe = new THREE.Quaternion();
 
 interface Bird {
   cx: number;
@@ -310,7 +311,8 @@ export class AmbientLife {
         _p.set(b.x, waterY + 0.25 + bob, b.z);
         _q.setFromAxisAngle(_up, b.yaw);
         _e.set(Math.sin(time * 1.1 + b.phase) * 0.05, 0, Math.sin(time * 1.5 + b.phase) * 0.08, 'YXZ');
-        _q.multiply(new THREE.Quaternion().setFromEuler(_e));
+        _qe.setFromEuler(_e);
+        _q.multiply(_qe);
         _s.set(1, 1, 1);
         _m.compose(_p, _q, _s);
         this.hullMesh.setMatrixAt(i, _m);

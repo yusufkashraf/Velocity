@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#07090d" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2307090d'/%3E%3Cpath d='M6 8l10 16L26 8h-5l-5 8-5-8z' fill='%23d8ff3c'/%3E%3C/svg%3E" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Velocity" />
     <title>Velocity — Racing Simulator</title>
   </head>
   <body>
@@ -214,6 +220,16 @@
       <div id="menu-root" class="menu-root hidden"></div>
       <!-- Pause menu + settings opened while paused -->
       <div id="pause-root" class="pause-root hidden"></div>
+
+      <div id="bench-overlay" class="bench-overlay hidden">
+        <div class="bench-card glass">
+          <span class="kicker">AUTO QUALITY</span>
+          <h2 id="bench-title">BENCHMARK RUNNING</h2>
+          <div class="bench-bar"><i id="bench-bar-fill"></i></div>
+          <p id="bench-status">Preparing fixed benchmark scene…</p>
+          <div id="bench-result" class="bench-result"></div>
+        </div>
+      </div>
 
       <div id="loading" class="loading">
         <div class="loading-inner">

@@ -61,6 +61,16 @@ export const DEFAULT_CAMERA: CameraSettings = {
 
 export type GhostMode = 'off' | 'best';
 
+/** Result of the built-in auto-quality benchmark (stored in settings). */
+export interface BenchmarkResult {
+  avgMs: number;
+  low1Ms: number;
+  fps: number;
+  frames: number;
+  preset: GraphicsPreset;
+  scale: number;
+}
+
 export interface AccessibilitySettings {
   /** Speed-based field of view change (default on) */
   dynamicFov: boolean;
@@ -116,6 +126,10 @@ export interface GarageState {
   /** Slow day/night cycle instead of a fixed time */
   timeCycle: boolean;
   graphics: GraphicsPreset;
+  /** Resolution multiplier on top of the preset's pixel ratio (0.5 .. 1.5) */
+  resolutionScale: number;
+  /** Last auto-quality benchmark result, or null when it has not been run */
+  benchmark: BenchmarkResult | null;
   audioVolume: number;
   audioMuted: boolean;
   /** Circuit play style: free practice or a race */
@@ -205,6 +219,8 @@ export class GarageStore {
       timeOfDay: 10.5,
       timeCycle: false,
       graphics: 'high',
+      resolutionScale: 1,
+      benchmark: null,
       audioVolume: 0.7,
       audioMuted: false,
       raceMode: 'free',
@@ -243,6 +259,20 @@ export class GarageStore {
       if (typeof parsed.timeCycle === 'boolean') base.timeCycle = parsed.timeCycle;
       if (parsed.graphics === 'low' || parsed.graphics === 'medium' || parsed.graphics === 'high' || parsed.graphics === 'ultra') {
         base.graphics = parsed.graphics;
+      }
+      if (typeof parsed.resolutionScale === 'number' && isFinite(parsed.resolutionScale)) {
+        base.resolutionScale = clamp(parsed.resolutionScale, 0.5, 1.5);
+      }
+      const pb = parsed.benchmark as Partial<BenchmarkResult> | null | undefined;
+      if (pb && typeof pb === 'object' && typeof pb.avgMs === 'number' && isFinite(pb.avgMs) && pb.avgMs > 0) {
+        base.benchmark = {
+          avgMs: pb.avgMs,
+          low1Ms: typeof pb.low1Ms === 'number' && isFinite(pb.low1Ms) ? pb.low1Ms : pb.avgMs,
+          fps: typeof pb.fps === 'number' && isFinite(pb.fps) ? pb.fps : 1000 / pb.avgMs,
+          frames: typeof pb.frames === 'number' && isFinite(pb.frames) ? pb.frames : 0,
+          preset: typeof pb.preset === 'string' && ['low', 'medium', 'high', 'ultra'].includes(pb.preset) ? (pb.preset as GraphicsPreset) : base.graphics,
+          scale: typeof pb.scale === 'number' && isFinite(pb.scale) ? clamp(pb.scale, 0.5, 1.5) : 1,
+        };
       }
       if (typeof parsed.audioVolume === 'number' && isFinite(parsed.audioVolume)) {
         base.audioVolume = clamp(parsed.audioVolume, 0, 1);

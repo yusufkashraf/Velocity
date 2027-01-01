@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite';
 
-export default defineConfig({
-  base: './',
+// The production build is served from a sub-folder on GitHub Pages (https://<user>.github.io/Velocity/),
+// so every built asset URL gets the /Velocity/ base. The dev server stays at the site root.
+export default defineConfig(({ command }) => ({
+  base: command === 'build' ? '/Velocity/' : '/',
   server: {
     host: '0.0.0.0',
     port: 3001,
@@ -10,4 +12,4 @@ export default defineConfig({
     target: 'es2022',
     chunkSizeWarningLimit: 3000,
   },
-});
+}));

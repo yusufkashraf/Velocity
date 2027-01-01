@@ -2231,6 +2231,93 @@ body.minimap-off .map-panel {
   display: none;
 }
 
+/* ---------- Auto quality benchmark overlay ---------- */
+.bench-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 6, 10, 0.88);
+  backdrop-filter: blur(6px);
+}
+
+.bench-overlay.hidden {
+  display: none;
+}
+
+.bench-card {
+  width: min(520px, 88vw);
+  padding: 26px 28px 24px;
+  border-radius: 18px;
+  text-align: left;
+}
+
+.bench-card h2 {
+  margin: 6px 0 14px;
+  font-size: 22px;
+  letter-spacing: 0.06em;
+}
+
+.bench-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+
+.bench-bar i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.08s linear;
+}
+
+.bench-card p {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.72);
+  line-height: 1.45;
+}
+
+.bench-result {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--accent);
+  font-weight: 600;
+  white-space: pre-line;
+}
+
+.auto-quality .auto-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 10px 0 8px;
+  flex-wrap: wrap;
+}
+
+.auto-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.auto-text b {
+  font-size: 13px;
+}
+
+.auto-text span {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.66);
+  line-height: 1.4;
+}
+
 .time-row.faster .t-value {
   color: var(--accent);
 }

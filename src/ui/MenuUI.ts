@@ -46,6 +46,8 @@ export interface MenuValues {
   ambientLife: boolean;
   ghost: string;
   telemetry: boolean;
+  resolutionScale: number;
+  autoQuality: string;
   champRound: number;
   champRounds: number;
   champPoints: number;
@@ -141,6 +143,7 @@ const SETTINGS_GROUPS: Group[] = [
       },
       { type: 'toggle', key: 'ambientLife', label: 'Ambient life', hint: 'Birds, boats, waves and distant traffic' },
       { type: 'chips', key: 'ghost', label: 'Ghost car', hint: 'Best lap ghost per circuit (off / best lap only)', options: [{ value: 'off', label: 'Off' }, { value: 'best', label: 'Best lap' }] },
+      { type: 'range', key: 'resolutionScale', label: 'Resolution scale', hint: 'Multiplier on the preset resolution (Auto quality sets this)', min: 0.5, max: 1.5, step: 0.05 },
     ],
   },
   {
@@ -207,6 +210,7 @@ function fmtSetting(key: string, v: SettingValue): string {
     case 'vibration':
     case 'hudScale':
     case 'highContrast':
+    case 'resolutionScale':
       return `${Math.round(v * 100)}%`;
     case 'steerSensitivity':
       return `${v.toFixed(2)}×`;
@@ -800,6 +804,14 @@ export class MenuUI {
       <div class="menu-shade strong"></div>
       <div class="menu-wrap screen settings">
         ${this.subHead(kicker, 'SETTINGS', `Every option saves automatically. Graphics preset: ${graphics ? graphics.pixelRatio + '× resolution, ' + (graphics.shadows ? graphics.shadowMapSize + ' px shadows' : 'no shadows') : ''}.`)}
+        <section class="set-group glass auto-quality">
+          <h3>AUTO QUALITY</h3>
+          <div class="auto-row">
+            <div class="auto-text"><b>Benchmark this device</b><span id="auto-quality-result">${esc(String(this.v('autoQuality')))}</span></div>
+            <button type="button" class="btn" data-nav="set-auto" data-action="auto-quality">RUN AUTO QUALITY</button>
+          </div>
+          <div class="set-hint">Runs a fixed 150-frame lap scene (Coast, clear, 11:00, chase camera) and picks a graphics preset and resolution scale for this machine.</div>
+        </section>
         <div class="settings-grid">${groups}</div>
         <div class="menu-actions">
           <button type="button" class="btn" data-nav="set-reset" data-action="reset-settings">RESET TO DEFAULTS</button>

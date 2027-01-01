@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makeContactShadowTexture, makeCrackTexture } from '../fx/Textures';
 import type { Car } from './Car';
 import type { CarConfig, RimStyle } from './CarConfig';
@@ -23,6 +24,20 @@ const _shadowFwd = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+
+/**
+ * Materials that do not depend on the car or its options are shared by all car models
+ * (one GPU material instead of one per car). They are never disposed by a model.
+ */
+const sharedMats = new Map<string, THREE.Material>();
+function sharedMat<T extends THREE.Material>(key: string, make: () => T): T {
+  let m = sharedMats.get(key);
+  if (!m) {
+    m = make();
+    sharedMats.set(key, m);
+  }
+  return m as T;
+}
 
 interface WheelParts {
   steer: THREE.Group;
@@ -186,7 +201,7 @@ export class CarModel {
       envMapIntensity: 1.35,
     });
     this.paintMat = paint;
-    const glass = new THREE.MeshPhysicalMaterial({
+    const glass = sharedMat('glass', () => new THREE.MeshPhysicalMaterial({
       color: 0x05080d,
       metalness: 0.25,
       roughness: 0.05,
@@ -196,40 +211,24 @@ export class CarModel {
       opacity: 0.62,
       depthWrite: false,
       side: THREE.DoubleSide,
-    });
-    const carbon = new THREE.MeshStandardMaterial({ color: 0x15171b, metalness: 0.45, roughness: 0.5 });
+    }));
+    const carbon = sharedMat('carbon', () => new THREE.MeshStandardMaterial({ color: 0x15171b, metalness: 0.45, roughness: 0.5 }));
     const headMat = new THREE.MeshStandardMaterial({ color: 0xf6f1df, emissive: 0xfff4d6, emissiveIntensity: 1.5, roughness: 0.3 });
     this.headMat = headMat;
     this.brakeMat = new THREE.MeshStandardMaterial({ color: 0x3a0505, emissive: 0xff1a10, emissiveIntensity: 0.6, roughness: 0.35 });
-    const tireMat = new THREE.MeshStandardMaterial({ color: 0x121316, roughness: 0.92, side: THREE.DoubleSide });
-    const rimMat = new THREE.MeshStandardMaterial({ color: opt.wheelColor, metalness: 0.92, roughness: 0.24, envMapIntensity: 1.2, side: THREE.DoubleSide });
-    const rimDarkMat = new THREE.MeshStandardMaterial({ color: 0x1b1d21, metalness: 0.7, roughness: 0.4, side: THREE.DoubleSide });
-    const discMat = new THREE.MeshStandardMaterial({ color: 0x8d9196, metalness: 0.9, roughness: 0.32, side: THREE.DoubleSide });
-    const caliperMat = new THREE.MeshStandardMaterial({ color: opt.caliperColor, metalness: 0.35, roughness: 0.4 });
-    const interiorMat = new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.85 });
-    const seatMat = new THREE.MeshStandardMaterial({ color: 0x2a2c31, roughness: 0.9 });
-    const accentMat = new THREE.MeshStandardMaterial({ color: cfg.visuals.accent, metalness: 0.4, roughness: 0.5 });
-    const dialMat = new THREE.MeshStandardMaterial({ color: 0x0b0e13, roughness: 0.4, metalness: 0.3 });
-    const needleMat = new THREE.MeshStandardMaterial({ color: 0xff6a2a, emissive: 0xff5a1a, emissiveIntensity: 1.2, roughness: 0.4 });
-    const stripMat = new THREE.MeshStandardMaterial({ color: 0x111318, emissive: 0x66e0ff, emissiveIntensity: 0.6, roughness: 0.5 });
-    D.push(
-      paint,
-      glass,
-      carbon,
-      headMat,
-      this.brakeMat,
-      tireMat,
-      rimMat,
-      rimDarkMat,
-      discMat,
-      caliperMat,
-      interiorMat,
-      seatMat,
-      accentMat,
-      dialMat,
-      needleMat,
-      stripMat,
-    );
+    const tireMat = sharedMat('tire', () => new THREE.MeshStandardMaterial({ color: 0x121316, roughness: 0.92, side: THREE.DoubleSide }));
+    const rimMat = sharedMat('rim:' + opt.wheelColor, () => new THREE.MeshStandardMaterial({ color: opt.wheelColor, metalness: 0.92, roughness: 0.24, envMapIntensity: 1.2, side: THREE.DoubleSide }));
+    const rimDarkMat = sharedMat('rimDark', () => new THREE.MeshStandardMaterial({ color: 0x1b1d21, metalness: 0.7, roughness: 0.4, side: THREE.DoubleSide }));
+    const discMat = sharedMat('disc', () => new THREE.MeshStandardMaterial({ color: 0x8d9196, metalness: 0.9, roughness: 0.32, side: THREE.DoubleSide }));
+    const caliperMat = sharedMat('caliper:' + opt.caliperColor, () => new THREE.MeshStandardMaterial({ color: opt.caliperColor, metalness: 0.35, roughness: 0.4 }));
+    const interiorMat = sharedMat('interior', () => new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.85 }));
+    const seatMat = sharedMat('seat', () => new THREE.MeshStandardMaterial({ color: 0x2a2c31, roughness: 0.9 }));
+    const accentMat = sharedMat('accent:' + cfg.visuals.accent, () => new THREE.MeshStandardMaterial({ color: cfg.visuals.accent, metalness: 0.4, roughness: 0.5 }));
+    const dialMat = sharedMat('dial', () => new THREE.MeshStandardMaterial({ color: 0x0b0e13, roughness: 0.4, metalness: 0.3 }));
+    const needleMat = sharedMat('needle', () => new THREE.MeshStandardMaterial({ color: 0xff6a2a, emissive: 0xff5a1a, emissiveIntensity: 1.2, roughness: 0.4 }));
+    const stripMat = sharedMat('strip', () => new THREE.MeshStandardMaterial({ color: 0x111318, emissive: 0x66e0ff, emissiveIntensity: 0.6, roughness: 0.5 }));
+    // Only the per-model materials are disposed with the model
+    D.push(paint, headMat, this.brakeMat);
 
     // ---------- Body shell ----------
     const shape = new THREE.Shape();
@@ -382,7 +381,7 @@ export class CarModel {
       const width = bodyDepth * (1 - body.taperAmount * t) * 0.8;
       const ny = dz / len;
       const nz = -dy / len;
-      const crackTex = makeCrackTexture();
+      const crackTex = sharedMat('crackTex', makeCrackTexture as unknown as () => THREE.Material) as unknown as THREE.Texture;
       const crackMat = new THREE.MeshBasicMaterial({
         map: crackTex,
         color: 0xe6eef7,
@@ -395,7 +394,7 @@ export class CarModel {
       crack.renderOrder = 2;
       this.crackMesh = crack;
       this.crackMat = crackMat;
-      D.push(crackTex, crackMat);
+      D.push(crackMat);
     }
 
     // ---------- Front end ----------
@@ -599,6 +598,21 @@ export class CarModel {
 
     this.scene.add(this.bodyGroup);
 
+    // Merge the static body parts by material: interior, glass, carbon, lights, seats and
+    // trim each become one mesh. The shell (damage dents), the cracked glass overlay, the two
+    // gauge needles and the steering wheel keep their own objects because they animate.
+    {
+      const keepMeshes = new Set<THREE.Mesh>();
+      if (this.shellMesh) keepMeshes.add(this.shellMesh);
+      if (this.crackMesh) keepMeshes.add(this.crackMesh);
+      const exclude = new Set<THREE.Object3D>();
+      if (this.tachNeedle) exclude.add(this.tachNeedle);
+      if (this.speedNeedle) exclude.add(this.speedNeedle);
+      if (this.steeringWheel) exclude.add(this.steeringWheel.parent ?? this.steeringWheel);
+      this.mergeStatic(this.bodyGroup, keepMeshes, exclude);
+      if (this.steeringWheel) this.mergeStatic(this.steeringWheel, new Set(), new Set());
+    }
+
     // ---------- Wheels ----------
     const r = cfg.wheelRadius;
     const widths = [cfg.wheelWidthFront, cfg.wheelWidthFront, cfg.wheelWidthRear, cfg.wheelWidthRear];
@@ -688,15 +702,18 @@ export class CarModel {
       caliper.position.set(Math.sign(xs[i]) * w2 * 0.5, r * 0.34, 0);
       steer.add(caliper);
 
+      // Merge the spinning wheel parts by material (tyre tread stays separate for the ghost)
+      this.mergeStatic(outer, new Set<THREE.Mesh>([treadMesh]), new Set());
+
       this.scene.add(steer);
       this.wheelParts.push({ steer, spinner });
     }
 
     // ---------- Contact shadow (soft blob under the car; the real shadow map fades at speed) ----------
-    const shadowTex = makeContactShadowTexture();
+    const shadowTex = sharedMat('contactShadowTex', makeContactShadowTexture as unknown as () => THREE.Material) as unknown as THREE.Texture;
     const shadowGeo = new THREE.PlaneGeometry(cfg.width * 1.6, cfg.length * 1.14);
     shadowGeo.rotateX(-Math.PI / 2);
-    const shadowMat = new THREE.MeshBasicMaterial({
+    const shadowMat = sharedMat('contactShadowMat', () => new THREE.MeshBasicMaterial({
       map: shadowTex,
       color: 0x000000,
       transparent: true,
@@ -705,14 +722,14 @@ export class CarModel {
       polygonOffset: true,
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
-    });
+    }));
     const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
     shadowMesh.position.set(0, 0.03, 0);
     shadowMesh.renderOrder = 2;
     shadowMesh.frustumCulled = false;
     this.scene.add(shadowMesh);
     this.shadowMesh = shadowMesh;
-    D.push(shadowTex, shadowGeo, shadowMat);
+    D.push(shadowGeo);
   }
 
 
@@ -856,6 +873,66 @@ export class CarModel {
     }
     if (this.steeringWheel) {
       this.steeringWheel.rotation.z = -car.steerAngle * 5.2;
+    }
+  }
+
+  /**
+   * Merge all mesh descendants of `root` (except the keep set and excluded subtrees) by material
+   * into one mesh per material. Geometry is transformed into `root` space, so the result looks
+   * the same while it costs far fewer draw calls.
+   */
+  private mergeStatic(root: THREE.Object3D, keep: Set<THREE.Mesh>, exclude: Set<THREE.Object3D>): void {
+    root.updateMatrixWorld(true);
+    const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    interface Bucket {
+      meshes: THREE.Mesh[];
+      mats: THREE.Matrix4[];
+      cast: boolean;
+      recv: boolean;
+    }
+    // Split by material and shadow flags, so the shadow pass draws the same parts as before
+    const buckets = new Map<string, { mat: THREE.Material; b: Bucket }>();
+    const visit = (node: THREE.Object3D): void => {
+      for (const child of node.children) {
+        if (exclude.has(child)) continue;
+        if ((child as THREE.Mesh).isMesh) {
+          const mesh = child as THREE.Mesh;
+          if (keep.has(mesh) || Array.isArray(mesh.material)) continue;
+          const mat = mesh.material as THREE.Material;
+          const key = mat.uuid + '|' + (mesh.castShadow ? 1 : 0) + '|' + (mesh.receiveShadow ? 1 : 0);
+          let entry = buckets.get(key);
+          if (!entry) {
+            entry = { mat, b: { meshes: [], mats: [], cast: mesh.castShadow, recv: mesh.receiveShadow } };
+            buckets.set(key, entry);
+          }
+          entry.b.meshes.push(mesh);
+          entry.b.mats.push(new THREE.Matrix4().multiplyMatrices(rootInv, mesh.matrixWorld));
+        } else {
+          visit(child);
+        }
+      }
+    };
+    visit(root);
+    for (const { mat, b } of buckets.values()) {
+      if (b.meshes.length < 2) continue;
+      const geos = b.meshes.map((m, i) => {
+        const g = m.geometry.clone();
+        g.applyMatrix4(b.mats[i]);
+        return g;
+      });
+      const merged = mergeGeometries(geos, false);
+      for (const g of geos) g.dispose();
+      if (!merged) continue;
+      merged.computeBoundingSphere();
+      merged.computeBoundingBox();
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = b.cast;
+      mesh.receiveShadow = b.recv;
+      mesh.matrixAutoUpdate = false;
+      for (const m of b.meshes) m.parent?.remove(m);
+      // Original geometries stay in `disposables` and are freed with the model
+      this.disposables.push(merged);
+      root.add(mesh);
     }
   }
 

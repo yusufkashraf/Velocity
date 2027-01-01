@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 
+const MAP_UP = new THREE.Vector3(0, 1, 0);
+
 export interface MinimapCar {
   x: number;
   z: number;
@@ -88,7 +90,7 @@ export class Minimap {
     if (player) {
       const [x, y] = this.project(player.x, player.z);
       // Heading: forward (0,0,-1) rotated by the car yaw
-      this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), data.heading);
+      this.q.setFromAxisAngle(MAP_UP, data.heading);
       this.v.set(0, 0, -1).applyQuaternion(this.q);
       // World x -> right, world z -> down on the map (normalised by the same scale)
       const dx = this.v.x * this.map.sx;

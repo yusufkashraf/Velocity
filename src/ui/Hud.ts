@@ -395,16 +395,16 @@ export class Hud {
       this.racePenaltyEl.classList.toggle('show', r.penalties > 0);
       L.pen = pen;
     }
-    // Standings
-    const html = r.standings
-      .map(
-        (s) =>
-          `<div class="standing-row${s.isPlayer ? ' me' : ''}${s.finished ? ' done' : ''}"><b>${s.position}</b><span>${s.name}</span><span class="gap">${s.gap}</span></div>`,
-      )
-      .join('');
-    if (html !== L.standings) {
+    // Standings: rebuild the HTML only when a row actually changed
+    let sig = '';
+    for (const s of r.standings) sig += `${s.position}|${s.name}|${s.gap}|${s.finished ? 1 : 0}|${s.isPlayer ? 1 : 0};`;
+    if (sig !== L.standings) {
+      let html = '';
+      for (const s of r.standings) {
+        html += `<div class="standing-row${s.isPlayer ? ' me' : ''}${s.finished ? ' done' : ''}"><b>${s.position}</b><span>${s.name}</span><span class="gap">${s.gap}</span></div>`;
+      }
       this.raceStandingsEl.innerHTML = html;
-      L.standings = html;
+      L.standings = sig;
     }
     // Start lights: shown during the countdown and while the GO flash is up
     const lightsVisible = r.state === 'countdown' || r.goFlash > 0;

@@ -1258,6 +1258,25 @@ export class DriveSession {
     this.refreshDeltaRef();
   }
 
+  /** Benchmark helper: the active track and one scripted physics step (no real input needed). */
+  get benchTrack(): Track {
+    return this.track;
+  }
+
+  benchAutoStep(pilot: { control(car: Car, idx: number): CarInput }): void {
+    const inp = pilot.control(this.car, this.sampleIdx);
+    const fake = {
+      throttle: inp.throttle,
+      brake: inp.brake,
+      steer: inp.steer,
+      handbrake: inp.handbrake,
+      consumePress: () => false,
+      isPadShiftUp: () => false,
+      isPadShiftDown: () => false,
+    } as unknown as Input;
+    this.fixedUpdate(FIXED_DT, fake);
+  }
+
   /** Telemetry overlay switch: when off, g-force integration and history stay idle. */
   setTelemetryEnabled(on: boolean): void {
     if (this.telemetryOn === on) return;
