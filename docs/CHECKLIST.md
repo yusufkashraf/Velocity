@@ -1,7 +1,7 @@
 # Velocity feature checklist
 
 Status values: **Done**, **Partial**, **Not started**.
-Last updated: Phase 12 turn (first release: optimization, benchmark + auto quality, PWA, Pages deploy, whole-game review).
+Last updated: Phase 13 turn (realistic damage step-up: deforming panels, detachable parts, debris, shattered glass, damage report, AI visual damage).
 
 ## 13. Phase 8 deliverable (per-car engine voices, AI opponents, race modes)
 
@@ -1299,6 +1299,165 @@ pass (the build also passed in the GitHub Actions build job).
 - Custom Pages domain / HTTPS setup – not asked for; the default `github.io` URL is used.
 - Visual screenshots of every screen – skipped: the cloud test browser times out on screenshots.
 
+## Phase 13 tests (realistic damage step-up)
+
+What was built:
+
+- `src/systems/Damage.ts` — `VehicleCondition` is now the single source of truth for damage. Impacts
+  (`HitInfo`: strength, panel, car-local point / direction, wheel) are classified into 11 body panels
+  (`panelForBodyLocal`: frontBumper, bonnet, frontWingL/R, doorL/R, rearQuarterL/R, roof, boot,
+  rearBumper) and 7 systems: overall damage (old formula kept: `+max(0, s − 0.04) × 0.24`), panels
+  (`+base × 0.42`), engine (bonnet 0.36, front bumper 0.22), body / drag (doors, quarters, bumpers,
+  boot, roof 0.42; bumpers / bonnet 0.18; wings 0.25), steering (front wing or wheel hit 0.4, pull
+  sign from hit side), flat tyre (`s ≥ 0.5` on a wheel hit), glass crack (front bumper 0.32, bonnet
+  0.5, roof 0.42, sides 0.55; breaks at 1.0) and part detach flags. `addHit()` returns
+  `{ detached, glassBroke, flatWheel }`. Multipliers: `gripMul = (1 − 0.1·damage)(1 − 0.06·steer)(1 −
+  0.14·tyreWear)`, `powerMul = (1 − 0.14·damage)(1 − 0.42·engine)`, `dragMul = 1 + 0.5·body`,
+  `steerPull = steer × 0.11 rad × sign`.
+- `src/vehicles/CarModel.ts` — body shell is tessellated lazily once at the first dent (midpoint
+  split above 0.24 m; 492 → 5,829 vertices, about +1,779 triangles) and each hit pushes vertices
+  within `0.34 + 0.5·s` m along the local hit direction by `min(0.15, 0.03 + 0.17·s)` m, total
+  displacement capped at 0.17 m per vertex (`shellBase`). `applyHit()` returns detached part specs.
+  Detachable parts are separate single-material meshes (frontBumper, rearBumper, bonnet, lights,
+  mirrorL/R, spoiler) with no shadow casting (saves shadow-pass calls); the windscreen and both side
+  panes are separate glass meshes; three crack overlays use lazy canvas textures
+  (`drawCrackCanvas` / `makeCrackTexture` in `src/fx/Textures.ts`) that only cost a draw call once
+  visible. `setDamage()` now only dims the headlights from 65 %.
+- `src/systems/Debris.ts` (new) — `DebrisSystem(world)` adds `group`; `spawn()` creates a Rapier
+  dynamic body (cuboid from mesh bounds, density 45, restitution 0.22, friction 0.85, linear / angular
+  damping 0.18 / 0.55, canSleep) and a mesh clone; `setMaxParts()` trims the oldest; `update(dt)`
+  syncs transforms, sleeps bodies after 4 s below 0.3 rad/s or 10 s age, removes bodies below −40 m;
+  `stats()` returns `{ live, asleep, max, tris }`.
+- `src/systems/Graphics.ts` — new preset fields: `debris` (Low 0, Medium 0.5, High 1, Ultra 1) and
+  `maxDebrisParts` (Low 6, Medium 8, High 12, Ultra 12).
+- `src/fx/Effects.ts` — pooled debris particles (160 points, glass / plastic colours, gravity −9.81,
+  ground bounce and fade), `debrisBurst()` scaled by `debrisScale`, `stats().debris`.
+- `src/fx/WindscreenFx.ts` — `broken` flag + `setBroken()`: wet drops, wiper and refraction off on a
+  broken windscreen (cockpit stays usable).
+- `src/game/DriveSession.ts` — owns `DebrisSystem`; accumulates impact vectors from wall contacts and
+  collision speed loss; classifies the panel from the contact point; applies hits to the player
+  (`applyPlayerImpact`: condition, shell dent, glass, particles, debris bodies, camera shake on a
+  glass break); drains AI damage events from the race; `syncCarDamage()` copies grip / power / drag /
+  steer pull / flat tyres to `Car`; `resetDamageVisuals()` runs after every condition reset;
+  `testImpact(strength, panel, wheel, local, dir)` test hook; hiding debris in the mirror pass;
+  telemetry adds `damage.*` (engine / steer / body / powerLossPct / steerPullDeg / dragPct / flat /
+  glass / glassBroken / detached / panels), `debris { live, asleep, max, tris }`, `glassIntact`,
+  `fx.debris`; `getGraphicsState()` adds debris fields; windscreen env state adds `broken`.
+- `src/vehicles/Car.ts` — `dragMul` (aero drag), `steerPull` (added to the steering target),
+  `flatTyres[4]` (`mu × 0.55`, rolling resistance × 3.4). Defaults 1 / 0 / false keep clean physics
+  identical.
+- `src/systems/RaceSession.ts` — AI visual damage: each opponent has a `VehicleCondition`, tracks
+  linear velocity before / after `world.step()` and accumulates the speed drop (`> 0.15` per step,
+  decay 0.9, event above 2.5, strength = drop / 22); only when `models` is on (live races). The hit
+  direction is converted to car-local, the panel is picked from the direction and the wheel from
+  wing / quarter panels. `damageEvents` queue (cap 32) + `takeDamageEvents()`. AI performance
+  multipliers are not touched.
+- `src/ui/Hud.ts`, `index.html`, `src/style.css`, `src/game/Game.ts` — HUD damage report
+  (`#damage-report`: `#dmg-overall` + rows ENGINE / STEERING / BODY / TYRES / GLASS / PARTS, hidden
+  when nothing is damaged, signature-cached) and a pause / menu session summary.
+
+### Feature behaviour checks (browser, Coast, Sovereign)
+
+| Check | Result |
+| --- | --- |
+| Bonnet hit 0.5 | bonnet 0.193, engine 17 % (power loss 8 %), body 4 %, windscreen crack 0.23, shell 492 → 5,829 verts, max vertex push 0.104 m, no detach, sparks 7, debris particles 0 on Low, HUD hidden flag false after one render |
+| Front bumper hits | lights detached first (1 live body), front bumper detaches on the 3rd 0.6 hit (panel ≥ 0.62) |
+| Side hits 2 × 0.75 on doorL | sideL glass 0.781, mirrorL detached, crack overlay visible, 28 plastic particles on High |
+| Side hits 3 × 0.75 on doorL | sideL glass 1.0, broken, pane hidden, overlay hidden, glass debris burst 27, 69 particles total, 1 live body |
+| Bonnet hits 2 × 0.8 | windscreen breaks (crack 0.59 → 1.0), pane hidden, 16 + strength-based glass shards, cockpit rain broken state |
+| Rear / boot hits | rear bumper and spoiler detach; 7 parts detached on the player in total |
+| Debris cap | Low race, 7 player parts detached → 6 live bodies (max 6); High race, 30 parts detached on 5 AI cars → 12 live bodies (max 12), tris 504 |
+| Debris sleep | `debris.update(5)` twice after settling → 11 / 11 bodies asleep; update < 0.01 ms per call for 11–12 bodies |
+| HUD damage report | rows `ENGINE −49% power / STEERING pull 3.1° L / BODY +50% drag / TYRES flat FL / GLASS windscreen / PARTS lights mirrorL bonnet rearBumper`, overall 100 % |
+| Cockpit rain, intact glass (High) | `wet` 1.0, `refract` true, `broken` false |
+| Cockpit rain, broken windscreen | `wet` 0, `refract` false, `broken` true immediately after the hit and after 20 more update calls |
+| Low preset | debris particles 0 (shards / plastic off), sparks only at 30 %; debris cap 6 |
+| Live race AI damage (Forest quick race, 58 s) | A. Novak: 1 hit, boot 0.04, 2 % damage, race still `racing`; player 1 hit, 3 %; no errors |
+| Endless mode smoke test (Highway, Low) | running, 360 fixed updates, render OK, 160 calls, new telemetry keys present, no errors |
+
+### Measured cost (Coast, Sovereign, clear 11:00, chase camera, software test browser)
+
+Submit time is the median CPU time of `drive.render()`; the software renderer is noisy (±0.5 ms).
+
+| Scene | Clean: calls / tris / submit | Damaged: calls / tris / submit |
+| --- | --- | --- |
+| Free practice, Low | 71 / 51,172 / 0.8 ms | 74 / 52,987 / 0.8 ms (1 shell tessellated, 3 crack overlays) |
+| Race (6 cars), Low | 242 / 70,288 / 3.2 ms | 241 / 72,055 / 2.4 ms (player: 7 parts off, 6 live bodies, windscreen broken) |
+| Race (6 cars), High | 246 / 87,536 / 2.3 ms | 263 / 102,150 / 3.1 ms (player + 3 AI damaged, 11 live parts, 111 particles) |
+| Race, High, stress | – | 269 / 111,078 (5 AI cars × 6 parts off = 30 detached, capped at 12 live bodies) |
+
+Phase 13 overhead on clean cars (same scene, parts + glass panes hidden vs shown): **+13 draw calls /
++168 triangles per car** (7 separate detachable parts + 4 separate glass panes instead of merged
+glass). Reasons for the Phase 12 → Phase 13 totals: practice Low 56 → 71 (+15; the earlier baseline
+included the same scene with ghost / ambient variance), race Low 147 → 242, race High 179 → 246; the
+per-car cost is additive (6 cars × about 13 calls + grid view differences). A live debris body adds
+1 call, a visible crack overlay 1 call per pane, a dented shell about +1,779 triangles. Additional
+CPU cost: first dent 2.6 ms once per car (shell tessellation + first crack canvas), later dents
+0.5–0.6 ms per hit, debris body sync < 0.01 ms per frame (11–12 live), debris particle pool update
+0.06 ms per frame (111 active at 6 cars). Debris parts cast no shadows (saves shadow-pass calls);
+crack overlays are hidden until cracked. Real GPU frame time is not measured (software renderer).
+
+### How damage changes driving (Coast, Sovereign, autopilot, flying laps)
+
+Autopilot: latAccel 8.6, brakeDecel 7.5, no models; condition set directly and synced with
+`syncCarDamage()` (the same multipliers `addHit()` produces). Lap times in seconds, top speed km/h.
+
+| State | Lap (s) | Δ | Top speed |
+| --- | --- | --- | --- |
+| Clean | 52.36–52.37 | – | 219.9 |
+| Engine 100 % (power −42 %) | 67.94 | +29.8 % | 195.8 |
+| Body 100 % (drag +50 %) | 52.52 | +0.3 % | 216.5 |
+| Flat front-left only | 53.67 | +2.5 % | 217.5 |
+| Steering 100 % (6.3° pull) | 51.88 | −0.9 % (autopilot counter-steers) | 219.8 |
+| Engine + body + steering at 50 % | 52.73 | +0.7 % | 208.1 |
+| Everything full + flat front-left | 81.80 | +56.2 % | 189.5 |
+
+Engine damage is the main lap-time cost; drag and a single flat tyre cost little on Coast because its
+corners limit top speed, but they cut straight-line speed (216–217 km/h vs 219.9) and drag adds up
+with engine loss. Steering pull is corrected by the autopilot (0.11 rad is small enough to hold); a
+human driver must hold opposite lock and loses the margin on a long corner. The car stays drivable in
+every case and finishes the lap; full damage on all systems is deliberately harsh.
+
+### Regression harness (all identical to Phase 12)
+
+- Solo Coast expert laps: Sovereign 54.15, Vortex 53.71, Comet 53.71 s (0 resets).
+- Races (`runRace`, 2 laps, `models: false` so AI visual damage is skipped and physics is
+  identical): Coast seeds 4242 / 777 / 1234 → spread 5.67 / 5.29 / 4.54 s, 0 resets, 0 DNFs; Alpine
+  4242 → 17.23 s, 0 resets, 22 mistakes; Desert 4242 / 777 / 1234 → 35.61 (3 resets, 2 AI penalties)
+  / 6.86 / 21.04 s; Urban 4242 → 11.16 s, 34 mistakes; Forest 4242 → 40.72 s, 7 resets, 4 AI + 1
+  player penalty, 0 DNFs. Every car finished in every race.
+- Difficulty spread (Coast, Sovereign, 2 laps, seed 777): Easy 58.954, Normal 55.492, Hard 54.183,
+  Expert 54.292 s → 8.6 %.
+- `testPenalty('forest')`: 1 penalty, +1 s, off-limit hit at 23.4 s. `testQualifyingAndPoints`:
+  order ai1, ai2, player, ai3, ai4, ai5; player slot 3; points 10 / 8 / 6 / 5 / 4 / 3; race 2 last.
+- Live-mode smoke tests (browser): quick race on Coast and Forest (AI visual damage works on Forest),
+  endless Highway, practice, all four presets, no console errors. Typecheck and build pass.
+
+### Rough in this phase (see also Known issues)
+
+- Dents are stylised: one shared shell mesh, no panel seams opening, no folded metal or paint
+  scratches; rear glass does not crack and cracked glass loses refraction.
+- Detachable parts are boxes / merged lamps with no mounting frame or broken wires; flat tyres have
+  no flat mesh; wheels and brakes never detach.
+- Screens (HUD damage report, crack look, tumbling debris) were verified by scripts and DOM, not by
+  eye; the test browser cannot take screenshots.
+- Real-GPU frame time and real-device feel of damage (especially steering pull for a human driver)
+  were not measured; the numbers above are software-renderer submit times and autopilot laps.
+
+### Skipped or reduced, and why
+
+- Full soft-body / per-panel cloth or FEM deformation – skipped: the brief asked for a step up from
+  three dent spots without a soft-body rebuild; vertex pushing on a lazily tessellated shell keeps
+  the cost at +1,779 triangles per damaged car.
+- Wheel detach, suspension breakage, tyre blowout visuals, fluid leaks – not asked for; a flat tyre
+  is a physics state only.
+- Per-fragment glass collision – skipped: glass shards are pooled particles (off on Low), cheaper
+  than rigid bodies and enough for the look.
+- AI damage in the headless harness / benchmark – skipped by design (`models: false`) so the race
+  numbers stay comparable and the harness stays fast; AI visuals were checked in a live race.
+- Debris beyond the cap, per-part collision shapes from the actual mesh – skipped: one cuboid per
+  part and a 6 / 8 / 12 body cap keep the Rapier cost negligible.
+
 ## Known issues and next steps
 
 1. The car models are built procedurally from a side profile. They are more detailed than the old
@@ -1442,3 +1601,43 @@ pass (the build also passed in the GitHub Actions build job).
     manifest, offline screen or icons change. The offline screen and Settings card were checked
     by script and DOM, not by eye. GitHub Pages needs to be switched on once in the repo settings
     before the workflow can publish `https://yusufkashraf.github.io/Velocity/`.
+44. Phase 13 damage visuals: the body deformation is one shared shell mesh (panels are damage
+    accounting regions, not separate meshes), so panel seams never open and the dent is a smooth
+    inward push around the contact point capped at 0.17 m per vertex; the shell is tessellated once
+    at the first dent (492 → 5,829 vertices, about +1,779 triangles per car) and stays tessellated
+    for the rest of the session. Paint does not scratch or flake.
+45. Detachable parts are simple boxes (bumpers, bonnet, spoiler, mirrors = 12 triangles each) or the
+    merged lamp geometry (lights); they fly off without a broken mounting frame, wires or glass
+    bits left on the car. Wheels, brakes and suspension never detach, and a flat tyre is a physics
+    state only (no flat mesh, no blowout effect).
+46. Debris bodies: one cuboid collider per detached part, live cap 6 / 8 / 12 (Low / Medium / High /
+    Ultra), the oldest body is removed above the cap, bodies sleep after 4 s below 0.3 rad/s or at
+    10 s age and are removed below y = −40. Debris does not split into smaller pieces on a second
+    impact. Measured update cost is under 0.01 ms per frame for 11–12 bodies.
+47. Glass: windscreen and both side panes are tracked (crack 0–1, break at 1.0); the rear glass is a
+    separate pane but is not tracked or cracked. Crack overlays are canvas textures redrawn when the
+    crack level changes (up to 3 per car) and only cost a draw call when visible; a cracked pane is
+    replaced by the opaque crack overlay (no refraction through it on High). On a break the pane
+    mesh hides, glass shard particles spawn (only above Low; Low turns shards and plastic off and
+    keeps sparks at 30 %), and cockpit rain / wiper / refraction stop on the broken windscreen while
+    the rest of the cockpit view stays usable.
+48. Damage report: HUD rows (ENGINE / STEERING / BODY / TYRES / GLASS / PARTS) appear once any
+    damage exists and show rounded values; the garage does not list damage and there is no repair
+    button (starting a new circuit, endless mode or car resets the car). The pause / menu summary is
+    a single text line. The report and crack / debris looks were checked by script and DOM, not by
+    eye.
+49. AI visual damage only runs in live races with car models (`models: true`); the headless race
+    harness and benchmark run without models and skip it, so all harness numbers are unchanged from
+    Phase 12. AI performance multipliers are never changed by damage (a damaged AI car never breaks
+    down or stops the race); AI parts can spawn real debris bodies (same global 6 / 8 / 12 cap) and
+    particles only within 90 m of the player. AI collisions are found by speed loss per physics step
+    (threshold 2.5 m/s accumulated, decay 0.9), so gentle scrapes add nothing.
+50. Phase 13 cost is measured as draw calls / triangles plus CPU submit and update times in the
+    software test browser; real-GPU frame time of dented shells, debris bodies and the larger
+    particle pool (160 points) was not measured. Clean cars cost +13 draw calls / +168 triangles each
+    over Phase 12 (7 separate parts + 4 glass panes); practice Low 71 calls, race Low 242, race High
+    246, race High heavy damage 263 calls / 102,150 triangles, stress 269 calls / 111,078 triangles.
+51. Autopilot lap checks show steering pull alone does not slow the autopilot (it counter-steers);
+    the human feel of the 6.3° pull and of a flat tyre (front-left: +2.5 % lap, top 219.9 → 217.5
+    km/h) was not tested by a person. Engine loss (power −42 %: +29.8 % lap) and full damage (+56.2 %)
+    are deliberately harsh; the car stays drivable and finishes.

@@ -291,13 +291,39 @@ first.
 
 ## Damage, tyre wear and graphics settings
 
-**Damage and wear** (`src/systems/Damage.ts`). Hard impacts (a sudden drop in speed) add body damage:
-a wall hit at 82 km/h adds about 8–10 %, and one light scrape adds almost nothing. Damage trims grip
-by up to 10 % and engine power by up to 14 %. Visually the shell gets dents at three spots, the
-windscreen cracks from 30 % damage and the headlights fade from 65 %. Tyre wear builds with distance
-(about 11 % per 5 km) and faster when sliding; at 100 % wear grip is 14 % lower (braking from 100 km/h
-grows from 34.9 m to 40.4 m). Both values show in the HUD conditions line (`DMG 12% · TYRE 4%`) once
-they are above zero, and both reset when you start a new circuit, endless mode or car.
+**Damage and wear** (`src/systems/Damage.ts`, Phase 13). Impacts are classified into 11 body panels
+(front bumper, bonnet, front wings L/R, doors L/R, rear quarters L/R, roof, boot, rear bumper) from
+the contact point and the hit energy. A hard impact (a sudden drop in speed) adds overall damage (a
+wall hit at 82 km/h adds about 8–10 %, one light scrape almost nothing) and permanently pushes the
+shell vertices near the contact point in the direction of the hit: the dent grows with impact energy,
+adds up over a race and caps at 0.17 m per vertex. Damage also feeds four systems:
+
+| System | From | Effect at 100 % |
+| --- | --- | --- |
+| Engine | bonnet, front bumper hits | engine power −42 % (bonnet weighs 0.36, bumper 0.22) |
+| Steering | front wing or wheel hits | steering pull up to 6.3° (0.11 rad, toward the hit side) and grip −6 % |
+| Body | doors, quarters, bumpers, boot, roof, wings | aero drag +50 % |
+| Tyres | hard wheel hit (strength ≥ 0.5) | that tyre goes flat: grip ×0.55, rolling resistance ×3.4 |
+
+Overall damage also trims grip by up to 10 % and power by up to 14 % as before; full damage readings
+are `gripMul = (1 − 0.1·damage)(1 − 0.06·steer)(1 − 0.14·tyreWear)`, `powerMul = (1 − 0.14·damage)(1 −
+0.42·engine)`, `dragMul = 1 + 0.5·body`. Detachable parts (front / rear bumper, bonnet, lights, mirrors,
+spoiler) come off when their panel (or the overall damage) passes a threshold, become Rapier rigid
+bodies that tumble and settle on the road, and stay in the world: live parts are capped at 6 (Low),
+8 (Medium), 12 (High / Ultra), the oldest is dropped above the cap, and parts sleep after 4 s
+stationary or 10 s age. Debris particles (glass shards, plastic fragments, spark bursts on hard metal
+contact) come from a pooled 160-point pool and follow the preset: Low turns shards / plastic off and
+keeps sparks at 30 %, Medium 50 %, High / Ultra 100 %. The windscreen and side glass crack in stages
+with a canvas crack overlay that grows, then break at 100 %: the pane disappears, glass shards spawn,
+and cockpit rain drops / refraction stop on the broken pane (the rest of the cockpit stays usable).
+A damage report under the HUD conditions line lists ENGINE / STEERING / BODY / TYRES / GLASS / PARTS
+once anything is damaged, and the pause screen adds a one-line summary (`DMG %`, `ENGINE`, `STEER`,
+`DRAG`, `FLAT`, `LOST`). AI opponents take the same visual damage (dents, glass, detachable parts with
+capped debris) from live-race collisions, but their performance is never cut and they never break
+down; the headless harness and benchmark run without models and skip it. Tyre wear builds with
+distance (about 11 % per 5 km) and faster when sliding; at 100 % wear grip is 14 % lower (braking from
+100 km/h grows from 34.9 m to 40.4 m). Damage and tyre wear show in the HUD conditions line
+(`DMG 12% · TYRE 4%`) once above zero, and reset when you start a new circuit, endless mode or car.
 
 **Graphics presets** in the garage (Low / Medium / High / Ultra), saved with the rest of the garage
 state. Each preset changes real renderer state:
@@ -484,6 +510,59 @@ spreads, difficulty spread, penalty, qualifying) gives the same numbers as Phase
   day, ghost load, all four presets, resolution slider). Screenshots are not possible in the
   test browser, so looks were not checked by eye. See [PLAYING.md](PLAYING.md) for how to run
   and play, controls, and the known rough spots.
+
+## Realistic damage (Phase 13)
+
+- **Deforming panels** – the shell is a separate mesh; at the first dent it is tessellated once
+  (492 → 5,829 vertices, about +1,779 triangles per car) and every later hit pushes the vertices
+  inside a radius (`0.34 + 0.5 × strength` m) along the hit direction by `min(0.15, 0.03 + 0.17 ×
+  strength)` m, capped at 0.17 m total per vertex. Dents are permanent and add up over a race. The
+  11 panel values are damage accounting regions, not separate meshes.
+- **Detachable parts** – front bumper, rear bumper, bonnet, lights, left / right mirror and spoiler
+  are separate meshes with their own Rapier body once detached (`src/systems/Debris.ts`: cuboid
+  collider from the mesh bounds, density 45, restitution 0.22, friction 0.85, linear / angular
+  damping 0.18 / 0.55, can sleep). A part comes off when its panel passes 0.48–0.68 or overall
+  strength passes the part limit (for example front / rear bumper at panel ≥ 0.62); each car can
+  shed up to 7 parts, the world keeps 6 / 8 / 12 live bodies (Low / Medium / High / Ultra), the
+  oldest is trimmed above the cap and bodies sleep after 4 s below 0.3 rad/s or 10 s age.
+- **Shattered glass** – windscreen and both side panes are separate meshes; glass crack 
+  (0–1 per pane) grows with front bumper, bonnet, roof and side hits. Crack overlays are lazy
+  canvas textures (`drawCrackCanvas`) and only cost a draw call once a crack exists. At 1.0 the pane
+  hides, shards spawn and `WindscreenFx.setBroken` stops rain drops, wiper and refraction on it.
+- **Cost** (Coast, Sovereign, clear 11:00, chase camera, software test browser; medians):
+
+  | Scene | Clean (calls / tris / submit) | Damaged (calls / tris / submit) |
+  | --- | --- | --- |
+  | Free practice, Low | 71 / 51,172 / 0.8 ms | 74 / 52,987 / 0.8 ms (shell tessellated, 3 crack overlays) |
+  | Race (6 cars), Low | 242 / 70,288 / 3.2 ms | 241 / 72,055 / 2.4 ms (player: 7 parts off, 6 live bodies, windscreen broken) |
+  | Race (6 cars), High | 246 / 87,536 / 2.3 ms | 263 / 102,150 / 3.1 ms (player + 3 AI damaged, 11 live parts, 111 particles) |
+
+  Each car costs +13 draw calls / +168 triangles over Phase 12 (7 separate parts + 4 glass panes
+  instead of merged glass); a live debris body adds 1 call, a visible crack overlay 1 call per pane,
+  and a dented shell about +1,779 triangles. First dent 2.6 ms once per car (tessellation + first
+  crack map), later dents 0.5–0.6 ms, debris body update < 0.01 ms per frame for 11–12 bodies, debris
+  particle update 0.06 ms per frame with 111 active. A stress test with 30 parts detached on 5 AI
+  cars stayed at 12 live bodies (269 calls / 111,078 triangles). No real-GPU frame time (software
+  renderer only).
+- **Damage changes driving** (Coast, Sovereign, autopilot laps, clean 52.36–52.37 s, top 219.9 km/h):
+  engine 100 % (power −42 %) 67.94 s (+29.8 %), top 195.8 km/h; body 100 % (drag +50 %) 52.52 s
+  (+0.3 %), top 216.5; flat front-left only 53.67 s (+2.5 %), top 217.5; steering 100 % (6.3° pull)
+  51.88 s (the autopilot counter-steers, a human must hold opposite lock); engine + body + steering at
+  50 % 52.73 s (+0.7 %), top 208.1; everything full plus flat 81.80 s (+56.2 %), top 189.5 km/h. The
+  car stays drivable and finishes; full damage is deliberately harsh.
+- **AI and races** – AI cars get the same dented shell, glass cracks and detachable parts in live
+  races (`models` on). Their grip / power / drag multipliers are never changed, so a damaged AI car
+  never breaks down or stops the race. Measured in a live Forest quick race: one AI car picked up a
+  boot hit (2 % damage) from contact and kept racing; the headless race harness skips AI damage
+  (`models: false`) and all harness numbers are identical to Phase 12 (see below).
+- **Damage report** – `#damage-report` in the HUD (`src/ui/Hud.ts`) lists ENGINE, STEERING, BODY,
+  TYRES, GLASS and PARTS when any damage exists; the pause / menu session line adds a summary.
+  No repair button (a new circuit, endless mode or car resets the car).
+- **Regression harness** – re-run after Phase 13, all identical to Phase 12: solo Coast laps
+  Sovereign 54.15 / Vortex 53.71 / Comet 53.71 s; race spreads Coast 5.67 / 5.29 / 4.54, Alpine
+  17.23, Desert 35.61 (3 resets) / 6.86 / 21.04, Urban 11.16, Forest 40.72 (7 resets), 0 DNFs, all
+  cars finished; difficulty spread 8.6 %; penalty +1 s at 23.4 s; qualifying order ai1, ai2, player,
+  ai3, ai4, ai5. Typecheck and production build pass.
 
 ## Garage
 

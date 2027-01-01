@@ -92,8 +92,29 @@ preset and resolution scale for that machine and shows the result in Settings. T
 scale slider next to it multiplies the preset resolution (50 % – 150 %). The last result is
 saved. Run it on the machine you play on, with the tab focused; it takes a few seconds.
 
+### Damage
+
+Crashes now leave permanent dents on the body panels and can cost you speed and grip. The HUD shows
+a damage report under the conditions line once anything is damaged: **ENGINE** (power loss),
+**STEERING** (pull to one side), **BODY** (extra drag), **TYRES** (flat tyres drag and grip less),
+**GLASS** (cracked or broken panes) and **PARTS** (bumpers, mirror, lights, bonnet or spoiler lost).
+Bumpers, mirrors, lights, bonnet and spoiler fly off above a damage threshold and tumble on the road;
+the windscreen and side glass crack first and then shatter (the broken windscreen no longer holds
+rain drops in cockpit view). AI cars dent and lose parts too, but they never slow down or stop from
+damage. Debris particles follow the graphics preset: Low turns shards and plastic fragments off
+(sparks stay at 30 %), Medium uses half, High and Ultra all of it; live debris parts are capped at
+6 / 8 / 12. Starting a new circuit, endless mode or car resets the damage.
+
 ## Known rough spots
 
+- Damage is stylised: panels are damage accounting regions on one shell mesh (dents push vertices
+  inward, seams do not open), detachable parts are simple boxes with no broken mounts, and flat
+  tyres change physics only (no flat mesh). Wheels and brakes never come off. AI damage only triggers
+  on live-race collisions; the race test harness runs without car models and skips it.
+- Glass breaks in stages (a crack overlay grows, then the pane disappears with glass shards); the
+  rear glass is not cracked and a cracked pane has no see-through refraction.
+- The damage report was checked by script (DOM text and values), not by eye; real-GPU frame cost of
+  dented cars and debris was not measured (software renderer only).
 - The benchmark measures real frame timing, so it is only as steady as the device at that
   moment (other tabs, background load and thermals change the result). On the cloud test
   browser (software rendering) it reports about 2 fps and picks Low / 50 %.
