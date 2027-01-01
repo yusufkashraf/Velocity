@@ -45,7 +45,15 @@ function sharedMat<T extends THREE.Material>(key: string, make: () => T): T {
 interface WheelParts {
   steer: THREE.Group;
   spinner: THREE.Group;
+  outer: THREE.Group;
+  caliper: THREE.Mesh;
 }
+
+const _mSteer = new THREE.Matrix4();
+const _mSpin = new THREE.Matrix4();
+const _mInst = new THREE.Matrix4();
+const _mCali = new THREE.Matrix4();
+const ONE_SCALE = new THREE.Vector3(1, 1, 1);
 
 export class CarModel {
   readonly bodyGroup = new THREE.Group();
@@ -54,6 +62,10 @@ export class CarModel {
   private ghostLook = false;
   private readonly tireMeshes: THREE.Mesh[] = [];
   private wheelParts: WheelParts[] = [];
+  /** Instanced wheel draws: the four wheels of one car drawn in a few calls (one per material). */
+  private wheelInstSpin: THREE.InstancedMesh[] = [];
+  private wheelInstCaliper: THREE.InstancedMesh | null = null;
+  private wheelInstHandles: Array<{ dispose(): void }> = [];
   private brakeMat!: THREE.MeshStandardMaterial;
   private shadowMesh: THREE.Mesh | null = null;
   // Damage visuals (Phase 13)
@@ -164,7 +176,12 @@ export class CarModel {
       });
     };
     walk(this.bodyGroup);
-    for (const wp of this.wheelParts) walk(wp.steer);
+    for (const wp of this.wheelParts) {
+      wp.spinner.visible = true;
+      walk(wp.steer);
+    }
+    for (const im of this.wheelInstSpin) im.visible = false;
+    if (this.wheelInstCaliper) this.wheelInstCaliper.visible = false;
     if (this.shadowMesh) this.shadowMesh.visible = false;
   }
 
@@ -172,6 +189,10 @@ export class CarModel {
   setVisible(on: boolean): void {
     this.bodyGroup.visible = on;
     for (const wp of this.wheelParts) wp.steer.visible = on;
+    if (!this.ghostLook) {
+      for (const im of this.wheelInstSpin) im.visible = on;
+      if (this.wheelInstCaliper) this.wheelInstCaliper.visible = on;
+    }
     if (this.shadowMesh) this.shadowMesh.visible = on && !this.ghostLook;
   }
 
@@ -768,7 +789,7 @@ export class CarModel {
       this.mergeStatic(outer, new Set<THREE.Mesh>([treadMesh]), new Set());
 
       this.scene.add(steer);
-      this.wheelParts.push({ steer, spinner });
+      this.wheelParts.push({ steer, spinner, outer, caliper });
     }
 
     // ---------- Contact shadow (soft blob under the car; the real shadow map fades at speed) ----------
@@ -792,6 +813,99 @@ export class CarModel {
     this.scene.add(shadowMesh);
     this.shadowMesh = shadowMesh;
     D.push(shadowGeo);
+
+    this.buildWheelInstances();
+  }
+
+  /**
+   * Draw the four wheels with one InstancedMesh per wheel material instead of ~6 meshes per
+   * corner. Geometry, materials, transforms and shadow flags are the same as the per-wheel
+   * meshes, which stay in the scene (hidden) for the ghost look.
+   */
+  private buildWheelInstances(): void {
+    const ref = this.wheelParts[0];
+    if (!ref) return;
+    type Bucket = { mat: THREE.Material; geos: THREE.BufferGeometry[]; cast: boolean; recv: boolean };
+    const buckets = new Map<string, Bucket>();
+    const addGeo = (mat: THREE.Material, geo: THREE.BufferGeometry, cast: boolean, recv: boolean): void => {
+      const key = mat.uuid + '|' + (cast ? 1 : 0) + '|' + (recv ? 1 : 0);
+      let b = buckets.get(key);
+      if (!b) {
+        b = { mat, geos: [], cast, recv };
+        buckets.set(key, b);
+      }
+      b.geos.push(geo);
+    };
+    ref.outer.updateMatrix();
+    const outerM = ref.outer.matrix;
+    const tmp = new THREE.Matrix4();
+    for (const child of ref.outer.children) {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || Array.isArray(mesh.material)) continue;
+      mesh.updateMatrix();
+      const g = mesh.geometry.clone();
+      g.applyMatrix4(tmp.multiplyMatrices(outerM, mesh.matrix));
+      addGeo(mesh.material as THREE.Material, g, mesh.castShadow, mesh.receiveShadow);
+    }
+    for (const { mat, geos, cast, recv } of buckets.values()) {
+      const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+      if (geos.length > 1) for (const g of geos) g.dispose();
+      if (!merged) continue;
+      merged.computeBoundingSphere();
+      const im = new THREE.InstancedMesh(merged, mat, 4);
+      im.castShadow = cast;
+      im.receiveShadow = recv;
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.name = 'wheelInst';
+      this.scene.add(im);
+      this.wheelInstSpin.push(im);
+      this.wheelInstHandles.push(merged, im);
+    }
+    // Caliper (does not spin, stays upright on the steering group)
+    const cal = ref.caliper;
+    if (cal && !Array.isArray(cal.material)) {
+      const geo = cal.geometry.clone();
+      geo.computeBoundingSphere();
+      const im = new THREE.InstancedMesh(geo, cal.material as THREE.Material, 4);
+      im.castShadow = cal.castShadow;
+      im.receiveShadow = cal.receiveShadow;
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.name = 'caliperInst';
+      this.scene.add(im);
+      this.wheelInstCaliper = im;
+      this.wheelInstHandles.push(geo, im);
+    }
+    for (const wp of this.wheelParts) {
+      wp.spinner.visible = false;
+      wp.caliper.visible = false;
+    }
+    this.updateWheelInstances();
+  }
+
+  /** Refresh the instanced wheel matrices from the steering / spinning groups. */
+  private updateWheelInstances(): void {
+    if (this.ghostLook || (this.wheelInstSpin.length === 0 && !this.wheelInstCaliper)) return;
+    for (let i = 0; i < 4; i++) {
+      const wp = this.wheelParts[i];
+      if (!wp) continue;
+      _mSteer.compose(wp.steer.position, wp.steer.quaternion, ONE_SCALE);
+      _mSpin.makeRotationX(wp.spinner.rotation.x);
+      _mInst.multiplyMatrices(_mSteer, _mSpin);
+      for (const im of this.wheelInstSpin) im.setMatrixAt(i, _mInst);
+      if (this.wheelInstCaliper) {
+        _mCali.makeTranslation(wp.caliper.position.x, wp.caliper.position.y, wp.caliper.position.z);
+        _mInst.multiplyMatrices(_mSteer, _mCali);
+        this.wheelInstCaliper.setMatrixAt(i, _mInst);
+      }
+    }
+    for (const im of this.wheelInstSpin) {
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+    }
+    if (this.wheelInstCaliper) {
+      this.wheelInstCaliper.instanceMatrix.needsUpdate = true;
+      this.wheelInstCaliper.computeBoundingSphere();
+    }
   }
 
 
@@ -1021,6 +1135,7 @@ export class CarModel {
       this.shadowMesh.position.set(0, 0.03, 0);
       this.shadowMesh.rotation.y = 0;
     }
+    this.updateWheelInstances();
   }
 
   /** Sync the 3D model with the interpolated physics state. */
@@ -1029,6 +1144,8 @@ export class CarModel {
     const roots: THREE.Object3D[] = [this.bodyGroup];
     for (const wp of this.wheelParts) roots.push(wp.steer);
     if (this.shadowMesh) roots.push(this.shadowMesh);
+    for (const im of this.wheelInstSpin) roots.push(im);
+    if (this.wheelInstCaliper) roots.push(this.wheelInstCaliper);
     return roots;
   }
 
@@ -1067,6 +1184,7 @@ export class CarModel {
     if (this.steeringWheel) {
       this.steeringWheel.rotation.z = -car.steerAngle * 5.2;
     }
+    this.updateWheelInstances();
   }
 
   /**
@@ -1143,6 +1261,12 @@ export class CarModel {
     this.bodyGroup.clear();
     for (const wp of this.wheelParts) this.scene.remove(wp.steer);
     this.wheelParts = [];
+    for (const h of this.wheelInstHandles) h.dispose();
+    this.wheelInstHandles = [];
+    for (const im of this.wheelInstSpin) this.scene.remove(im);
+    this.wheelInstSpin = [];
+    if (this.wheelInstCaliper) this.scene.remove(this.wheelInstCaliper);
+    this.wheelInstCaliper = null;
     if (this.shadowMesh) {
       this.scene.remove(this.shadowMesh);
       this.shadowMesh = null;

@@ -172,34 +172,6 @@ export class Game {
       this.drive.setEndless(this.store.state.endlessModeId);
     }
 
-    // ---- Garage scene + UI ----
-    this.garage = new GarageScene(this.renderer);
-    this.bootMark('garage scene');
-    const handlers: GarageUIHandlers = {
-      selectCar: (id) => this.selectCar(id),
-      setPaint: (c) => this.setPaint(c),
-      setWheelStyle: (s) => this.setWheelStyle(s),
-      setWheelColor: (c) => this.setWheelColor(c),
-      setSetup: (p) => this.setSetup(p),
-      resetSetup: () => this.resetSetup(),
-      setCamera: (i) => this.setGarageCamera(i),
-      setAutoRotate: (on) => this.setGarageAutoRotate(on),
-      selectCircuit: (id) => this.selectCircuit(id),
-      selectEndless: (id) => this.selectEndless(id),
-      setWeather: (id) => this.setWeather(id),
-      setTimeOfDay: (h) => this.setTimeOfDay(h),
-      setTimeCycle: (on) => this.setTimeCycle(on),
-      setGraphics: (id) => this.setGraphics(id),
-      setAudioVolume: (v) => this.setAudioVolume(v),
-      setAudioMuted: (m) => this.setAudioMuted(m),
-      setRaceMode: (id) => this.setRaceMode(id),
-      setDifficulty: (id) => this.setDifficulty(id),
-      setQualifying: (on) => this.setQualifying(on),
-      resetChampionship: () => this.resetChampionship(),
-      drive: () => this.closeGarage(),
-      toMenu: () => this.garageToMenu(),
-    };
-    this.garageUI = new GarageUI(this.garageRoot, this.store, handlers);
     this.menuRoot = document.getElementById('menu-root')!;
     this.pauseRoot = document.getElementById('pause-root')!;
     this.loadingEl = document.getElementById('loading')!;
@@ -271,9 +243,47 @@ export class Game {
   // Mode switching
   // ---------------------------------------------------------------------------------------------
 
+
+  /** Build the garage scene and panel on first use (not needed for the menu or a race). */
+  private ensureGarage(): void {
+    if (this.garage) return;
+    this.garage = new GarageScene(this.renderer);
+    const handlers: GarageUIHandlers = {
+      selectCar: (id) => this.selectCar(id),
+      setPaint: (c) => this.setPaint(c),
+      setWheelStyle: (s) => this.setWheelStyle(s),
+      setWheelColor: (c) => this.setWheelColor(c),
+      setSetup: (p) => this.setSetup(p),
+      resetSetup: () => this.resetSetup(),
+      setCamera: (i) => this.setGarageCamera(i),
+      setAutoRotate: (on) => this.setGarageAutoRotate(on),
+      selectCircuit: (id) => this.selectCircuit(id),
+      selectEndless: (id) => this.selectEndless(id),
+      setWeather: (id) => this.setWeather(id),
+      setTimeOfDay: (h) => this.setTimeOfDay(h),
+      setTimeCycle: (on) => this.setTimeCycle(on),
+      setGraphics: (id) => this.setGraphics(id),
+      setAudioVolume: (v) => this.setAudioVolume(v),
+      setAudioMuted: (m) => this.setAudioMuted(m),
+      setRaceMode: (id) => this.setRaceMode(id),
+      setDifficulty: (id) => this.setDifficulty(id),
+      setQualifying: (on) => this.setQualifying(on),
+      resetChampionship: () => this.resetChampionship(),
+      drive: () => this.closeGarage(),
+      toMenu: () => this.garageToMenu(),
+    };
+    this.garageUI = new GarageUI(this.garageRoot, this.store, handlers);
+    this.garage.resize(this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight));
+    this.garage.setCar(getCarConfig(this.store.state.selectedCarId), this.modelOptions(this.store.get(this.store.state.selectedCarId)));
+    this.garage.setCameraPreset(this.store.state.cameraAngle);
+    this.garage.setAutoRotate(this.store.state.autoRotate);
+    this.garageUI?.refresh();
+  }
+
   /** Open the garage from the menu or from the drive view. */
   openGarage(): void {
     if (this.mode === 'garage' || this.busy) return;
+    this.ensureGarage();
     this.drive.setAudioActive(false);
     // Sync the live car setup (e.g. gearbox mode toggled with M while driving) into the saved state
     if (this.mode === 'drive' || this.mode === 'paused') {
@@ -295,7 +305,7 @@ export class Game {
     this.garage.setCar(cfg, this.modelOptions(custom));
     this.garage.setCameraPreset(this.store.state.cameraAngle);
     this.garage.setAutoRotate(this.store.state.autoRotate);
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
     this.input.clearPresses();
   }
 
@@ -918,7 +928,7 @@ export class Game {
     this.store.state.accessibility = { ...DEFAULT_ACCESSIBILITY };
     this.store.save();
     this.applyFeelSettings();
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
     this.refreshMenu(false);
     this.menuUI.flash('Settings reset to defaults');
   }
@@ -1136,7 +1146,7 @@ export class Game {
       if (c.done) saveChampionship(newChampionship());
     }
     this.store.save();
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** AI difficulty chosen in the garage (saved). */
@@ -1144,20 +1154,20 @@ export class Game {
     if (!DIFFICULTY_ORDER.includes(id as DifficultyId)) return;
     this.store.state.difficulty = id as DifficultyId;
     this.store.save();
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Qualifying lap before the race (saved). */
   setQualifying(on: boolean): void {
     this.store.state.qualifying = on;
     this.store.save();
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Throw the saved championship away and start a fresh season. */
   resetChampionship(): void {
     saveChampionship(newChampionship());
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Select the circuit race driven from now on (saved in the garage state). */
@@ -1167,7 +1177,7 @@ export class Game {
     this.store.state.circuitId = def.id;
     this.store.save();
     this.drive.setCircuit(def.id);
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Select the endless mode driven from now on (saved in the garage state). */
@@ -1177,7 +1187,7 @@ export class Game {
     this.store.state.endlessModeId = def.id;
     this.store.save();
     this.drive.setEndless(def.id);
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Select the weather (saved; endless modes change it on their own while driving). */
@@ -1186,7 +1196,7 @@ export class Game {
     this.store.state.weather = id as WeatherId;
     this.store.save();
     this.drive.setWeather(id, true);
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Fixed time of day (hours 0..24), saved; the clock freezes at this time unless the cycle is on. */
@@ -1196,7 +1206,7 @@ export class Game {
     this.store.state.timeOfDay = h;
     this.store.save();
     this.drive.setTime(h, this.store.state.timeCycle);
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Turn the slow day/night cycle on or off (saved). */
@@ -1204,7 +1214,7 @@ export class Game {
     this.store.state.timeCycle = on;
     this.store.save();
     this.drive.setTime(this.store.state.timeOfDay, on);
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Graphics preset (Low / Medium / High / Ultra), saved; changes renderer state immediately. */
@@ -1213,7 +1223,7 @@ export class Game {
     this.store.state.graphics = id;
     this.store.save();
     this.applyGraphics();
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Master audio volume 0..1, saved. */
@@ -1222,7 +1232,7 @@ export class Game {
     this.store.state.audioVolume = Math.max(0, Math.min(1, v));
     this.store.save();
     this.drive.setAudioSettings(this.store.state.audioVolume, this.store.state.audioMuted);
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Mute switch, saved. */
@@ -1230,7 +1240,7 @@ export class Game {
     this.store.state.audioMuted = m;
     this.store.save();
     this.drive.setAudioSettings(this.store.state.audioVolume, this.store.state.audioMuted);
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1283,7 +1293,7 @@ export class Game {
     if (typeof partial.vibration === 'number' && isFinite(partial.vibration)) c.vibration = Math.max(0, Math.min(1, partial.vibration));
     this.store.save();
     this.applyFeelSettings();
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Camera stiffness, distance and shake (saved). */
@@ -1294,7 +1304,7 @@ export class Game {
     if (typeof partial.shake === 'number' && isFinite(partial.shake)) c.shake = Math.max(0, Math.min(1.5, partial.shake));
     this.store.save();
     this.applyFeelSettings();
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Accessibility options: dynamic FOV, camera pull, minimap, hints, HUD scale, contrast, reduce motion. */
@@ -1313,7 +1323,7 @@ export class Game {
     if (typeof partial.telemetry === 'boolean') a.telemetry = partial.telemetry;
     this.store.save();
     this.applyFeelSettings();
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   /** Push the saved graphics preset into the renderer, HUD vignette and the drive session. */
@@ -1357,8 +1367,8 @@ export class Game {
     this.store.save();
     const cfg = getCarConfig(id);
     const custom = this.store.get(id);
-    this.garage.setCar(cfg, this.modelOptions(custom));
-    this.garageUI.refresh();
+    this.garage?.setCar(cfg, this.modelOptions(custom));
+    this.garageUI?.refresh();
   }
 
   setPaint(color: number): void {
@@ -1369,24 +1379,24 @@ export class Game {
     // Remember the paint for future cars selected in this session only via the palette list
     void cfg;
     this.store.save();
-    this.garage.setOptions(this.modelOptions(c));
-    this.garageUI.refresh();
+    this.garage?.setOptions(this.modelOptions(c));
+    this.garageUI?.refresh();
   }
 
   setWheelStyle(style: RimStyle): void {
     const c = this.store.get(this.store.state.selectedCarId);
     c.wheelStyle = style;
     this.store.save();
-    this.garage.setOptions(this.modelOptions(c));
-    this.garageUI.refresh();
+    this.garage?.setOptions(this.modelOptions(c));
+    this.garageUI?.refresh();
   }
 
   setWheelColor(color: number): void {
     const c = this.store.get(this.store.state.selectedCarId);
     c.wheelColor = color;
     this.store.save();
-    this.garage.setOptions(this.modelOptions(c));
-    this.garageUI.refresh();
+    this.garage?.setOptions(this.modelOptions(c));
+    this.garageUI?.refresh();
   }
 
   setSetup(partial: Partial<CarSetup>): void {
@@ -1395,27 +1405,27 @@ export class Game {
     // Keep brake bias inside the valid range (the physics clamps as well)
     c.setup.brakeBias = Math.max(0.45, Math.min(0.82, c.setup.brakeBias));
     this.store.save();
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   resetSetup(): void {
     this.store.resetSetup(this.store.state.selectedCarId);
-    this.garageUI.refresh();
+    this.garageUI?.refresh();
   }
 
   setGarageCamera(index: number): void {
     const i = Math.max(0, Math.min(GARAGE_CAMERAS.length - 1, index));
     this.store.state.cameraAngle = i;
     this.store.save();
-    this.garage.setCameraPreset(i);
-    this.garageUI.refresh();
+    this.garage?.setCameraPreset(i);
+    this.garageUI?.refresh();
   }
 
   setGarageAutoRotate(on: boolean): void {
     this.store.state.autoRotate = on;
     this.store.save();
-    this.garage.setAutoRotate(on);
-    this.garageUI.refresh();
+    this.garage?.setAutoRotate(on);
+    this.garageUI?.refresh();
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1449,7 +1459,7 @@ export class Game {
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.drive.resize();
-    this.garage.resize(w / Math.max(1, h));
+    this.garage?.resize(w / Math.max(1, h));
   }
 
   private fixedUpdate(dt: number): void {
@@ -1881,7 +1891,7 @@ export class Game {
       paused: this.mode === 'paused',
       busy: this.busy,
       championship: loadChampionship(),
-      yaw: this.garage.getYaw(),
+      yaw: this.garage?.getYaw() ?? 0,
     };
   }
 }
