@@ -32,7 +32,18 @@ import { PostFx } from '../fx/PostFx';
 import { WindscreenFx } from '../fx/WindscreenFx';
 import { RoadFx } from '../fx/RoadFx';
 import { AmbientLife } from '../fx/AmbientLife';
-import type { GraphicsPreset } from '../garage/GarageStore';
+import { GhostCar } from '../fx/Ghost';
+import {
+  FrameRecorder,
+  TraceRecorder,
+  loadCarTrace,
+  loadGhostRecording,
+  saveBestGhost,
+  saveCarTrace,
+  traceTimeAt,
+  type LapTraceRec,
+} from '../systems/GhostStore';
+import type { GhostMode, GraphicsPreset } from '../garage/GarageStore';
 import { CYCLE_HOURS_PER_SECOND, sunAt } from '../systems/TimeOfDay';
 import { buildRacingLine, type RacingLine } from '../systems/RacingLine';
 import {
@@ -285,6 +296,26 @@ export class DriveSession {
   private duskNow = 0;
   private envUser: { mirrorQuality: MirrorQuality; ambientLife: boolean } = { mirrorQuality: 'real', ambientLife: true };
   private lapsCarCounted = 0;
+  // ---- Hot-lap tools (Phase 11): ghost, live delta, g-forces ----
+  private ghost!: GhostCar;
+  private ghostMode: GhostMode = 'best';
+  private telemetryOn = false;
+  private ghostBaseVisible = false;
+  private readonly ghostRec = new FrameRecorder();
+  private readonly traceRec = new TraceRecorder();
+  private sessionBestTrace: LapTraceRec | null = null;
+  private sessionBestCar = '';
+  private sessionBestLap: number | null = null;
+  private deltaTrace: LapTraceRec | null = null;
+  private deltaRef: 'best' | 'session' | null = null;
+  private deltaValue: number | null = null;
+  private deltaTick = 0;
+  private lapSeen = 0;
+  private gLat = 0;
+  private gLong = 0;
+  private hasPrevVel = false;
+  private readonly prevVel = new THREE.Vector3();
+  private readonly _gq = new THREE.Quaternion();
   private readonly _vel = new THREE.Vector3();
   private readonly perfNow = {
     mirrorCalls: 0,
@@ -380,6 +411,7 @@ export class DriveSession {
     this.scene.add(this.roadFx.group);
     this.ambient = new AmbientLife();
     this.scene.add(this.ambient.group);
+    this.ghost = new GhostCar(this.scene);
     this.gradeEl = document.getElementById('grade');
     this.renderer.info.autoReset = false;
 
@@ -450,6 +482,7 @@ export class DriveSession {
     this.roadFx.setTrack(this.track, null);
     this.ambient.setTrack(this.track);
     this.setCar(cfg, options, setup);
+    this.loadGhostForCircuit();
 
     window.addEventListener('resize', this.onResize);
     this.resize();
@@ -717,6 +750,19 @@ export class DriveSession {
     this.carFx?.clear();
     this.wetnessApplied = -1;
     this.lapsCarCounted = 0;
+    // Hot-lap tools: drop the old circuit's ghost / traces, load the new circuit's ghost file
+    this.sessionBestTrace = null;
+    this.sessionBestCar = '';
+    this.sessionBestLap = null;
+    this.ghostRec.reset();
+    this.traceRec.reset();
+    this.hasPrevVel = false;
+    this.gLat = 0;
+    this.gLong = 0;
+    this.deltaValue = null;
+    this.deltaTick = 0;
+    this.loadGhostForCircuit();
+    this.refreshDeltaRef();
     this.roadFx.setTrack(this.track, null);
     if (this.cfg) this.roadFx.setRubber(this.track.id, this.cfg.carClass);
     this.ambient.setTrack(this.track);
@@ -734,6 +780,15 @@ export class DriveSession {
   setEndless(modeId: EndlessModeId | string): void {
     this.clearRace();
     this.condition.reset();
+    // No lap timer on the endless road: no ghost, no delta; the telemetry overlay still works
+    this.ghost.setRecording(null);
+    this.ghostBaseVisible = false;
+    this.ghostRec.reset();
+    this.traceRec.reset();
+    this.deltaTrace = null;
+    this.deltaRef = null;
+    this.deltaValue = null;
+    this.hasPrevVel = false;
     const def = getEndlessDef(modeId);
     if (this.road && this.road.id === def.id) {
       // Same mode: start a fresh run from the start of the road
@@ -786,6 +841,12 @@ export class DriveSession {
   setCar(cfg: CarConfig, options: CarModelOptions, setup: CarSetup, place = true): void {
     this.clearRace();
     this.condition.reset();
+    const carChanged = !this.cfg || this.cfg.id !== cfg.id;
+    if (carChanged) {
+      this.sessionBestTrace = null;
+      this.sessionBestCar = '';
+      this.sessionBestLap = null;
+    }
     this.cfg = cfg;
     if (this.car) {
       this.car.dispose(this.world);
@@ -798,6 +859,14 @@ export class DriveSession {
     this.roadFx.setRubber(this.road ? this.road.id : this.track.id, cfg.carClass);
     if (this.line && this.circuitLive) this.roadFx.ensureRubber(this.line);
     this.applyEnvGraphics();
+    if (this.timer) {
+      // Delta reference for the new car: saved car trace, else this session's best for the car
+      this.refreshDeltaRef();
+      this.ghostRec.reset();
+      this.traceRec.reset();
+      this.deltaValue = null;
+      this.deltaTick = 0;
+    }
     if (place) {
       if (this.road) {
         this.run?.reset();
@@ -995,6 +1064,7 @@ export class DriveSession {
     this.clearRace();
     this.run?.flush();
     this.car?.dispose(this.world);
+    this.ghost?.dispose();
     this.road?.dispose(this.scene);
     this.track?.dispose(this.scene);
     this.model?.dispose();
@@ -1157,19 +1227,168 @@ export class DriveSession {
           this.raceTimerStarted = true;
           this.timer.resetSession(idx);
           this.timer.setSampleIndex(idx);
+          this.lapSeen = this.timer.lap;
+          this.ghostRec.reset();
+          this.traceRec.reset();
         }
         this.timer.update(dt, idx, this.lateral);
+        this.updateLapTools(dt);
       }
     } else {
       this.timer.update(dt, idx, this.lateral);
+      this.updateLapTools(dt);
     }
-    // Completed valid laps lay rubber on the racing line (saved per circuit and car class)
-    if (!this.road && this.timer.validLaps > this.lapsCarCounted) {
-      this.lapsCarCounted = this.timer.validLaps;
-      RoadFx.addLap(this.track.id, this.cfg.carClass);
-      this.roadFx.setRubber(this.track.id, this.cfg.carClass);
-      this.roadFx.ensureRubber(this.line);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Hot-lap tools (Phase 11): ghost recording, live delta, g-forces
+  // ---------------------------------------------------------------------------------------------
+
+  /** Ghost setting: 'off' (no recording, no replay, no cost) or 'best' (circuit best lap ghost). */
+  setGhostMode(mode: GhostMode): void {
+    if (this.ghostMode === mode) return;
+    this.ghostMode = mode;
+    if (mode === 'off') {
+      this.ghostRec.reset();
+      this.ghost.setRecording(null);
+      this.ghostBaseVisible = false;
+    } else {
+      this.loadGhostForCircuit();
     }
+    this.refreshDeltaRef();
+  }
+
+  /** Telemetry overlay switch: when off, g-force integration and history stay idle. */
+  setTelemetryEnabled(on: boolean): void {
+    if (this.telemetryOn === on) return;
+    this.telemetryOn = on;
+    this.hasPrevVel = false;
+    this.gLat = 0;
+    this.gLong = 0;
+  }
+
+  private loadGhostForCircuit(): void {
+    if (!this.circuitLive || this.ghostMode === 'off') {
+      this.ghost.setRecording(null);
+      return;
+    }
+    this.ghost.setRecording(loadGhostRecording(this.track.id));
+  }
+
+  /** Pick the delta reference: saved best for this circuit + car, else the session best for the car. */
+  private refreshDeltaRef(): void {
+    if (!this.circuitLive || !this.cfg) {
+      this.deltaTrace = null;
+      this.deltaRef = null;
+      this.deltaValue = null;
+      return;
+    }
+    const saved = loadCarTrace(this.track.id, this.cfg.id);
+    if (saved && saved.trace.length >= 4) {
+      this.deltaTrace = saved;
+      this.deltaRef = 'best';
+    } else if (this.sessionBestTrace && this.sessionBestCar === this.cfg.id) {
+      this.deltaTrace = this.sessionBestTrace;
+      this.deltaRef = 'session';
+    } else {
+      this.deltaTrace = null;
+      this.deltaRef = null;
+      this.deltaValue = null;
+    }
+  }
+
+  /** Per-tick hot-lap work while the lap clock runs. */
+  private updateLapTools(dt: number): void {
+    const timer = this.timer;
+    if (timer.lap !== this.lapSeen) {
+      // A lap just crossed the line: save its ghost / trace before the recorders reset.
+      // Completed valid laps also lay rubber on the racing line (saved per circuit and car class).
+      if (timer.validLaps > this.lapsCarCounted) {
+        this.lapsCarCounted = timer.validLaps;
+        this.saveLapGhost();
+        RoadFx.addLap(this.track.id, this.cfg.carClass);
+        this.roadFx.setRubber(this.track.id, this.cfg.carClass);
+        this.roadFx.ensureRubber(this.line);
+      }
+      // New lap: fresh recorders, delta hidden until the next 0.1 s sample
+      this.lapSeen = timer.lap;
+      this.ghostRec.reset();
+      this.traceRec.reset();
+      this.deltaValue = null;
+      this.deltaTick = 0;
+    }
+    const t = timer.lapElapsed;
+    const dist = Math.max(0, timer.lapProgress) * this.track.spacing;
+    // Ghost frames: every fixed physics tick (skipped once the lap is already invalid)
+    if (this.ghostMode !== 'off' && !timer.invalid) {
+      const p = this.car.body.translation();
+      const r = this.car.body.rotation();
+      this.ghostRec.push(p.x, p.y, p.z, r.x, r.y, r.z, r.w, this.car.steerAngle);
+    }
+    // Distance / time trace at 15 Hz (internal rate limiter)
+    this.traceRec.sample(t, dist);
+    // Live delta vs the reference trace: refreshed every 12 ticks (0.1 s = 10 Hz)
+    this.deltaTick++;
+    if (this.deltaTick >= 12) {
+      this.deltaTick = 0;
+      if (this.deltaTrace && t > 0.05) {
+        const ref = traceTimeAt(this.deltaTrace.trace, dist);
+        this.deltaValue = ref === null ? null : t - ref;
+      } else {
+        this.deltaValue = null;
+      }
+    }
+    // G-forces (lateral, longitudinal) in the car frame, only while the telemetry overlay is on
+    if (this.telemetryOn) {
+      const v = this.car.body.linvel();
+      if (this.hasPrevVel && dt > 1e-5) {
+        const ax = (v.x - this.prevVel.x) / dt;
+        const ay = (v.y - this.prevVel.y) / dt;
+        const az = (v.z - this.prevVel.z) / dt;
+        const r = this.car.body.rotation();
+        this._gq.set(r.x, r.y, r.z, r.w).invert();
+        this._vel.set(ax, ay, az).applyQuaternion(this._gq);
+        const rawLat = Math.max(-3, Math.min(3, this._vel.x / 9.81));
+        const rawLong = Math.max(-3, Math.min(3, -this._vel.z / 9.81));
+        const k = 0.18;
+        this.gLat += (rawLat - this.gLat) * k;
+        this.gLong += (rawLong - this.gLong) * k;
+      }
+      this.prevVel.set(v.x, v.y, v.z);
+      this.hasPrevVel = true;
+    }
+  }
+
+  /** Save the ghost / trace of a just-completed valid lap (call before the recorders reset). */
+  private saveLapGhost(): void {
+    if (!this.circuitLive) return;
+    const timer = this.timer;
+    const lapTime = timer.last;
+    if (lapTime === null || !timer.lastValid) return;
+    const splits = [...timer.splitsLast] as [number | null, number | null, number | null];
+    const trace = this.traceRec.finish();
+    const circuitId = this.track.id;
+    const carId = this.cfg.id;
+    // Session best per car (in memory): delta fallback when no saved best exists yet
+    if (this.sessionBestCar !== carId || this.sessionBestLap === null || lapTime < this.sessionBestLap) {
+      this.sessionBestCar = carId;
+      this.sessionBestLap = lapTime;
+      this.sessionBestTrace = { lap: lapTime, splits, trace };
+    }
+    // Ghost frames: recorded only when the ghost is on. Keep the file's best ghost while it is
+    // still the fastest recorded lap (and the lap is at least as fast as the circuit best).
+    const stored = this.ghostMode !== 'off' ? loadGhostRecording(circuitId) : null;
+    const fasterThanStored = stored === null || lapTime < stored.lap - 1e-4;
+    const isCircuitBest = timer.best !== null && lapTime <= timer.best + 1e-4;
+    if (this.ghostMode !== 'off' && this.ghostRec.count > 8 && fasterThanStored && isCircuitBest) {
+      const rec = this.ghostRec.finish();
+      const ok = saveBestGhost(circuitId, { carId, lap: lapTime, splits, trace, frames: rec.frames, count: rec.count, rate: rec.rate });
+      if (ok) this.ghost.setRecording(loadGhostRecording(circuitId));
+    } else {
+      saveCarTrace(circuitId, carId, { lap: lapTime, splits, trace });
+    }
+    // The just-driven lap is now the reference for the next lap
+    this.refreshDeltaRef();
   }
 
   /**
@@ -1503,6 +1722,15 @@ export class DriveSession {
       this.updateGrade();
     }
 
+    // ---- Ghost replay (visual only; hidden during the mirror pass) ----
+    {
+      const raceOk = !this.race || (this.race.state !== 'countdown' && this.race.state !== 'finished');
+      const allowed = this.circuitLive && this.ghostMode !== 'off' && raceOk && !this.road;
+      const gt = this.timer ? this.timer.lapElapsed + alpha * FIXED_DT : 0;
+      this.ghostBaseVisible = this.ghost.update(gt, allowed);
+      if (allowed && !this.ghostBaseVisible && this.ghost.visible) this.ghost.setVisible(false);
+    }
+
     // ---- Render pipeline with frame statistics ----
     const info = this.renderer.info;
     info.reset();
@@ -1531,6 +1759,7 @@ export class DriveSession {
             this.carFx.group.visible = false;
             this.ambient.group.visible = false;
             this.roadFx.group.visible = false;
+            this.ghost.setVisible(false);
           },
           after: () => {
             this.mirrors.group.visible = true;
@@ -1538,6 +1767,7 @@ export class DriveSession {
             this.carFx.group.visible = true;
             this.ambient.group.visible = this.ambient.active;
             this.roadFx.group.visible = true;
+            this.ghost.setVisible(this.ghostBaseVisible);
             this.mirrorCallsAfter = info.render.calls - c0;
             this.mirrorTrisAfter = info.render.triangles - t0;
           },
@@ -1817,6 +2047,14 @@ export class DriveSession {
       splitsLast: (endActive ? [null, null, null] : [...this.timer.splitsLast]) as [number | null, number | null, number | null],
       sectorBest: (endActive ? [null, null, null] : [...this.timer.sectorBest]) as [number | null, number | null, number | null],
       lastDelta: endActive ? null : this.timer.lastDelta,
+      // Live delta vs best lap for this circuit and car (or the session best when nothing is saved)
+      delta: endActive ? null : (this.deltaValue === null ? null : +this.deltaValue.toFixed(3)),
+      deltaRef: endActive ? null : this.deltaRef,
+      deltaLap: endActive || !this.deltaTrace ? null : this.deltaTrace.lap,
+      ghost: this.ghost.stats(),
+      gforce: { lat: +this.gLat.toFixed(3), long: +this.gLong.toFixed(3) },
+      throttle: +this.lastThrottle.toFixed(3),
+      brake: +this.car.brakePedal.toFixed(3),
       rumble: { strong: +this.rumbleStrong.toFixed(3), weak: +this.rumbleWeak.toFixed(3), kerb: +this.kerbLevel.toFixed(3) },
       invalid: endActive ? false : this.timer.invalid,
       invalidReason: endActive ? '' : this.timer.invalidReason,

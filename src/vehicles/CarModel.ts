@@ -32,6 +32,9 @@ interface WheelParts {
 export class CarModel {
   readonly bodyGroup = new THREE.Group();
   private paintMat: THREE.MeshPhysicalMaterial | null = null;
+  private ghostMats: THREE.Material[] = [];
+  private ghostLook = false;
+  private readonly tireMeshes: THREE.Mesh[] = [];
   private wheelParts: WheelParts[] = [];
   private brakeMat!: THREE.MeshStandardMaterial;
   private shadowMesh: THREE.Mesh | null = null;
@@ -82,6 +85,85 @@ export class CarModel {
     this.paintMat.envMapIntensity = on ? 1.35 : 0.4;
     this.paintMat.roughness = on ? 0.24 : 0.42;
     this.paintMat.needsUpdate = true;
+  }
+
+  /** Turn the model into a translucent ghost car (cyan tint, no shadows, see-through materials). */
+  setGhostLook(): void {
+    if (this.ghostLook) return;
+    this.ghostLook = true;
+    const tint = new THREE.Color(0x8fe6ff);
+    const cache = new Map<THREE.Material, THREE.Material>();
+    const conv = (mat: THREE.Material): THREE.Material => {
+      const hit = cache.get(mat);
+      if (hit) return hit;
+      const m = mat.clone() as THREE.MeshStandardMaterial;
+      m.transparent = true;
+      m.opacity = 0.27;
+      m.depthWrite = false;
+      m.toneMapped = true;
+      if ((m as unknown as { isMeshStandardMaterial?: boolean }).isMeshStandardMaterial) {
+        m.color.lerp(tint, 0.72);
+        m.emissive.copy(tint);
+        m.emissiveIntensity = 0.4;
+        m.metalness = 0;
+        m.roughness = 0.55;
+        m.map = null;
+        m.emissiveMap = null;
+      } else if ((m as unknown as { isMeshBasicMaterial?: boolean }).isMeshBasicMaterial) {
+        m.color.copy(tint);
+      }
+      cache.set(mat, m);
+      this.ghostMats.push(m);
+      return m;
+    };
+    // Keep only two draw groups: the body shell and the four tyre tubes (5 draw calls in total).
+    // Every other mesh (interior, rims, lights, arches) is hidden: it is see-through anyway.
+    const keep = new Set<THREE.Mesh>();
+    if (this.shellMesh) keep.add(this.shellMesh as unknown as THREE.Mesh);
+    for (const t of this.tireMeshes) keep.add(t);
+    const walk = (root: THREE.Object3D): void => {
+      root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
+        if (!keep.has(mesh)) {
+          mesh.visible = false;
+          return;
+        }
+        mesh.material = conv(mesh.material as THREE.Material);
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        mesh.renderOrder = 4;
+      });
+    };
+    walk(this.bodyGroup);
+    for (const wp of this.wheelParts) walk(wp.steer);
+    if (this.shadowMesh) this.shadowMesh.visible = false;
+  }
+
+  /** Show / hide the whole model (body, wheels and contact shadow). */
+  setVisible(on: boolean): void {
+    this.bodyGroup.visible = on;
+    for (const wp of this.wheelParts) wp.steer.visible = on;
+    if (this.shadowMesh) this.shadowMesh.visible = on && !this.ghostLook;
+  }
+
+  /** Place a ghost at a world pose with front-wheel steer (no physics state needed). */
+  placeGhost(pos: THREE.Vector3, quat: THREE.Quaternion, steer: number): void {
+    this.bodyGroup.position.copy(pos);
+    this.bodyGroup.quaternion.copy(quat);
+    const cfg = this.cfg;
+    const toFront = cfg.wheelbase * (1 - cfg.frontWeight);
+    const toRear = cfg.wheelbase * cfg.frontWeight;
+    const hx = cfg.trackWidth * 0.5;
+    const xs = [-hx, hx, -hx, hx];
+    const zs = [-toFront, -toFront, toRear, toRear];
+    for (let i = 0; i < 4; i++) {
+      const wp = this.wheelParts[i];
+      this._pos.set(xs[i], cfg.wheelRadius - cfg.cogHeight, zs[i]).applyQuaternion(quat).add(pos);
+      wp.steer.position.copy(this._pos);
+      if (i < 2) wp.steer.quaternion.setFromAxisAngle(UP, -steer);
+      else wp.steer.quaternion.identity();
+    }
   }
 
   // Build
@@ -543,6 +625,7 @@ export class CarModel {
       const treadMesh = new THREE.Mesh(tread, tireMat);
       treadMesh.castShadow = true;
       outer.add(treadMesh);
+      this.tireMeshes.push(treadMesh);
       for (const s of [1, -1]) {
         const wall = push(new THREE.RingGeometry(r * 0.68, r, 28));
         wall.rotateY((s * Math.PI) / 2);
@@ -784,6 +867,9 @@ export class CarModel {
     this.scene.remove(this.bodyGroup);
     for (const d of this.disposables) d.dispose();
     this.disposables = [];
+    for (const m of this.ghostMats) m.dispose();
+    this.ghostMats = [];
+    this.ghostLook = false;
     this.bodyGroup.clear();
     for (const wp of this.wheelParts) this.scene.remove(wp.steer);
     this.wheelParts = [];

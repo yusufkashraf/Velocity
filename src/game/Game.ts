@@ -17,6 +17,7 @@ import { GRAPHICS_DEFS, graphicsDef, isGraphicsPreset } from '../systems/Graphic
 import { Hud } from '../ui/Hud';
 import { MenuUI, type MenuScreen, type MenuValues } from '../ui/MenuUI';
 import { Minimap } from '../ui/Minimap';
+import { TelemetryOverlay } from '../ui/TelemetryOverlay';
 import {
   DEFAULT_CONTROLS,
   DEFAULT_CAMERA,
@@ -60,6 +61,8 @@ export class Game {
   private garageUI!: GarageUI;
   private hud!: Hud;
   private minimap: Minimap | null = null;
+  private telemetryOverlay: TelemetryOverlay | null = null;
+  private telemetryMs = 0;
   private mapPanel: HTMLElement | null = null;
   private mapMs = 0;
   private hudMs = 0;
@@ -110,6 +113,8 @@ export class Game {
     this.input = new Input(window);
     this.hud = new Hud();
     const mapCanvas = document.getElementById('minimap') as HTMLCanvasElement | null;
+    const teleCanvas = document.getElementById('telemetry-canvas') as HTMLCanvasElement | null;
+    if (teleCanvas) this.telemetryOverlay = new TelemetryOverlay(teleCanvas);
     if (mapCanvas) this.minimap = new Minimap(mapCanvas);
     this.mapPanel = document.getElementById('map-panel');
     this.store = new GarageStore();
@@ -487,6 +492,8 @@ export class Game {
       reduceMotion: s.accessibility.reduceMotion,
       mirrors: s.accessibility.mirrorQuality,
       ambientLife: s.accessibility.ambientLife,
+      ghost: s.accessibility.ghost,
+      telemetry: s.accessibility.telemetry,
       champRound: champ.round,
       champRounds: champMode.rounds,
       champPoints: champ.points[PLAYER_ID] ?? 0,
@@ -662,6 +669,12 @@ export class Game {
         break;
       case 'ambientLife':
         this.setAccessibilitySettings({ ambientLife: Boolean(value) });
+        break;
+      case 'ghost':
+        this.setAccessibilitySettings({ ghost: String(value) === 'off' ? 'off' : 'best' });
+        break;
+      case 'telemetry':
+        this.setAccessibilitySettings({ telemetry: Boolean(value) });
         break;
       default:
         break;
@@ -1016,6 +1029,9 @@ export class Game {
       pull: a.cameraPull && !reduce,
     });
     this.drive.setEnvSettings({ mirrorQuality: a.mirrorQuality, ambientLife: a.ambientLife });
+    this.drive.setGhostMode(a.ghost);
+    this.drive.setTelemetryEnabled(a.telemetry);
+    this.telemetryOverlay?.setVisible(a.telemetry && this.mode === 'drive' && !this.resultsShown);
     this.applyUiSettings();
   }
 
@@ -1064,6 +1080,8 @@ export class Game {
     if (typeof partial.reduceMotion === 'boolean') a.reduceMotion = partial.reduceMotion;
     if (partial.mirrorQuality === 'off' || partial.mirrorQuality === 'low' || partial.mirrorQuality === 'real') a.mirrorQuality = partial.mirrorQuality;
     if (typeof partial.ambientLife === 'boolean') a.ambientLife = partial.ambientLife;
+    if (partial.ghost === 'off' || partial.ghost === 'best') a.ghost = partial.ghost;
+    if (typeof partial.telemetry === 'boolean') a.telemetry = partial.telemetry;
     this.store.save();
     this.applyFeelSettings();
     this.garageUI.refresh();
@@ -1235,6 +1253,11 @@ export class Game {
         this.cycleCircuit();
         return;
       }
+      if (this.input.consumePress('KeyV') && this.mode === 'drive' && !this.resultsShown) {
+        // Toggle the telemetry overlay (saved in accessibility settings)
+        this.setAccessibilitySettings({ telemetry: !this.store.state.accessibility.telemetry });
+        return;
+      }
       this.drive.fixedUpdate(dt, this.input);
       return;
     }
@@ -1292,6 +1315,8 @@ export class Game {
             goFlash: rt.goFlash,
             standings: rt.standings,
             qualifying: rt.qualifying,
+            liveDelta: t.delta,
+            deltaRef: t.deltaRef,
           }
         : null;
       const hudT0 = performance.now();
@@ -1318,6 +1343,8 @@ export class Game {
           sector2: t.sector2,
           sectorBest: t.sectorBest,
           lastDelta: t.lastDelta,
+          liveDelta: t.delta,
+          deltaRef: t.deltaRef,
           invalid: t.invalid,
           invalidReason: t.invalidReason,
         },
@@ -1330,6 +1357,25 @@ export class Game {
         raceHud,
       );
       this.hudMs = this.hudMs * 0.95 + (performance.now() - hudT0) * 0.05;
+      // Telemetry overlay (canvas 2D): only drawn while its switch is on and the run is visible
+      if (this.telemetryOverlay) {
+        const on = this.store.state.accessibility.telemetry && !this.resultsShown;
+        this.telemetryOverlay.setVisible(on);
+        if (on) {
+          const tT0 = performance.now();
+          this.telemetryOverlay.update(frameDt, {
+            throttle: t.throttle,
+            brake: t.brake,
+            gLat: t.gforce.lat,
+            gLong: t.gforce.long,
+            speedKmh: t.speedKmh,
+            wheels: t.wheels,
+          });
+          this.telemetryMs = this.telemetryMs * 0.9 + (performance.now() - tT0) * 0.1;
+        } else {
+          this.telemetryMs = 0;
+        }
+      }
       if (this.minimap) {
         const mapData = t.playMode === 'circuit' ? this.drive.minimapData() : null;
         const mapT0 = performance.now();
@@ -1389,7 +1435,13 @@ export class Game {
       audio: this.drive.getAudioState(),
       graphics: { ...this.drive.getGraphicsState(), presets: Object.keys(GRAPHICS_DEFS) },
       input: { ...this.input.getState(), rumbleState: this.input.getRumbleState() },
-      perf: { hudMs: +this.hudMs.toFixed(3), mapMs: +this.mapMs.toFixed(3), minimap: this.minimap?.stats ?? null },
+      perf: {
+        hudMs: +this.hudMs.toFixed(3),
+        mapMs: +this.mapMs.toFixed(3),
+        minimap: this.minimap?.stats ?? null,
+        telemetryMs: +this.telemetryMs.toFixed(3),
+        telemetry: this.telemetryOverlay?.stats ?? null,
+      },
       mode: this.mode,
       garage: this.getGarageState(),
     };

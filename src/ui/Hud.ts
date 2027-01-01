@@ -26,6 +26,10 @@ export interface HudTimer {
   sectorBest?: [number | null, number | null, number | null];
   /** Last valid lap minus the previous best (negative = faster) */
   lastDelta?: number | null;
+  /** Live delta (s) against the reference lap (negative = ahead). Updated at 10 Hz. */
+  liveDelta?: number | null;
+  /** Reference for the live delta: saved best for circuit + car, or this session's best */
+  deltaRef?: 'best' | 'session' | null;
   invalid?: boolean;
   invalidReason?: string;
 }
@@ -86,6 +90,9 @@ export interface HudRace {
   goFlash: number;
   standings: HudRaceStanding[];
   qualifying: boolean;
+  /** Live delta (s) against the reference lap (negative = ahead) */
+  liveDelta?: number | null;
+  deltaRef?: 'best' | 'session' | null;
 }
 
 /** DOM overlay HUD: speed, RPM, gear, lap / sector timing or endless run data, assists, camera mode. */
@@ -101,6 +108,14 @@ export class Hud {
   private timeBest = document.getElementById('time-best')!;
   private timeLastRow = document.getElementById('time-last-row')!;
   private lapDelta = document.getElementById('lap-delta')!;
+  private lapDeltaLive = document.getElementById('lap-delta-live')!;
+  private deltaRefEl = document.getElementById('delta-ref')!;
+  private raceDeltaLive = document.getElementById('race-delta-live')!;
+  private raceDeltaRefEl = document.getElementById('race-delta-ref')!;
+  private lastLiveText = '';
+  private lastLiveCls = '';
+  private lastRaceLiveText = '';
+  private lastRaceLiveCls = '';
   private sectorEls = [
     document.getElementById('sector-1')!,
     document.getElementById('sector-2')!,
@@ -292,12 +307,37 @@ export class Hud {
       this.lastDeltaCls = deltaCls;
     }
 
+    // Live delta against best lap (green = ahead, red = behind), 10 Hz
+    this.updateLiveDelta(this.lapDeltaLive, this.deltaRefEl, timer.liveDelta ?? null, timer.deltaRef ?? null, false);
+
     // Invalid lap flag
     const invText = timer.invalid ? `INVALID LAP · ${(timer.invalidReason ?? '').toUpperCase()}` : '';
     if (invText !== this.lastInvalid) {
       this.invalidEl.textContent = invText;
       this.invalidEl.classList.toggle('show', timer.invalid === true);
       this.lastInvalid = invText;
+    }
+  }
+
+  /** Signed live delta text: "+1.23" behind (red) / "−0.45" ahead (green), or a dash when there is no reference. */
+  private updateLiveDelta(el: HTMLElement, refEl: HTMLElement, delta: number | null, ref: 'best' | 'session' | null, race: boolean): void {
+    const active = delta !== null && ref !== null;
+    const text = active ? `${delta <= 0 ? '−' : '+'}${Math.abs(delta).toFixed(2)}` : '—';
+    const cls = active ? (delta <= 0 ? 'ahead' : 'behind') : '';
+    const lastText = race ? this.lastRaceLiveText : this.lastLiveText;
+    const lastCls = race ? this.lastRaceLiveCls : this.lastLiveCls;
+    if (text !== lastText || cls !== lastCls) {
+      el.textContent = text;
+      el.className = 't-value mono delta-live ' + cls;
+      el.style.color = active ? (delta <= 0 ? '#3dff7a' : '#ff5a5a') : '';
+      refEl.textContent = ref === 'best' ? 'BEST' : ref === 'session' ? 'SESSION' : '';
+      if (race) {
+        this.lastRaceLiveText = text;
+        this.lastRaceLiveCls = cls;
+      } else {
+        this.lastLiveText = text;
+        this.lastLiveCls = cls;
+      }
     }
   }
 
@@ -348,6 +388,7 @@ export class Hud {
       this.raceBestEl.textContent = best;
       L.best = best;
     }
+    this.updateLiveDelta(this.raceDeltaLive, this.raceDeltaRefEl, r.liveDelta ?? null, r.deltaRef ?? null, true);
     const pen = r.penalties > 0 ? `TRACK LIMITS · ${r.penalties} × +1 s` : '';
     if (pen !== L.pen) {
       this.racePenaltyEl.textContent = pen;

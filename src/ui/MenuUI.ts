@@ -44,6 +44,8 @@ export interface MenuValues {
   reduceMotion: boolean;
   mirrors: string;
   ambientLife: boolean;
+  ghost: string;
+  telemetry: boolean;
   champRound: number;
   champRounds: number;
   champPoints: number;
@@ -138,6 +140,7 @@ const SETTINGS_GROUPS: Group[] = [
         ],
       },
       { type: 'toggle', key: 'ambientLife', label: 'Ambient life', hint: 'Birds, boats, waves and distant traffic' },
+      { type: 'chips', key: 'ghost', label: 'Ghost car', hint: 'Best lap ghost per circuit (off / best lap only)', options: [{ value: 'off', label: 'Off' }, { value: 'best', label: 'Best lap' }] },
     ],
   },
   {
@@ -175,6 +178,7 @@ const SETTINGS_GROUPS: Group[] = [
       { type: 'range', key: 'hudScale', label: 'HUD scale', min: 0.85, max: 1.25, step: 0.05 },
       { type: 'toggle', key: 'highContrast', label: 'High-contrast HUD', hint: 'Brighter panels, borders and text' },
       { type: 'toggle', key: 'reduceMotion', label: 'Reduce motion', hint: 'Turns off camera shake, pull and dynamic FOV' },
+      { type: 'toggle', key: 'telemetry', label: 'Telemetry overlay', hint: 'Tyre slip, pedal traces and g-forces (key V in a run)' },
     ],
   },
 ];
@@ -193,6 +197,7 @@ function fmtSetting(key: string, v: SettingValue): string {
     if (key === 'weather') return WEATHER_DEFS.find((w) => w.id === v)?.label ?? v;
     if (key === 'graphics') return GFX_LABELS[v] ?? v;
     if (key === 'mirrors') return v === 'off' ? 'Off' : v === 'low' ? 'Low' : 'Real';
+    if (key === 'ghost') return v === 'off' ? 'Off' : 'Best lap';
     return v;
   }
   switch (key) {

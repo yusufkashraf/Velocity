@@ -59,6 +59,8 @@ export const DEFAULT_CAMERA: CameraSettings = {
   shake: 1,
 };
 
+export type GhostMode = 'off' | 'best';
+
 export interface AccessibilitySettings {
   /** Speed-based field of view change (default on) */
   dynamicFov: boolean;
@@ -76,6 +78,10 @@ export interface AccessibilitySettings {
   reduceMotion: boolean;
   /** Mirror quality preference: off, low (low-res, short view) or real; the graphics preset caps it */
   mirrorQuality: MirrorQuality;
+  /** Ghost car: off, or the circuit's best lap recording */
+  ghost: GhostMode;
+  /** Telemetry overlay (tyre slip, pedals, g-forces): on / off */
+  telemetry: boolean;
   /** Ambient life: birds, boats, foam and distant traffic */
   ambientLife: boolean;
 }
@@ -89,6 +95,8 @@ export const DEFAULT_ACCESSIBILITY: AccessibilitySettings = {
   highContrast: false,
   reduceMotion: false,
   mirrorQuality: 'real',
+  ghost: 'best',
+  telemetry: false,
   ambientLife: true,
 };
 
@@ -270,6 +278,8 @@ export class GarageStore {
         if (typeof pa.highContrast === 'boolean') base.accessibility.highContrast = pa.highContrast;
         if (typeof pa.reduceMotion === 'boolean') base.accessibility.reduceMotion = pa.reduceMotion;
         if (pa.mirrorQuality === 'off' || pa.mirrorQuality === 'low' || pa.mirrorQuality === 'real') base.accessibility.mirrorQuality = pa.mirrorQuality;
+        if (pa.ghost === 'off' || pa.ghost === 'best') base.accessibility.ghost = pa.ghost;
+        if (typeof pa.telemetry === 'boolean') base.accessibility.telemetry = pa.telemetry;
         if (typeof pa.ambientLife === 'boolean') base.accessibility.ambientLife = pa.ambientLife;
       }
       if (parsed.cars && typeof parsed.cars === 'object') {

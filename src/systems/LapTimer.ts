@@ -170,6 +170,16 @@ export class LapTimer {
     this.wrongWaySamples = 0;
   }
 
+  /** Distance along the current lap in centreline samples (0 .. n). */
+  get lapProgress(): number {
+    return this.pos - this.lapLine * this.n;
+  }
+
+  /** Time on the current lap clock (s). */
+  get lapElapsed(): number {
+    return this.current;
+  }
+
   /** Snap the sample tracker after a reset or teleport without restarting the clock. */
   setSampleIndex(idx: number): void {
     this.prevIdx = idx;

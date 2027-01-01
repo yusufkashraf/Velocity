@@ -32,6 +32,10 @@
             <span class="t-label">BEST</span>
             <span class="t-value mono" id="time-best">--:--.---</span>
           </div>
+          <div class="time-row delta-row">
+            <span class="t-label">DELTA <i class="delta-ref" id="delta-ref"></i></span>
+            <span class="t-value mono delta-live" id="lap-delta-live">—</span>
+          </div>
           <div class="sector-row">
             <span class="sector"><i>S1</i><b class="mono" id="sector-1">--:--.---</b></span>
             <span class="sector"><i>S2</i><b class="mono" id="sector-2">--:--.---</b></span>
@@ -102,6 +106,10 @@
             <span class="t-label">BEST LAP</span>
             <span class="t-value mono" id="race-best">--:--.---</span>
           </div>
+          <div class="time-row delta-row">
+            <span class="t-label">DELTA <i class="delta-ref" id="race-delta-ref"></i></span>
+            <span class="t-value mono delta-live" id="race-delta-live">—</span>
+          </div>
           <div class="invalid-badge" id="race-penalty"></div>
           <div class="standings" id="race-standings"></div>
         </section>
@@ -131,6 +139,7 @@
             <span><kbd>M</kbd> auto / manual</span>
             <span><kbd>C</kbd> camera</span>
             <span><kbd>T</kbd> circuit / mode</span>
+            <span><kbd>V</kbd> telemetry</span>
             <span><kbd>R</kbd> reset</span>
             <span><kbd>G</kbd> garage</span>
             <span><kbd>Esc</kbd> pause</span>
@@ -147,6 +156,9 @@
             <span><kbd>D-pad</kbd> menus</span>
           </div>
         </section>
+
+        <!-- Telemetry overlay (canvas 2D, toggled with V or the settings switch) -->
+        <canvas id="telemetry-canvas" class="telemetry-overlay glass hidden" width="320" height="212"></canvas>
 
         <!-- Speed cluster -->
         <section class="cluster glass">

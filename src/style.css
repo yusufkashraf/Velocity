@@ -2198,6 +2198,39 @@ body.minimap-off .map-panel {
   color: #ffb020;
 }
 
+.delta-live.ahead {
+  color: #3dff7a;
+}
+
+.delta-live.behind {
+  color: #ff5a5a;
+}
+
+.delta-ref {
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin-left: 4px;
+  opacity: 0.55;
+}
+
+.telemetry-overlay {
+  position: absolute;
+  right: 28px;
+  bottom: 40px;
+  width: 320px;
+  height: 212px;
+  border-radius: 12px;
+  padding: 0;
+  pointer-events: none;
+  background: none;
+}
+
+.telemetry-overlay.hidden {
+  display: none;
+}
+
 .time-row.faster .t-value {
   color: var(--accent);
 }
