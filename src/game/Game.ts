@@ -16,6 +16,21 @@ import { CIRCUITS, getCircuitDef } from '../tracks/circuits';
 import { ENDLESS_MODES, getEndlessDef, isEndlessId } from '../tracks/endlessModes';
 import { isWeatherId, type WeatherId } from '../systems/Weather';
 import { formatClock } from '../systems/TimeOfDay';
+import { formatLapTime } from '../systems/LapTimer';
+import {
+  raceModeDef,
+  loadChampionship,
+  saveChampionship,
+  newChampionship,
+  awardPoints,
+  AI_DRIVERS,
+  PLAYER_ID,
+  PLAYER_NAME,
+  RACE_MODE_ORDER,
+  type ChampionshipState,
+  type RaceModeId,
+} from '../systems/RaceSession';
+import { DIFFICULTY_ORDER, type DifficultyId } from '../systems/AiDriver';
 
 export { isEndlessId };
 
@@ -34,7 +49,13 @@ export class Game {
   private loop!: FixedLoop;
   private garageRoot!: HTMLElement;
   private hudRoot!: HTMLElement;
+  private resultsEl!: HTMLElement;
   mode: 'drive' | 'garage' = 'drive';
+  // ---- Race state (results screen, championship) ----
+  private resultsShown = false;
+  private champ: ChampionshipState = newChampionship();
+  private champAwarded = false;
+  private qualifyingDone = false;
 
   private dragging = false;
   private lastPointerX = 0;
@@ -63,6 +84,8 @@ export class Game {
     this.store = new GarageStore();
     this.garageRoot = document.getElementById('garage')!;
     this.hudRoot = document.getElementById('hud')!;
+    this.resultsEl = document.getElementById('race-results')!;
+    this.resultsEl.addEventListener('click', this.onResultsClick);
 
     // ---- Drive session with the saved car, paint and setup ----
     const cfg = getCarConfig(this.store.state.selectedCarId);
@@ -97,6 +120,10 @@ export class Game {
       setGraphics: (id) => this.setGraphics(id),
       setAudioVolume: (v) => this.setAudioVolume(v),
       setAudioMuted: (m) => this.setAudioMuted(m),
+      setRaceMode: (id) => this.setRaceMode(id),
+      setDifficulty: (id) => this.setDifficulty(id),
+      setQualifying: (on) => this.setQualifying(on),
+      resetChampionship: () => this.resetChampionship(),
       drive: () => this.closeGarage(),
     };
     this.garageUI = new GarageUI(this.garageRoot, this.store, handlers);
@@ -130,6 +157,7 @@ export class Game {
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('keydown', this.onAudioGesture);
     window.removeEventListener('pointerdown', this.onAudioGesture);
+    this.resultsEl?.removeEventListener('click', this.onResultsClick);
     this.input?.dispose();
     this.garageUI?.dispose?.();
     this.drive?.dispose();
@@ -170,14 +198,200 @@ export class Game {
     const cfg = getCarConfig(this.store.state.selectedCarId);
     const custom = this.store.get(cfg.id);
     if (this.store.state.playMode === 'endless') {
+      this.drive.clearRace();
       this.drive.setEndless(this.store.state.endlessModeId);
+      this.drive.setWeather(this.store.state.weather, true);
+      this.drive.setTime(this.store.state.timeOfDay, this.store.state.timeCycle);
+      this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
+      this.drive.cameraMode = 0;
     } else {
       this.drive.setCircuit(this.store.state.circuitId);
+      this.drive.setWeather(this.store.state.weather, true);
+      this.drive.setTime(this.store.state.timeOfDay, this.store.state.timeCycle);
+      this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
+      this.drive.cameraMode = 0;
+      this.startDrive();
     }
-    this.drive.setWeather(this.store.state.weather, true);
-    this.drive.setTime(this.store.state.timeOfDay, this.store.state.timeCycle);
-    this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
-    this.drive.cameraMode = 0;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Race flow: free practice / single / sprint / championship, qualifying, results
+  // ---------------------------------------------------------------------------------------------
+
+  /** Start what the garage settings ask for: free practice, a race (grid + lights) or qualifying. */
+  private startDrive(): void {
+    this.hideResults();
+    const s = this.store.state;
+    if (s.playMode !== 'circuit' || s.raceMode === 'free') {
+      this.drive.clearRace();
+      if (s.playMode === 'endless') this.drive.setEndless(s.endlessModeId);
+      else this.drive.setCircuit(s.circuitId);
+      return;
+    }
+    const mode = raceModeDef(s.raceMode);
+    const diff = s.difficulty as DifficultyId;
+    let circuitId = s.circuitId;
+    if (s.raceMode === 'championship') {
+      this.champ = loadChampionship();
+      if (this.champ.done) {
+        saveChampionship(newChampionship());
+        this.champ = loadChampionship();
+      }
+      circuitId = CIRCUITS[Math.min(CIRCUITS.length - 1, this.champ.round)].id;
+      if (s.circuitId !== circuitId) {
+        s.circuitId = circuitId;
+        this.store.save();
+      }
+    }
+    this.drive.setCircuit(circuitId);
+    this.drive.setWeather(s.weather, true);
+    this.drive.setTime(s.timeOfDay, s.timeCycle);
+    this.champAwarded = false;
+    this.qualifyingDone = false;
+    if (s.qualifying && s.raceMode !== 'championship') {
+      // One qualifying lap first; the race grid comes from the lap times
+      this.drive.startQualifying(diff);
+    } else if (s.qualifying && s.raceMode === 'championship') {
+      this.drive.startQualifying(diff);
+    } else {
+      this.drive.startRace({ mode: s.raceMode, laps: mode.laps, difficulty: diff });
+    }
+  }
+
+  /** Qualifying lap done: build the grid from the lap time and start the race. */
+  private finishQualifying(lapTime: number): void {
+    const s = this.store.state;
+    const grid = this.drive.qualifyingGrid(lapTime);
+    const mode = raceModeDef(s.raceMode);
+    this.qualifyingDone = true;
+    this.drive.startRace({ mode: s.raceMode, laps: mode.laps, difficulty: s.difficulty as DifficultyId, grid });
+  }
+
+  private driverName(id: string): string {
+    if (id === PLAYER_ID) return PLAYER_NAME;
+    return AI_DRIVERS.find((d) => d.id === id)?.name ?? id;
+  }
+
+  private showResults(rt: NonNullable<ReturnType<DriveSession['raceTelemetry']>>): void {
+    this.resultsShown = true;
+    const rows = rt.results ?? [];
+    const mode = raceModeDef(rt.mode);
+    const isChamp = rt.mode === 'championship';
+    const playerRow = rows.find((r) => r.isPlayer);
+    const kickerEl = document.getElementById('results-kicker')!;
+    const titleEl = document.getElementById('results-title')!;
+    const subEl = document.getElementById('results-sub')!;
+    const bodyEl = document.getElementById('results-body')!;
+    const champEl = document.getElementById('champ-table')!;
+    const actionsEl = document.getElementById('results-actions')!;
+    const circuitName = getCircuitDef(this.store.state.circuitId).name;
+    const diffLabel = (DIFFICULTY_ORDER.includes(rt.difficulty as DifficultyId) ? rt.difficulty : 'normal').toUpperCase();
+    let actions = '';
+    let champHtml = '';
+    let kicker = `${mode.label.toUpperCase()} · ${circuitName.toUpperCase()} · ${diffLabel}`;
+    let title = playerRow && playerRow.position === 1 ? 'RACE WIN' : `P${playerRow?.position ?? '-'} FINISH`;
+    let sub = `${rt.laps} ${rt.laps === 1 ? 'lap' : 'laps'} · ${rows.filter((r) => r.totalTime !== null).length}/${rows.length} classified`;
+    if (isChamp) {
+      if (!this.champAwarded) {
+        this.champ = loadChampionship();
+        if (!this.champ.done) {
+          const roundCircuit = CIRCUITS[Math.min(CIRCUITS.length - 1, this.champ.round)].id;
+          this.champ.points = awardPoints(this.champ.points, rows.map((r) => r.id));
+          this.champ.history.push({ circuitId: roundCircuit, order: rows.map((r) => r.id) });
+          this.champ.round++;
+          if (this.champ.round >= mode.rounds) {
+            this.champ.round = mode.rounds - 1;
+            this.champ.done = true;
+          }
+          saveChampionship(this.champ);
+        }
+        this.champAwarded = true;
+      }
+      const roundNo = this.champ.done ? CIRCUITS.length : this.champ.round;
+      const sorted = Object.entries(this.champ.points).sort((a, b) => b[1] - a[1]);
+      champHtml =
+        `<div class="champ-row"><span>CHAMPIONSHIP AFTER ROUND ${Math.min(CIRCUITS.length, roundNo)}/${CIRCUITS.length}</span><span></span></div>` +
+        sorted.map(([id, pts], i) => `<div class="champ-row${id === PLAYER_ID ? ' me' : ''}"><span>${i + 1}. ${this.driverName(id)}</span><b>${pts} pts</b></div>`).join('');
+      kicker = `ROUND ${Math.min(CIRCUITS.length, roundNo)}/${CIRCUITS.length} · ${circuitName.toUpperCase()} · ${diffLabel}`;
+      if (this.champ.done) {
+        const champion = sorted[0]?.[0];
+        title = champion === PLAYER_ID ? 'YOU ARE THE CHAMPION' : `${this.driverName(champion ?? '')} IS CHAMPION`;
+        sub = `Season complete · ${sorted[0]?.[1] ?? 0} points`;
+        actions = `<button type="button" class="primary" data-action="newseason">NEW SEASON</button><button type="button" data-action="garage">GARAGE</button>`;
+      } else {
+        const next = CIRCUITS[Math.min(CIRCUITS.length - 1, this.champ.round)];
+        actions = `<button type="button" class="primary" data-action="next">NEXT ROUND · ${next.name.toUpperCase()} →</button><button type="button" data-action="garage">GARAGE</button>`;
+      }
+    } else {
+      actions = `<button type="button" class="primary" data-action="again">RACE AGAIN</button><button type="button" data-action="garage">GARAGE</button>`;
+    }
+    kickerEl.textContent = kicker;
+    titleEl.textContent = title;
+    subEl.textContent = sub;
+    bodyEl.innerHTML = rows
+      .map((r) => {
+        const pen = r.penalties > 0 ? `+${r.penaltyTime.toFixed(0)} s (${r.penalties})` : '—';
+        return `<tr class="${r.isPlayer ? 'me' : ''}${r.position === 1 ? ' winner' : ''}"><td>${r.position}</td><td>${r.name}</td><td>${r.carName}</td><td>${r.totalTime === null ? 'DNF' : r.position === 1 ? formatLapTime(r.totalTime) : r.gap}</td><td>${formatLapTime(r.bestLap)}</td><td>${pen}</td><td>${isChamp ? r.points : '—'}</td></tr>`;
+      })
+      .join('');
+    champEl.classList.toggle('hidden', !isChamp);
+    champEl.innerHTML = champHtml;
+    actionsEl.innerHTML = actions;
+    this.resultsEl.classList.remove('hidden');
+  }
+
+  private hideResults(): void {
+    this.resultsShown = false;
+    this.resultsEl?.classList.add('hidden');
+  }
+
+  private onResultsClick = (e: MouseEvent): void => {
+    const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+    if (action === 'garage') {
+      this.hideResults();
+      this.openGarage();
+    } else if (action === 'again' || action === 'next') {
+      this.startDrive();
+    } else if (action === 'newseason') {
+      saveChampionship(newChampionship());
+      this.startDrive();
+    }
+  };
+
+  /** Race mode chosen in the garage (saved). */
+  setRaceMode(id: string): void {
+    if (!RACE_MODE_ORDER.includes(id as RaceModeId)) return;
+    const prev = this.store.state.raceMode;
+    this.store.state.raceMode = id as RaceModeId;
+    if (id === 'championship' && prev !== 'championship') {
+      const c = loadChampionship();
+      if (c.done) saveChampionship(newChampionship());
+    }
+    this.store.save();
+    this.garageUI.refresh();
+  }
+
+  /** AI difficulty chosen in the garage (saved). */
+  setDifficulty(id: string): void {
+    if (!DIFFICULTY_ORDER.includes(id as DifficultyId)) return;
+    this.store.state.difficulty = id as DifficultyId;
+    this.store.save();
+    this.garageUI.refresh();
+  }
+
+  /** Qualifying lap before the race (saved). */
+  setQualifying(on: boolean): void {
+    this.store.state.qualifying = on;
+    this.store.save();
+    this.garageUI.refresh();
+  }
+
+  /** Throw the saved championship away and start a fresh season. */
+  resetChampionship(): void {
+    saveChampionship(newChampionship());
+    this.garageUI.refresh();
   }
 
   /** Select the circuit race driven from now on (saved in the garage state). */
@@ -394,7 +608,7 @@ export class Game {
       return;
     }
     if (this.mode === 'drive') {
-      if (this.input.consumePress('KeyT')) {
+      if (this.input.consumePress('KeyT') && !this.drive.isRace && !this.drive.isQualifying) {
         this.cycleCircuit();
         return;
       }
@@ -406,6 +620,39 @@ export class Game {
     if (this.mode === 'drive') {
       this.drive.render(alpha, frameDt);
       const t = this.drive.getTelemetry();
+      const rt = t.race;
+      if (rt) {
+        if (rt.qualifying && rt.state === 'finished' && !this.qualifyingDone) {
+          // Qualifying lap done: the lap time is the player's best (only) lap
+          const p = rt.results?.find((r) => r.isPlayer);
+          this.finishQualifying(p?.bestLap ?? p?.totalTime ?? 75);
+        } else if (!rt.qualifying && rt.results && !this.resultsShown) {
+          this.showResults(rt);
+        }
+      }
+      const raceHud = rt
+        ? {
+            state: rt.state,
+            name: rt.qualifying
+              ? `QUALIFYING LAP · ${rt.difficulty.toUpperCase()}`
+              : `${raceModeDef(rt.mode).label.toUpperCase()} · ${rt.difficulty.toUpperCase()}`,
+            laps: rt.laps,
+            lap: rt.lap,
+            position: rt.position,
+            total: rt.total,
+            raceTime: rt.raceTime,
+            currentLap: rt.currentLap,
+            lastLap: rt.lastLap,
+            bestLap: rt.bestLap,
+            penalties: rt.penalties,
+            penaltyFlash: rt.penaltyFlash,
+            penaltyFlashTime: rt.penaltyFlashTime,
+            lightsOn: rt.lightsOn,
+            goFlash: rt.goFlash,
+            standings: rt.standings,
+            qualifying: rt.qualifying,
+          }
+        : null;
       this.hud.update(
         {
           speedKmh: t.speedKmh,
@@ -436,6 +683,7 @@ export class Game {
           conditions: `${formatClock(t.time.hours)}${t.time.cycle ? ' ↻' : ''} · ${t.weather.label.toUpperCase()}${t.time.headlights > 0.05 ? ' · LIGHTS' : ''}${t.damage.damagePct > 0 ? ` · DMG ${t.damage.damagePct}%` : ''}${t.damage.tyrePct > 0 ? ` · TYRE ${t.damage.tyrePct}%` : ''}`,
         },
         t.endless,
+        raceHud,
       );
     } else {
       this.garage.render(frameDt);
@@ -474,6 +722,10 @@ export class Game {
       autoRotate: s.autoRotate,
       customization: JSON.parse(JSON.stringify(custom)) as CarCustomization,
       specs: getCarSpecs(cfg, custom.setup.compound),
+      raceMode: s.raceMode,
+      difficulty: s.difficulty,
+      qualifying: s.qualifying,
+      championship: loadChampionship(),
       yaw: this.garage.getYaw(),
     };
   }

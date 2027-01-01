@@ -48,6 +48,37 @@ export interface HudEndless {
   newRecord: boolean;
 }
 
+/** Live race data shown in the race panel, start lights and banner. */
+export interface HudRaceStanding {
+  position: number;
+  name: string;
+  isPlayer: boolean;
+  gap: string;
+  finished: boolean;
+  lap: number;
+}
+
+export interface HudRace {
+  state: 'countdown' | 'racing' | 'finished';
+  /** Label, e.g. "SINGLE RACE · NORMAL" or "QUALIFYING LAP" */
+  name: string;
+  laps: number;
+  lap: number;
+  position: number;
+  total: number;
+  raceTime: number;
+  currentLap: number;
+  lastLap: number | null;
+  bestLap: number | null;
+  penalties: number;
+  penaltyFlash: string;
+  penaltyFlashTime: number;
+  lightsOn: number;
+  goFlash: number;
+  standings: HudRaceStanding[];
+  qualifying: boolean;
+}
+
 /** DOM overlay HUD: speed, RPM, gear, lap / sector timing or endless run data, assists, camera mode. */
 export class Hud {
   private speedEl = document.getElementById('speed-value')!;
@@ -102,7 +133,25 @@ export class Hud {
   private lastEndlessActive: boolean | null = null;
   private lastEnd = { name: '', score: '', best: '', distance: '', time: '', top: '', crashes: '', resets: '', badge: '' };
 
-  update(t: HudTelemetry, timer: HudTimer, labels: HudLabels, endless?: HudEndless | null): void {
+  // Race panel elements
+  private racePanel = document.getElementById('race-panel')!;
+  private raceName = document.getElementById('race-name')!;
+  private raceLapEl = document.getElementById('race-lap')!;
+  private racePosEl = document.getElementById('race-pos')!;
+  private raceTotalEl = document.getElementById('race-total')!;
+  private raceTimeEl = document.getElementById('race-time')!;
+  private raceCurEl = document.getElementById('race-cur')!;
+  private raceLastEl = document.getElementById('race-last')!;
+  private raceBestEl = document.getElementById('race-best')!;
+  private racePenaltyEl = document.getElementById('race-penalty')!;
+  private raceStandingsEl = document.getElementById('race-standings')!;
+  private startLightsEl = document.getElementById('start-lights')!;
+  private lightDots = Array.from(document.querySelectorAll<HTMLElement>('#start-lights .lights-pod i'));
+  private bannerEl = document.getElementById('race-banner')!;
+  private lastRaceActive: boolean | null = null;
+  private lastRace = { name: '', lap: '', pos: '', total: '', time: '', cur: '', last: '', best: '', pen: '', standings: '', lights: '', on: 0, banner: '', bannerCls: '' };
+
+  update(t: HudTelemetry, timer: HudTimer, labels: HudLabels, endless?: HudEndless | null, race?: HudRace | null): void {
     const speed = Math.round(t.speedKmh);
     if (speed !== this.lastSpeed) {
       this.speedEl.textContent = String(speed);
@@ -124,13 +173,18 @@ export class Hud {
     this.rpmFill.style.filter = t.limiter ? 'brightness(1.35)' : 'none';
 
     const endActive = !!endless;
-    if (endActive !== this.lastEndlessActive) {
-      this.lapPanel.classList.toggle('hidden', endActive);
+    const raceActive = !!race;
+    if (endActive !== this.lastEndlessActive || raceActive !== this.lastRaceActive) {
+      this.lapPanel.classList.toggle('hidden', endActive || raceActive);
       this.endlessPanel.classList.toggle('hidden', !endActive);
+      this.racePanel.classList.toggle('hidden', !raceActive);
       this.lastEndlessActive = endActive;
+      this.lastRaceActive = raceActive;
     }
     if (endless) this.updateEndless(endless);
-    else this.updateLap(timer);
+    else if (!race) this.updateLap(timer);
+    if (race) this.updateRace(race);
+    else this.hideRace();
 
     this.indAbs.classList.toggle('active', t.abs);
     this.indTc.classList.toggle('active', t.tc);
@@ -201,6 +255,111 @@ export class Hud {
       this.invalidEl.textContent = invText;
       this.invalidEl.classList.toggle('show', timer.invalid === true);
       this.lastInvalid = invText;
+    }
+  }
+
+  /** Race panel, standings, start lights and banner. */
+  private updateRace(r: HudRace): void {
+    const L = this.lastRace;
+    if (r.name !== L.name) {
+      this.raceName.textContent = r.name;
+      L.name = r.name;
+    }
+    const lap = `${r.lap}/${r.laps}`;
+    if (lap !== L.lap) {
+      this.raceLapEl.textContent = lap;
+      L.lap = lap;
+    }
+    const pos = String(r.position);
+    if (pos !== L.pos) {
+      this.racePosEl.textContent = pos;
+      L.pos = pos;
+    }
+    const total = String(r.total);
+    if (total !== L.total) {
+      this.raceTotalEl.textContent = total;
+      L.total = total;
+    }
+    const time = formatLapTime(r.raceTime);
+    if (time !== L.time) {
+      this.raceTimeEl.textContent = time;
+      L.time = time;
+    }
+    const cur = formatLapTime(r.currentLap);
+    if (cur !== L.cur) {
+      this.raceCurEl.textContent = cur;
+      L.cur = cur;
+    }
+    const last = formatLapTime(r.lastLap);
+    if (last !== L.last) {
+      this.raceLastEl.textContent = last;
+      L.last = last;
+    }
+    const best = formatLapTime(r.bestLap);
+    if (best !== L.best) {
+      this.raceBestEl.textContent = best;
+      L.best = best;
+    }
+    const pen = r.penalties > 0 ? `TRACK LIMITS · ${r.penalties} × +1 s` : '';
+    if (pen !== L.pen) {
+      this.racePenaltyEl.textContent = pen;
+      this.racePenaltyEl.classList.toggle('show', r.penalties > 0);
+      L.pen = pen;
+    }
+    // Standings
+    const html = r.standings
+      .map(
+        (s) =>
+          `<div class="standing-row${s.isPlayer ? ' me' : ''}${s.finished ? ' done' : ''}"><b>${s.position}</b><span>${s.name}</span><span class="gap">${s.gap}</span></div>`,
+      )
+      .join('');
+    if (html !== L.standings) {
+      this.raceStandingsEl.innerHTML = html;
+      L.standings = html;
+    }
+    // Start lights: shown during the countdown and while the GO flash is up
+    const lightsVisible = r.state === 'countdown' || r.goFlash > 0;
+    const lightsKey = lightsVisible ? String(r.lightsOn) : 'off';
+    if (lightsKey !== L.lights) {
+      this.startLightsEl.classList.toggle('hidden', !lightsVisible);
+      this.lightDots.forEach((d, i) => d.classList.toggle('on', lightsVisible && i < r.lightsOn));
+      L.lights = lightsKey;
+    }
+    // Banner: GO! > penalty > final lap > qualifying prompt
+    let banner = '';
+    let cls = '';
+    if (r.goFlash > 0) {
+      banner = 'GO!';
+      cls = 'go';
+    } else if (r.penaltyFlashTime > 0 && r.penaltyFlash) {
+      banner = r.penaltyFlash;
+      cls = 'warn';
+    } else if (r.state === 'countdown') {
+      banner = r.qualifying ? 'QUALIFYING LAP · GET READY' : 'GET READY';
+      cls = '';
+    } else if (r.state === 'racing' && !r.qualifying && r.laps > 1 && r.lap === r.laps - 1) {
+      banner = 'FINAL LAP';
+      cls = '';
+    }
+    const bKey = banner + '|' + cls;
+    if (bKey !== L.banner) {
+      this.bannerEl.textContent = banner;
+      this.bannerEl.className = 'race-banner' + (banner ? ' show' : '') + (cls ? ' ' + cls : '');
+      L.banner = bKey;
+    }
+  }
+
+  private hideRace(): void {
+    const L = this.lastRace;
+    if (L.lights !== 'off') {
+      this.startLightsEl.classList.add('hidden');
+      this.lightDots.forEach((d) => d.classList.remove('on'));
+      L.lights = 'off';
+    }
+    if (L.banner !== '') {
+      this.bannerEl.className = 'race-banner';
+      this.bannerEl.textContent = '';
+      L.banner = '';
     }
   }
 

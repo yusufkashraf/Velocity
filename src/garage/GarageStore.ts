@@ -3,6 +3,7 @@ import { defaultSetup, type CarConfig, type CarSetup, type Compound, type RimSty
 import { CIRCUITS, DEFAULT_CIRCUIT_ID } from '../tracks/circuits';
 import { ENDLESS_IDS, type EndlessModeId } from '../tracks/endlessModes';
 import { isWeatherId, type WeatherId } from '../systems/Weather';
+import type { DifficultyId, RaceModeId } from '../systems/RaceSession';
 
 export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
 export const GRAPHICS_PRESETS: Array<{ id: GraphicsPreset; label: string }> = [
@@ -41,6 +42,12 @@ export interface GarageState {
   graphics: GraphicsPreset;
   audioVolume: number;
   audioMuted: boolean;
+  /** Circuit play style: free practice or a race */
+  raceMode: RaceModeId;
+  /** AI difficulty for races */
+  difficulty: DifficultyId;
+  /** Qualifying lap before single / sprint races */
+  qualifying: boolean;
 }
 
 export const RIM_STYLES: Array<{ id: RimStyle; name: string }> = [
@@ -118,6 +125,9 @@ export class GarageStore {
       graphics: 'high',
       audioVolume: 0.7,
       audioMuted: false,
+      raceMode: 'free',
+      difficulty: 'normal',
+      qualifying: false,
     };
   }
 
@@ -153,6 +163,13 @@ export class GarageStore {
         base.audioVolume = clamp(parsed.audioVolume, 0, 1);
       }
       if (typeof parsed.audioMuted === 'boolean') base.audioMuted = parsed.audioMuted;
+      if (parsed.raceMode === 'free' || parsed.raceMode === 'single' || parsed.raceMode === 'sprint' || parsed.raceMode === 'championship') {
+        base.raceMode = parsed.raceMode;
+      }
+      if (parsed.difficulty === 'easy' || parsed.difficulty === 'normal' || parsed.difficulty === 'hard' || parsed.difficulty === 'expert') {
+        base.difficulty = parsed.difficulty;
+      }
+      if (typeof parsed.qualifying === 'boolean') base.qualifying = parsed.qualifying;
       if (parsed.cars && typeof parsed.cars === 'object') {
         for (const cfg of CARS) {
           base.cars[cfg.id] = sanitizeCustomization(cfg, (parsed.cars as Record<string, unknown>)[cfg.id]);

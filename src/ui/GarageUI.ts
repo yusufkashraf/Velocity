@@ -7,6 +7,8 @@ import { CIRCUITS } from '../tracks/circuits';
 import { ENDLESS_MODES, formatScore, loadEndlessBest } from '../tracks/endlessModes';
 import { WEATHER_DEFS } from '../systems/Weather';
 import { formatClock } from '../systems/TimeOfDay';
+import { DIFFICULTIES, DIFFICULTY_ORDER } from '../systems/AiDriver';
+import { RACE_MODES, RACE_MODE_ORDER, loadChampionship, POINTS } from '../systems/RaceSession';
 
 export interface GarageUIHandlers {
   selectCar(id: string): void;
@@ -25,6 +27,10 @@ export interface GarageUIHandlers {
   setGraphics(id: string): void;
   setAudioVolume(v: number): void;
   setAudioMuted(m: boolean): void;
+  setRaceMode(id: string): void;
+  setDifficulty(id: string): void;
+  setQualifying(on: boolean): void;
+  resetChampionship(): void;
   drive(): void;
 }
 
@@ -87,6 +93,15 @@ export class GarageUI {
           </div>
           <button type="button" class="seg-btn" id="audio-mute">Mute: off</button>
         </div>
+        <div class="section-label">RACE MODE</div>
+        <div class="settings-block glass" id="garage-race">
+          <div class="race-modes" id="race-modes"></div>
+          <div class="race-hint" id="race-hint"></div>
+          <div class="seg wide" id="race-difficulty"></div>
+          <button type="button" class="seg-btn" id="race-qualifying" style="width: 100%">Qualifying lap: off</button>
+          <div class="race-hint" id="race-champ"></div>
+          <button type="button" class="seg-btn hidden" id="race-champ-reset" style="width: 100%">Restart championship</button>
+        </div>
         <div class="section-label">ENDLESS MODES</div>
         <div class="circuit-list" id="garage-endless"></div>
         <div class="section-label">CIRCUIT RACE</div>
@@ -136,6 +151,61 @@ export class GarageUI {
       this.volSlider.addEventListener('change', () => this.handlers.setAudioVolume(Number(this.volSlider!.value) / 100));
     }
     this.muteBtn?.addEventListener('click', () => this.handlers.setAudioMuted(!this.store.state.audioMuted));
+
+    // Race mode chips
+    root.querySelectorAll<HTMLButtonElement>('#race-modes .seg-btn').forEach((b) => {
+      b.addEventListener('click', () => this.handlers.setRaceMode(b.dataset.racemode as string));
+    });
+    root.querySelectorAll<HTMLButtonElement>('#race-difficulty .seg-btn').forEach((b) => {
+      b.addEventListener('click', () => this.handlers.setDifficulty(b.dataset.diff as string));
+    });
+    root.querySelector<HTMLButtonElement>('#race-qualifying')?.addEventListener('click', () => {
+      this.handlers.setQualifying(!this.store.state.qualifying);
+    });
+    root.querySelector<HTMLButtonElement>('#race-champ-reset')?.addEventListener('click', () => this.handlers.resetChampionship());
+  }
+
+  /** Render the race-mode block (mode chips, difficulty, qualifying, championship status). */
+  private renderRace(s: GarageStore['state']): void {
+    const modesEl = document.querySelector<HTMLElement>('#race-modes');
+    const hintEl = document.querySelector<HTMLElement>('#race-hint');
+    const diffEl = document.querySelector<HTMLElement>('#race-difficulty');
+    const qualBtn = document.querySelector<HTMLButtonElement>('#race-qualifying');
+    const champEl = document.querySelector<HTMLElement>('#race-champ');
+    const champReset = document.querySelector<HTMLButtonElement>('#race-champ-reset');
+    if (!modesEl || !hintEl || !diffEl || !qualBtn || !champEl || !champReset) return;
+    modesEl.innerHTML = RACE_MODE_ORDER.map(
+      (id) => `<button type="button" class="seg-btn ${id === s.raceMode ? 'on' : ''}" data-racemode="${id}">${RACE_MODES[id].label}</button>`,
+    ).join('');
+    hintEl.textContent = RACE_MODES[s.raceMode].blurb + (s.playMode === 'endless' ? ' (select a circuit below to race)' : '');
+    diffEl.innerHTML = DIFFICULTY_ORDER.map(
+      (id) => `<button type="button" class="seg-btn ${id === s.difficulty ? 'on' : ''}" data-diff="${id}" title="Pace ×${DIFFICULTIES[id].pace} · mistakes ×${DIFFICULTIES[id].mistakeRate}">${DIFFICULTIES[id].label}</button>`,
+    ).join('');
+    const canQualify = s.raceMode === 'single' || s.raceMode === 'sprint' || s.raceMode === 'championship';
+    qualBtn.classList.toggle('hidden', !canQualify);
+    qualBtn.classList.toggle('on', s.qualifying);
+    qualBtn.textContent = `Qualifying lap: ${s.qualifying ? 'on' : 'off'}`;
+    // Mode buttons need their listeners re-bound after every refresh
+    modesEl.querySelectorAll<HTMLButtonElement>('.seg-btn').forEach((b) => {
+      b.addEventListener('click', () => this.handlers.setRaceMode(b.dataset.racemode as string));
+    });
+    diffEl.querySelectorAll<HTMLButtonElement>('.seg-btn').forEach((b) => {
+      b.addEventListener('click', () => this.handlers.setDifficulty(b.dataset.diff as string));
+    });
+    const inChamp = s.raceMode === 'championship';
+    champReset.classList.toggle('hidden', !inChamp);
+    if (inChamp) {
+      const c = loadChampionship();
+      if (c.done) {
+        const sorted = Object.entries(c.points).sort((a, b) => b[1] - a[1]);
+        champEl.textContent = `Season complete · champion ${sorted[0]?.[0] === 'player' ? 'YOU' : sorted[0]?.[0]?.toUpperCase()} (${sorted[0]?.[1]} pts). Next drive starts a new season.`;
+      } else {
+        const nextCircuit = CIRCUITS[c.round];
+        champEl.textContent = `Round ${c.round + 1}/${CIRCUITS.length} · ${nextCircuit.name} · ${POINTS.join('-')} pts · you: ${c.points.player ?? 0} pts (leading ${Math.max(...Object.values(c.points))} pts)`;
+      }
+    } else {
+      champEl.textContent = '';
+    }
   }
 
   dispose(): void {
@@ -235,6 +305,7 @@ export class GarageUI {
       b.addEventListener('click', () => this.handlers.selectCar(b.dataset.car as string));
     });
 
+    this.renderRace(s);
     this.renderPanel(cfg, custom.paint, custom.wheelStyle, custom.wheelColor, custom.setup);
   }
 

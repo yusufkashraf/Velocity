@@ -69,6 +69,46 @@
           <div class="invalid-badge" id="endless-badge"></div>
         </section>
 
+        <!-- Race panel (shown instead of the lap panel during a race) -->
+        <section class="lap-panel glass hidden" id="race-panel">
+          <div class="lap-head">
+            <span class="kicker" id="race-name">RACE</span>
+            <span class="lap-badge">LAP <b id="race-lap">1/1</b></span>
+          </div>
+          <div class="race-pos-row">
+            <div class="race-pos">
+              <span class="t-label">POSITION</span>
+              <span class="race-pos-value mono"><b id="race-pos">6</b><i>/<span id="race-total">6</span></i></span>
+            </div>
+            <div class="race-pos">
+              <span class="t-label">RACE TIME</span>
+              <span class="t-value mono" id="race-time">0:00.000</span>
+            </div>
+          </div>
+          <div class="time-row">
+            <span class="t-label">CURRENT LAP</span>
+            <span class="t-value mono" id="race-cur">0:00.000</span>
+          </div>
+          <div class="time-row">
+            <span class="t-label">LAST LAP</span>
+            <span class="t-value mono" id="race-last">--:--.---</span>
+          </div>
+          <div class="time-row best">
+            <span class="t-label">BEST LAP</span>
+            <span class="t-value mono" id="race-best">--:--.---</span>
+          </div>
+          <div class="invalid-badge" id="race-penalty"></div>
+          <div class="standings" id="race-standings"></div>
+        </section>
+
+        <!-- Start lights + race banner -->
+        <div class="start-lights hidden" id="start-lights">
+          <div class="lights-pod glass">
+            <i></i><i></i><i></i><i></i><i></i>
+          </div>
+        </div>
+        <div class="race-banner" id="race-banner"></div>
+
         <!-- Key hints + assists -->
         <section class="hints">
           <div class="assists">
@@ -112,6 +152,25 @@
 
         <div class="car-name" id="hud-car-name"></div>
         <div class="hud-conditions" id="hud-conditions"></div>
+      </div>
+
+      <!-- Race results overlay (shown when a race is finished) -->
+      <div id="race-results" class="results hidden">
+        <div class="results-card glass">
+          <div class="results-head">
+            <span class="kicker" id="results-kicker">RACE RESULT</span>
+            <h2 id="results-title">RESULT</h2>
+            <p id="results-sub"></p>
+          </div>
+          <table class="results-table">
+            <thead>
+              <tr><th>POS</th><th>DRIVER</th><th>CAR</th><th>TIME / GAP</th><th>BEST LAP</th><th>PEN</th><th>PTS</th></tr>
+            </thead>
+            <tbody id="results-body"></tbody>
+          </table>
+          <div class="champ-table hidden" id="champ-table"></div>
+          <div class="results-actions" id="results-actions"></div>
+        </div>
       </div>
 
       <!-- Garage overlay (shown in garage mode) -->

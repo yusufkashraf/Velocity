@@ -26,6 +26,8 @@ import { CIRCUITS } from '../tracks/circuits';
 import type { RacingLine } from './RacingLine';
 import { AiDriver, difficultyDef, type AiNeighbor, type DifficultyId } from './AiDriver';
 import { getCarConfig } from '../vehicles/cars';
+export type { DifficultyId } from './AiDriver';
+
 
 export type RaceModeId = 'free' | 'single' | 'sprint' | 'championship';
 
@@ -178,15 +180,19 @@ function rng32(seed: number): () => number {
 }
 
 /** Put slots on a staggered 2-wide grid behind the start line. */
-export function placeOnGrid(track: Track, cogHeight: number, slot: number): { x: number; y: number; z: number; yaw: number; idx: number; lateral: number } {
+export function placeOnGrid(track: Track, cogHeight: number, slot: number, total = 6): { x: number; y: number; z: number; yaw: number; idx: number; lateral: number } {
   const N = track.sampleCount;
   const sp = track.spacing;
   const row = Math.floor(slot / 2);
   const col = slot % 2 === 0 ? 0 : 1; // even = left column
-  // The start/finish line is the wrap from sample N-1 to 0, so the whole grid sits behind it:
-  // pole is 10 m before the line, rows 8 m apart, right-hand column staggered 3.5 m back.
-  const back = 10 + row * 8 + col * 3.5;
-  const idx = (((N - Math.round(back / sp)) % N) + N) % N;
+  const rows = Math.max(1, Math.ceil(total / 2));
+  // The grid sits just past the start/finish line (the same convention as the solo track
+  // timing, where lap 1 is a full lap from the standing start). Slot 0 is pole and starts
+  // furthest ahead; the last row is 2 m past the line, rows are 8 m apart and the left column
+  // is staggered 3.5 m further forward than the right.
+  const stagger = rows > 1 ? 3.5 : 0;
+  const ahead = 2 + (rows - 1 - row) * 8 + (col === 0 ? stagger : 0);
+  const idx = Math.round(track.gridSample + ahead / sp) % N;
   const lateral = gridSlotLateral(slot);
   const pose = track.poseAt(idx, cogHeight, lateral);
   return { ...pose, idx, lateral };
@@ -349,7 +355,7 @@ export class RaceDirector {
       this.racers.push(racer);
       if (slot.isPlayer) {
         racer.carName = opts.playerCfg.name;
-        const pose = placeOnGrid(opts.track, opts.playerCfg.cogHeight, i);
+        const pose = placeOnGrid(opts.track, opts.playerCfg.cogHeight, i, opts.grid.length);
         this.playerCar.resetPose({ x: pose.x, y: pose.y, z: pose.z } as never, { x: 0, y: Math.sin(pose.yaw / 2), z: 0, w: Math.cos(pose.yaw / 2) } as never);
         racer.idx = pose.idx;
         racer.lateral = pose.lateral;
@@ -362,7 +368,7 @@ export class RaceDirector {
         car.setSetup({ ...defaultSetup(cfg), transmission: 'auto' });
         const model = new CarModel(cfg, this.scene, { paint: slot.paint ?? cfg.visuals.paint, wheelStyle: 'star', wheelColor: slot.wheelColor ?? cfg.visuals.rim, caliperColor: cfg.visuals.caliper });
         if (!this.models) model.bodyGroup.visible = false;
-        const pose = placeOnGrid(opts.track, cfg.cogHeight, i);
+        const pose = placeOnGrid(opts.track, cfg.cogHeight, i, opts.grid.length);
         car.resetPose({ x: pose.x, y: pose.y, z: pose.z } as never, { x: 0, y: Math.sin(pose.yaw / 2), z: 0, w: Math.cos(pose.yaw / 2) } as never);
         const driver = new AiDriver(opts.track, cfg, this.line, {
           difficulty: diff,
@@ -409,6 +415,7 @@ export class RaceDirector {
           r.samplePos = r.idx;
           r.prevIdx = r.idx;
           r.lapLine = 0;
+          r.hasStarted = true;
         }
         for (const o of this.opponents) o.driver.beginLaunch();
       }

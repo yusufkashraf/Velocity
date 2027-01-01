@@ -29,6 +29,21 @@ import { VehicleCondition } from '../systems/Damage';
 import { GRAPHICS_DEFS, type GraphicsDef } from '../systems/Graphics';
 import type { GraphicsPreset } from '../garage/GarageStore';
 import { CYCLE_HOURS_PER_SECOND, sunAt } from '../systems/TimeOfDay';
+import { buildRacingLine, type RacingLine } from '../systems/RacingLine';
+import {
+  RaceDirector,
+  defaultGrid,
+  gridFromQualifying,
+  AI_DRIVERS,
+  AI_SKILLS,
+  PLAYER_ID,
+  PLAYER_NAME,
+  type DifficultyId,
+  type GridSlot,
+  type RaceModeId,
+  type RaceResultRow,
+} from '../systems/RaceSession';
+import { difficultyDef } from '../systems/AiDriver';
 
 export const FIXED_DT = 1 / 120;
 
@@ -217,6 +232,14 @@ export class DriveSession {
   // ---- Time of day ----
   private timeHours = 10.5;
   private timeCycle = false;
+  // ---- Race (AI field + rules) ----
+  private race: RaceDirector | null = null;
+  private line: RacingLine | null = null;
+  private raceLineCircuit = '';
+  private raceTimerStarted = false;
+  /** Qualifying: the race director runs with only the player on a 1-lap run */
+  private qualifyingRun = false;
+  private qualifyingDifficulty: DifficultyId = 'normal';
   private nightLevelNow = 0;
   private dayKNow = 1;
   private sunElevationNow = 1;
@@ -603,6 +626,7 @@ export class DriveSession {
 
   /** Switch to a circuit race: dispose any endless road, rebuild the track, timer and sky, then place the car on the grid. */
   setCircuit(circuitId: string): void {
+    this.clearRace();
     this.condition.reset();
     const id = getCircuitDef(circuitId).id;
     if (this.road) {
@@ -612,6 +636,8 @@ export class DriveSession {
       this.run = null;
     }
     if (this.circuitLive && id === this.circuitId) return;
+    this.line = null;
+    this.raceLineCircuit = '';
     if (this.circuitLive && this.track) this.track.dispose(this.scene);
     this.circuitLive = true;
     this.circuitId = id;
@@ -632,6 +658,7 @@ export class DriveSession {
 
   /** Switch to an endless mode: dispose the circuit, start the road stream and a new run. */
   setEndless(modeId: EndlessModeId | string): void {
+    this.clearRace();
     this.condition.reset();
     const def = getEndlessDef(modeId);
     if (this.road && this.road.id === def.id) {
@@ -681,6 +708,7 @@ export class DriveSession {
 
   /** Swap the active car (or rebuild it with new paint / wheels / setup) and put it on the grid / start. */
   setCar(cfg: CarConfig, options: CarModelOptions, setup: CarSetup, place = true): void {
+    this.clearRace();
     this.condition.reset();
     this.cfg = cfg;
     if (this.car) {
@@ -701,8 +729,158 @@ export class DriveSession {
     }
   }
 
+
+  // =============================================================================================
+  // Race: AI opponents, grid, start lights, results
+  // =============================================================================================
+
+  private ensureRaceLine(): RacingLine {
+    if (!this.line || this.raceLineCircuit !== this.track.id) {
+      this.line = buildRacingLine(this.track);
+      this.raceLineCircuit = this.track.id;
+    }
+    return this.line;
+  }
+
+  /** Remove the AI field and any race state (back to free practice on the circuit). */
+  clearRace(): void {
+    if (this.race) {
+      this.race.dispose();
+      this.race = null;
+    }
+    this.qualifyingRun = false;
+    this.raceTimerStarted = false;
+  }
+
+  get raceDirector(): RaceDirector | null {
+    return this.race;
+  }
+
+  get isRace(): boolean {
+    return this.race !== null && !this.qualifyingRun;
+  }
+
+  get isQualifying(): boolean {
+    return this.race !== null && this.qualifyingRun;
+  }
+
+  /** Sync the camera / sample trackers with the grid pose the director put the player car on. */
+  private afterGridPlacement(race: RaceDirector): void {
+    const p = race.player;
+    const t = this.car.body.translation();
+    const q = this.car.body.rotation();
+    this.carPos.set(t.x, t.y, t.z);
+    this.carQuat.set(q.x, q.y, q.z, q.w);
+    this.sampleIdx = p.idx;
+    this.lateral = p.lateral;
+    this.impactAcc = 0;
+    this.throttleHeld = false;
+    this.chase.reset(this.carPos, this.carQuat);
+    this.cameraMode = 0;
+    this.timer.resetSession(p.idx);
+    this.timer.setSampleIndex(p.idx);
+    this.condition.reset();
+    this.raceTimerStarted = false;
+  }
+
+  /**
+   * Start a race on the current circuit: the AI field on the grid, start lights, lap and gap
+   * timing, penalties and results. `grid` is the starting order (pole first); without it the
+   * five AI drivers start in roster order and the player starts last.
+   */
+  startRace(opts: { mode: RaceModeId; laps: number; difficulty: DifficultyId; grid?: GridSlot[]; seed?: number; qualifying?: boolean }): void {
+    this.clearRace();
+    if (this.road) {
+      this.run?.flush();
+      this.road.dispose(this.scene);
+      this.road = null;
+      this.run = null;
+      this.applyTheme();
+    }
+    this.setWeatherAuto(false);
+    const line = this.ensureRaceLine();
+    const grid = opts.grid ?? defaultGrid(this.cfg.id);
+    this.qualifyingRun = opts.qualifying === true;
+    if (this.qualifyingRun) this.qualifyingDifficulty = opts.difficulty;
+    this.race = new RaceDirector({
+      world: this.world,
+      track: this.track,
+      scene: this.scene,
+      line,
+      playerCar: this.car,
+      playerCfg: this.cfg,
+      grid,
+      mode: this.qualifyingRun ? 'single' : opts.mode,
+      laps: opts.laps,
+      difficulty: opts.difficulty,
+      surfaceOf: this.surfaceOfBound,
+      gripNow: () => Math.max(0.36, this.wx.asphaltGrip),
+      models: true,
+      seed: opts.seed,
+    });
+    this.afterGridPlacement(this.race);
+  }
+
+  /** Qualifying: only the player on track for one timed lap from a standing start. */
+  startQualifying(difficulty: DifficultyId): void {
+    this.startRace({
+      mode: 'free',
+      laps: 1,
+      difficulty,
+      grid: [{ id: PLAYER_ID, name: PLAYER_NAME, carId: this.cfg.id, isPlayer: true }],
+      qualifying: true,
+    });
+  }
+
+  /** Starting grid from the player's qualifying lap and the simulated AI times. */
+  qualifyingGrid(playerTime: number): GridSlot[] {
+    const line = this.ensureRaceLine();
+    const pace = difficultyDef(this.qualifyingDifficulty).pace;
+    const aiTimes: Record<string, number> = {};
+    for (const d of AI_DRIVERS) {
+      // Ideal line time / the AI's race pace, plus the standing-start launch
+      aiTimes[d.id] = (line.lapEstimate / (pace * (AI_SKILLS[d.id] ?? 1))) * 0.985 + 1.15;
+    }
+    return gridFromQualifying(this.cfg.id, playerTime, aiTimes);
+  }
+
+  /** Race telemetry for the HUD, the results screen and tests (null outside a race). */
+  raceTelemetry() {
+    const r = this.race;
+    if (!r) return null;
+    const p = r.player;
+    const racing = r.state === 'racing';
+    return {
+      active: true,
+      qualifying: this.qualifyingRun,
+      state: r.state,
+      mode: r.mode,
+      laps: r.laps,
+      difficulty: r.difficulty,
+      lightsOn: r.lightsOn,
+      goFlash: r.goFlash,
+      penaltyFlash: r.penaltyFlash,
+      penaltyFlashTime: r.penaltyFlashTime,
+      raceTime: r.raceTime,
+      position: p.position,
+      total: r.racers.length,
+      lap: Math.min(r.laps, p.lapsDone + 1),
+      lapsDone: p.lapsDone,
+      currentLap: racing && !p.finished ? Math.max(0, r.raceTime - p.lapStart) : 0,
+      lastLap: p.lastLap,
+      bestLap: p.bestLap,
+      penalties: p.penalties,
+      penaltyTime: p.penaltyTime,
+      playerFinished: p.finished,
+      sincePlayerFinished: r.sincePlayerFinished,
+      standings: r.standings(),
+      results: r.state === 'finished' ? (r.results() as RaceResultRow[]) : null,
+    };
+  }
+
   dispose(): void {
     window.removeEventListener('resize', this.onResize);
+    this.clearRace();
     this.run?.flush();
     this.car?.dispose(this.world);
     this.road?.dispose(this.scene);
@@ -768,15 +946,18 @@ export class DriveSession {
 
   fixedUpdate(dt: number, input: Input): void {
     if (input.consumePress('KeyR')) {
-      if (this.road) {
-        this.run?.notifyReset();
+      // No reset-to-track shortcut during a race (the race rules and the AI field stay fair)
+      if (!this.race) {
+        if (this.road) {
+          this.run?.notifyReset();
+          this.resetToTrack();
+          this.crashCooldown = 0.6;
+          this.throttleHeld = false;
+          return;
+        }
         this.resetToTrack();
-        this.crashCooldown = 0.6;
-        this.throttleHeld = false;
         return;
       }
-      this.resetToTrack();
-      return;
     }
     if (input.consumePress('KeyC')) {
       const count = this.road ? 4 : CAMERA_NAMES.length;
@@ -795,10 +976,18 @@ export class DriveSession {
     this.throttleHeld = input.throttle > 0.1;
 
     const t0 = performance.now();
-    this.lastThrottle = carInput.throttle;
     const vBefore = this.car.speedAbs;
-    this.car.step(dt, carInput, this.world, this.surfaceOfBound);
-    this.world.step();
+    if (this.race) {
+      // Race: the director steps the player car (held on the grid during the countdown), the AI
+      // cars and the physics world once per step.
+      const applied = this.race.step(dt, carInput);
+      this.lastThrottle = applied.throttle;
+      this.throttleHeld = applied.throttle > 0.1;
+    } else {
+      this.lastThrottle = carInput.throttle;
+      this.car.step(dt, carInput, this.world, this.surfaceOfBound);
+      this.world.step();
+    }
     this.checkWallContact(dt);
     // Hard impacts: the solver spreads a wall hit over a few fixed steps, so accumulate the
     // sudden speed loss over a short window (normal braking loses only ~0.09 m/s per step).
@@ -837,7 +1026,19 @@ export class DriveSession {
     const idx = this.track.nearestSample(t.x, t.z, this.sampleIdx);
     this.sampleIdx = idx;
     this.lateral = this.track.lateralAt(t.x, t.z, idx).lateral;
-    this.timer.update(dt, idx, this.lateral);
+    if (this.race) {
+      // The player's lap timer only runs once the lights are out
+      if (this.race.state !== 'countdown') {
+        if (!this.raceTimerStarted) {
+          this.raceTimerStarted = true;
+          this.timer.resetSession(idx);
+          this.timer.setSampleIndex(idx);
+        }
+        this.timer.update(dt, idx, this.lateral);
+      }
+    } else {
+      this.timer.update(dt, idx, this.lateral);
+    }
   }
 
   /** Sparks when the body scrapes a barrier (wall colliders in contact while moving). */
@@ -923,6 +1124,12 @@ export class DriveSession {
     const speedKmh = this.car.speedAbs * 3.6;
     this.model.update(alpha, this.car, braking, speedKmh);
     this.model.setDamage(this.condition.damage);
+    if (this.race) {
+      for (const o of this.race.opponents) {
+        const ob = o.car.brakePedal > 0.1 || o.car.handbrakeOn;
+        o.model.update(alpha, o.car, ob, o.car.speedAbs * 3.6);
+      }
+    }
     this.carFx.update(frameDt, this.car.wheels as unknown as WheelFx[], Math.abs(this.car.speed), braking);
 
     // Audio: engine, tyre squeal, wind, ambient bed, gear shifts and impacts
@@ -1269,6 +1476,7 @@ export class DriveSession {
         fogNear: this.fogNearNow,
         fogFar: this.fogFarNow,
       },
+      race: this.raceTelemetry(),
       wheels: this.car.wheels.map((w, i) => ({
         contact: w.contact,
         surface: w.surface.id,
