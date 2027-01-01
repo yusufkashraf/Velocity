@@ -29,6 +29,7 @@ export interface HudTimer {
 export interface HudLabels {
   circuit: string;
   label: string;
+  conditions?: string;
 }
 
 /** Endless run data shown in place of the lap panel. */
@@ -71,6 +72,8 @@ export class Hud {
   private indTrans = document.getElementById('ind-trans')!;
   private indCam = document.getElementById('ind-cam')!;
   private carName = document.getElementById('hud-car-name')!;
+  private conditionsEl = document.getElementById('hud-conditions')!;
+  private lastConditions = '';
 
   // Endless panel elements
   private endName = document.getElementById('endless-name')!;
@@ -146,6 +149,11 @@ export class Hud {
     if (labels.label !== this.lastCar) {
       this.carName.textContent = labels.label;
       this.lastCar = labels.label;
+    }
+    const cond = labels.conditions ?? '';
+    if (cond !== this.lastConditions) {
+      this.conditionsEl.textContent = cond;
+      this.lastConditions = cond;
     }
   }
 

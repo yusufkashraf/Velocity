@@ -176,6 +176,8 @@ export class EndlessRoad {
   private waterMesh: THREE.Mesh | null = null;
   private readonly wetMats: Array<{ mat: THREE.MeshStandardMaterial; rough: number; color: THREE.Color }> = [];
   private wetness = -1;
+  private nightLevel = -1;
+  private readonly _lampOn = new THREE.Color(0xfff0c4);
   private terrainCols: number[] = [];
   private colliderCols: number[] = [];
   private signTexts: string[];
@@ -1433,6 +1435,15 @@ export class EndlessRoad {
       aheadM: this.def.aheadChunks * this.def.chunkSamples * this.spacing,
       behindM: this.def.behindChunks * this.def.chunkSamples * this.spacing,
     };
+  }
+
+  /** 0..1 night level: lamp bulbs and tunnel light strips come on as it gets dark. */
+  setNight(level: number): void {
+    const k = Math.max(0, Math.min(1, level));
+    if (Math.abs(k - this.nightLevel) < 0.02) return;
+    this.nightLevel = k;
+    this.bulbMat.color.setHex(0x6f6a5c).lerp(this._lampOn, k);
+    this.stripMat.color.setHex(0x6b675c).lerp(this._lampOn, k);
   }
 
   /** 0..1 wetness: glossy, darker road; 0 restores the dry look. */

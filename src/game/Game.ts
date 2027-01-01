@@ -14,6 +14,7 @@ import type { CarSetup, RimStyle } from '../vehicles/CarConfig';
 import { CIRCUITS, getCircuitDef } from '../tracks/circuits';
 import { ENDLESS_MODES, getEndlessDef, isEndlessId } from '../tracks/endlessModes';
 import { isWeatherId, type WeatherId } from '../systems/Weather';
+import { formatClock } from '../systems/TimeOfDay';
 
 export { isEndlessId };
 
@@ -68,6 +69,7 @@ export class Game {
     this.drive = new DriveSession(this.renderer);
     this.drive.init(cfg, this.modelOptions(custom), custom.setup, this.store.state.circuitId);
     this.drive.setWeather(this.store.state.weather, true);
+    this.drive.setTime(this.store.state.timeOfDay, this.store.state.timeCycle);
     // Restore the saved endless mode (the init above always starts on the saved circuit)
     if (this.store.state.playMode === 'endless') {
       this.drive.setEndless(this.store.state.endlessModeId);
@@ -87,6 +89,8 @@ export class Game {
       selectCircuit: (id) => this.selectCircuit(id),
       selectEndless: (id) => this.selectEndless(id),
       setWeather: (id) => this.setWeather(id),
+      setTimeOfDay: (h) => this.setTimeOfDay(h),
+      setTimeCycle: (on) => this.setTimeCycle(on),
       drive: () => this.closeGarage(),
     };
     this.garageUI = new GarageUI(this.garageRoot, this.store, handlers);
@@ -159,6 +163,7 @@ export class Game {
       this.drive.setCircuit(this.store.state.circuitId);
     }
     this.drive.setWeather(this.store.state.weather, true);
+    this.drive.setTime(this.store.state.timeOfDay, this.store.state.timeCycle);
     this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
     this.drive.cameraMode = 0;
   }
@@ -189,6 +194,24 @@ export class Game {
     this.store.state.weather = id as WeatherId;
     this.store.save();
     this.drive.setWeather(id, true);
+    this.garageUI.refresh();
+  }
+
+  /** Fixed time of day (hours 0..24), saved; the clock freezes at this time unless the cycle is on. */
+  setTimeOfDay(hours: number): void {
+    if (!isFinite(hours)) return;
+    const h = ((hours % 24) + 24) % 24;
+    this.store.state.timeOfDay = h;
+    this.store.save();
+    this.drive.setTime(h, this.store.state.timeCycle);
+    this.garageUI.refresh();
+  }
+
+  /** Turn the slow day/night cycle on or off (saved). */
+  setTimeCycle(on: boolean): void {
+    this.store.state.timeCycle = on;
+    this.store.save();
+    this.drive.setTime(this.store.state.timeOfDay, on);
     this.garageUI.refresh();
   }
 
@@ -357,6 +380,7 @@ export class Game {
         {
           circuit: t.circuitName,
           label: `${t.carName} · ${t.circuitName} · ${CAMERA_NAMES[this.drive.cameraMode]} camera`.toUpperCase(),
+          conditions: `${formatClock(t.time.hours)}${t.time.cycle ? ' ↻' : ''} · ${t.weather.label.toUpperCase()}${t.time.headlights > 0.05 ? ' · LIGHTS' : ''}`,
         },
         t.endless,
       );

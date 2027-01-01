@@ -99,6 +99,12 @@ export class Track {
   /** Materials that change when the road is wet (asphalt, kerbs, run-off) */
   private readonly wetMats: Array<{ mat: THREE.MeshStandardMaterial; rough: number; color: THREE.Color }> = [];
   private wetness = -1;
+  /** Night-time materials: street lamp bulbs, lamp glow pools, lit windows, neon signs */
+  private lampBulb: THREE.MeshBasicMaterial | null = null;
+  private lampPool: THREE.MeshBasicMaterial | null = null;
+  private bldgMatRef: THREE.MeshStandardMaterial | null = null;
+  private readonly neonMats: THREE.MeshBasicMaterial[] = [];
+  private nightLevel = -1;
   private readonly fixedBodies: RAPIER.RigidBody[] = [];
   private readonly terrainCell: number;
   private readonly terrainMargin = 140;
@@ -996,6 +1002,7 @@ export class Track {
       emissiveIntensity: 1.1,
     });
     this.disposables.push(windowTex, bldgGeo, bldgMat);
+    this.bldgMatRef = bldgMat;
 
     const bldgs: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number; color?: THREE.Color }> = [];
     const tints = [new THREE.Color(0x8a93a8), new THREE.Color(0x707a90), new THREE.Color(0xa8a4b0), new THREE.Color(0x60809a)];
@@ -1073,6 +1080,8 @@ export class Track {
     poolGeo.rotateX(-Math.PI / 2);
     const poolMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0.13, depthWrite: false, blending: THREE.AdditiveBlending });
     this.disposables.push(poolGeo, poolMat);
+    this.lampBulb = bulbMat;
+    this.lampPool = poolMat;
     this.addInstanced(
       poolGeo,
       poolMat,
@@ -1101,6 +1110,7 @@ export class Track {
         ctx.fillText(sd.text, w / 2, h / 2 + 4);
       });
       const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+      this.neonMats.push(mat);
       const geo = new THREE.PlaneGeometry(7.5, 1.9);
       this.disposables.push(tex, mat, geo);
       const idx = Math.floor(sd.frac * N);
@@ -1368,6 +1378,21 @@ export class Track {
       yaw,
     };
   }
+
+  /** 0..1 night level: street lamps, lamp glow pools, lit windows and neon come on as it gets dark. */
+  setNight(level: number): void {
+    const k = Math.max(0, Math.min(1, level));
+    if (Math.abs(k - this.nightLevel) < 0.02) return;
+    this.nightLevel = k;
+    if (this.lampBulb) this.lampBulb.color.setHex(0x6f6a5c).lerp(this._lampOn, k);
+    if (this.lampPool) {
+      this.lampPool.opacity = 0.16 * k;
+      this.lampPool.visible = k > 0.04;
+    }
+    if (this.bldgMatRef) this.bldgMatRef.emissiveIntensity = 0.12 + 1.05 * k;
+    for (const m of this.neonMats) m.color.setScalar(0.3 + 0.7 * k);
+  }
+  private readonly _lampOn = new THREE.Color(0xfff0c4);
 
   /** 0..1 wetness: glossy, darker road; 0 restores the dry look. */
   setWetness(w: number): void {

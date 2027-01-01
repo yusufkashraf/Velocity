@@ -6,6 +6,7 @@ import { RIM_COLORS, RIM_STYLES, type GarageStore } from '../garage/GarageStore'
 import { CIRCUITS } from '../tracks/circuits';
 import { ENDLESS_MODES, formatScore, loadEndlessBest } from '../tracks/endlessModes';
 import { WEATHER_DEFS } from '../systems/Weather';
+import { formatClock } from '../systems/TimeOfDay';
 
 export interface GarageUIHandlers {
   selectCar(id: string): void;
@@ -19,6 +20,8 @@ export interface GarageUIHandlers {
   selectCircuit(id: string): void;
   selectEndless(id: string): void;
   setWeather(id: string): void;
+  setTimeOfDay(hours: number): void;
+  setTimeCycle(on: boolean): void;
   drive(): void;
 }
 
@@ -52,6 +55,17 @@ export class GarageUI {
       <aside class="garage-left">
         <div class="section-label">WEATHER</div>
         <div class="chip-grid" id="garage-weather"></div>
+        <div class="section-label">TIME OF DAY</div>
+        <div class="settings-block glass" id="garage-time">
+          <div class="setup-row">
+            <div class="setup-head"><span>Clock</span><span class="setup-val" id="time-val">10:30</span></div>
+            <input class="slider" id="time-slider" type="range" min="0" max="23.75" step="0.25" value="10.5" />
+          </div>
+          <div class="seg wide" id="time-mode">
+            <button type="button" class="seg-btn" data-timemode="fixed">Fixed</button>
+            <button type="button" class="seg-btn" data-timemode="cycle">Slow cycle</button>
+          </div>
+        </div>
         <div class="section-label">ENDLESS MODES</div>
         <div class="circuit-list" id="garage-endless"></div>
         <div class="section-label">CIRCUIT RACE</div>
@@ -73,6 +87,18 @@ export class GarageUI {
 
     this.autoBtn.addEventListener('click', () => this.handlers.setAutoRotate(!this.store.state.autoRotate));
     this.driveBtn.addEventListener('click', () => this.handlers.drive());
+
+    const tSlider = root.querySelector<HTMLInputElement>('#time-slider');
+    const tVal = root.querySelector<HTMLElement>('#time-val');
+    if (tSlider) {
+      tSlider.addEventListener('input', () => {
+        if (tVal) tVal.textContent = formatClock(Number(tSlider.value));
+      });
+      tSlider.addEventListener('change', () => this.handlers.setTimeOfDay(Number(tSlider.value)));
+    }
+    root.querySelectorAll<HTMLButtonElement>('#time-mode .seg-btn').forEach((b) => {
+      b.addEventListener('click', () => this.handlers.setTimeCycle(b.dataset.timemode === 'cycle'));
+    });
   }
 
   dispose(): void {
@@ -101,6 +127,17 @@ export class GarageUI {
     ).join('');
     this.weatherEl.querySelectorAll<HTMLButtonElement>('.chip').forEach((b) => {
       b.addEventListener('click', () => this.handlers.setWeather(b.dataset.weather as string));
+    });
+
+    // Time of day
+    const tSlider = this.weatherEl.parentElement?.querySelector<HTMLInputElement>('#time-slider') ?? null;
+    if (tSlider) {
+      tSlider.value = String(s.timeOfDay);
+      const val = this.weatherEl.parentElement?.querySelector<HTMLElement>('#time-val');
+      if (val) val.textContent = formatClock(s.timeOfDay);
+    }
+    this.weatherEl.parentElement?.querySelectorAll<HTMLButtonElement>('#time-mode .seg-btn').forEach((b) => {
+      b.classList.toggle('on', (b.dataset.timemode === 'cycle') === s.timeCycle);
     });
 
     // Endless modes (with best score)
