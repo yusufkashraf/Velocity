@@ -25,7 +25,8 @@ import {
 import { WeatherFx } from '../fx/WeatherFx';
 import { Effects, type WheelFx } from '../fx/Effects';
 import { GameAudio } from '../systems/Audio';
-import { VehicleCondition } from '../systems/Damage';
+import { panelForBodyLocal, VehicleCondition, type HitInfo, type HitResult, type PanelId } from '../systems/Damage';
+import { DebrisSystem, type DetachedPartSpec } from '../systems/Debris';
 import { GRAPHICS_DEFS, type GraphicsDef, type MirrorQuality } from '../systems/Graphics';
 import { Mirrors } from '../fx/Mirrors';
 import { PostFx } from '../fx/PostFx';
@@ -56,6 +57,7 @@ import {
   PLAYER_NAME,
   type DifficultyId,
   type GridSlot,
+  type Opponent,
   type RaceModeId,
   type RaceResultRow,
 } from '../systems/RaceSession';
@@ -211,6 +213,19 @@ export class DriveSession {
   private lastThrottle = 0;
   private impactAcc = 0;
   private readonly condition = new VehicleCondition();
+  // ---- Damage visuals (Phase 13): impact direction, detached parts, debris ----
+  private debris!: DebrisSystem;
+  private readonly impactVec = new THREE.Vector3();
+  private wallHitLocal: [number, number, number] | null = null;
+  private readonly _velBefore = new THREE.Vector3();
+  private readonly _qInv = new THREE.Quaternion();
+  private readonly _hitLocal = new THREE.Vector3();
+  private readonly _fxPoint = new THREE.Vector3();
+  private readonly _fxDir = new THREE.Vector3();
+  private readonly _partPos = new THREE.Vector3();
+  private readonly _partQuat = new THREE.Quaternion();
+  private readonly _partVel = new THREE.Vector3();
+  private readonly _angZero = new THREE.Vector3();
   private wallCooldown = 0;
   private shadowExtent = 55;
   private gfxDef: GraphicsDef = GRAPHICS_DEFS.high;
@@ -473,6 +488,10 @@ export class DriveSession {
     // ---- Physics world + circuit ----
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = FIXED_DT;
+    // Detached car parts: rigid bodies in the same physics world
+    this.debris = new DebrisSystem(this.world);
+    this.debris.setMaxParts(this.gfxDef.maxDebrisParts);
+    this.scene.add(this.debris.group);
     this.circuitId = circuitId;
     this.track = new Track(this.world, circuitId);
     this.circuitLive = true;
@@ -731,6 +750,7 @@ export class DriveSession {
   setCircuit(circuitId: string): void {
     this.clearRace();
     this.condition.reset();
+    this.resetDamageVisuals();
     const id = getCircuitDef(circuitId).id;
     if (this.road) {
       this.run?.flush();
@@ -780,6 +800,7 @@ export class DriveSession {
   setEndless(modeId: EndlessModeId | string): void {
     this.clearRace();
     this.condition.reset();
+    this.resetDamageVisuals();
     // No lap timer on the endless road: no ghost, no delta; the telemetry overlay still works
     this.ghost.setRecording(null);
     this.ghostBaseVisible = false;
@@ -841,6 +862,7 @@ export class DriveSession {
   setCar(cfg: CarConfig, options: CarModelOptions, setup: CarSetup, place = true): void {
     this.clearRace();
     this.condition.reset();
+    this.resetDamageVisuals();
     const carChanged = !this.cfg || this.cfg.id !== cfg.id;
     if (carChanged) {
       this.sessionBestTrace = null;
@@ -930,6 +952,7 @@ export class DriveSession {
     this.timer.resetSession(p.idx);
     this.timer.setSampleIndex(p.idx);
     this.condition.reset();
+    this.resetDamageVisuals();
     this.raceTimerStarted = false;
   }
 
@@ -1070,6 +1093,7 @@ export class DriveSession {
     this.model?.dispose();
     this.fx?.dispose();
     this.carFx?.dispose();
+    this.debris?.dispose();
     this.mirrors?.dispose();
     this.windscreen?.dispose();
     this.postFx?.dispose();
@@ -1115,6 +1139,144 @@ export class DriveSession {
     }
     const nearest = this.track.nearestSample(t.x, t.z, this.sampleIdx);
     this.placeCarAt(nearest, false);
+  }
+
+  /** Clear all damage visuals and debris (new run / circuit / car). Keeps the condition as set by the caller. */
+  private resetDamageVisuals(): void {
+    this.impactAcc = 0;
+    this.impactVec.set(0, 0, 0);
+    this.wallHitLocal = null;
+    this.debris?.clear();
+    this.windscreen?.setBroken(false);
+    if (this.car) {
+      this.car.dragMul = 1;
+      this.car.steerPull = 0;
+      this.car.flatTyres[0] = this.car.flatTyres[1] = this.car.flatTyres[2] = this.car.flatTyres[3] = false;
+    }
+  }
+
+  /** Copy the condition's driving losses into the car (power, drag, steering pull, flat tyres). */
+  private syncCarDamage(): void {
+    this.car.wearGrip = this.condition.gripMul;
+    this.car.drivetrain.powerMul = this.condition.powerMul;
+    this.car.dragMul = this.condition.dragMul;
+    this.car.steerPull = this.condition.steerPull;
+    for (let i = 0; i < 4; i++) this.car.flatTyres[i] = this.condition.flat[i];
+  }
+
+  /**
+   * Turn accumulated impact energy into a panel hit on the player car: panel and system damage,
+   * permanent shell dent, glass crack / break, detached parts and impact particles.
+   */
+  private applyPlayerImpact(strength: number): void {
+    const q = this.car.body.rotation();
+    this._qInv.set(q.x, q.y, q.z, q.w).invert();
+    const localDir = this._fxDir.copy(this.impactVec.lengthSq() > 1e-6 ? this.impactVec : this._velBefore.set(0, 0, -1)).normalize().applyQuaternion(this._qInv);
+    let local: [number, number, number];
+    if (this.wallHitLocal) {
+      local = this.wallHitLocal;
+    } else {
+      // No wall contact point (car-to-car): estimate the point on the body box along the hit direction
+      local = [localDir.x * this.cfg.width * 0.45, localDir.y * this.cfg.height * 0.45, localDir.z * this.cfg.length * 0.45];
+    }
+    this.wallHitLocal = null;
+    const panel = panelForBodyLocal(this.cfg, local[0], local[1], local[2]);
+    let wheel = -1;
+    if (panel === 'frontWingL') wheel = 0;
+    else if (panel === 'frontWingR') wheel = 1;
+    else if (panel === 'rearQuarterL') wheel = 2;
+    else if (panel === 'rearQuarterR') wheel = 3;
+    const hit: HitInfo = { strength, panel, local, dir: [localDir.x, localDir.y, localDir.z], wheel };
+    const res = this.condition.addHit(hit);
+    const specs = this.model.applyHit(hit, res, this.condition);
+    const t = this.car.body.translation();
+    this._partPos.set(t.x, t.y, t.z);
+    this._partQuat.set(q.x, q.y, q.z, q.w);
+    const lv = this.car.body.linvel();
+    this._partVel.set(lv.x, lv.y, lv.z);
+    this.spawnImpactFx(hit, res, specs, this._partPos, this._partQuat, this._partVel, true);
+    this.syncCarDamage();
+    this.windscreen.setBroken(this.condition.glassBroken.windscreen);
+    this.model.setDamage(this.condition.damage);
+  }
+
+  /** AI impact: same visuals (dent, glass, detached parts, particles), no change to AI pace. */
+  private applyAiDamage(o: Opponent, hit: HitInfo, res: HitResult): void {
+    const specs = o.model.applyHit(hit, res, o.condition);
+    const t = o.car.body.translation();
+    const q = o.car.body.rotation();
+    this._partPos.set(t.x, t.y, t.z);
+    this._partQuat.set(q.x, q.y, q.z, q.w);
+    const lv = o.car.body.linvel();
+    this._partVel.set(lv.x, lv.y, lv.z);
+    const dx = this._partPos.x - this.carPos.x;
+    const dz = this._partPos.z - this.carPos.z;
+    const near = dx * dx + dz * dz < 90 * 90;
+    this.spawnImpactFx(hit, res, specs, this._partPos, this._partQuat, this._partVel, near);
+    o.model.setDamage(o.condition.damage);
+  }
+
+  /**
+   * Spawn detached-part bodies and the impact particles. Particles only near the player and only
+   * when the graphics preset allows debris (Low = off, Medium = half, High / Ultra = full).
+   */
+  private spawnImpactFx(
+    hit: HitInfo,
+    res: HitResult,
+    specs: DetachedPartSpec[],
+    pos: THREE.Vector3,
+    quat: THREE.Quaternion,
+    linvel: THREE.Vector3,
+    nearPlayer: boolean,
+  ): void {
+    const kick = this._fxDir.set(hit.dir[0], hit.dir[1], hit.dir[2]).applyQuaternion(quat).multiplyScalar(2.0 + hit.strength * 5);
+    for (const spec of specs) {
+      this.debris.spawn(spec, pos, quat, linvel, this._angZero, kick);
+    }
+    if (!nearPlayer) return;
+    const wp = this._fxPoint.set(hit.local[0], hit.local[1], hit.local[2]).applyQuaternion(quat).add(pos);
+    const s = hit.strength;
+    const metal = hit.panel === 'frontBumper' || hit.panel === 'bonnet' || hit.panel === 'rearBumper' || hit.panel === 'boot' || hit.panel === 'roof';
+    if (s > 0.26 && metal) this.carFx.sparkBurst(wp.x, wp.y, wp.z, 4 + Math.round(s * 16), 6 + s * 10);
+    if (s > 0.18 && !metal) this.carFx.debrisBurst(wp.x, wp.y, wp.z, 5 + Math.round(s * 12), 'plastic', 0.16, 0.17, 0.19, 3.5 + s * 3);
+    if (res.flatWheel >= 0) this.carFx.debrisBurst(wp.x, wp.y, wp.z, 8, 'plastic', 0.1, 0.1, 0.1, 4);
+    if (res.glassBroke.length > 0) {
+      for (const g of res.glassBroke) {
+        this._fxPoint
+          .set(
+            g === 'sideL' ? -this.cfg.width * 0.42 : g === 'sideR' ? this.cfg.width * 0.42 : 0,
+            (g === 'windscreen' ? this.cfg.height * 0.72 : this.cfg.height * 0.62) - this.cfg.cogHeight,
+            g === 'windscreen' ? this.cfg.body.cabin.windshieldBase[0] + 0.15 : this.cfg.body.cabin.side.z,
+          )
+          .applyQuaternion(quat)
+          .add(pos);
+        this.carFx.debrisBurst(this._fxPoint.x, this._fxPoint.y, this._fxPoint.z, 16 + Math.round(s * 14), 'glass', 0.8, 0.9, 1.0, 4.5);
+      }
+      this.chase.addShake(0.2);
+    }
+  }
+
+  /**
+   * Test / measurement hook: apply a synthetic panel impact to the player car (same path as a
+   * real crash). Not used by the game itself.
+   */
+  testImpact(strength: number, panel: PanelId, wheel = -1, local?: [number, number, number], dir?: [number, number, number]): void {
+    const front = panel === 'frontBumper' || panel === 'bonnet' || panel === 'frontWingL' || panel === 'frontWingR';
+    const loc: [number, number, number] = local ?? [0, 0.15, panel === 'rearBumper' || panel === 'boot' ? 1.8 : front ? -1.9 : 0];
+    const d: [number, number, number] = dir ?? [0, 0, front ? 1 : -1];
+    const hit: HitInfo = { strength, panel, local: loc, dir: d, wheel };
+    const res = this.condition.addHit(hit);
+    const specs = this.model.applyHit(hit, res, this.condition);
+    const t = this.car.body.translation();
+    const q = this.car.body.rotation();
+    this._partPos.set(t.x, t.y, t.z);
+    this._partQuat.set(q.x, q.y, q.z, q.w);
+    const lv = this.car.body.linvel();
+    this._partVel.set(lv.x, lv.y, lv.z);
+    this.spawnImpactFx(hit, res, specs, this._partPos, this._partQuat, this._partVel, true);
+    this.syncCarDamage();
+    this.windscreen.setBroken(this.condition.glassBroken.windscreen);
+    this.model.setDamage(this.condition.damage);
   }
 
   /** Put the car at rest on the centreline of the endless road at sample `idx`. */
@@ -1165,6 +1327,10 @@ export class DriveSession {
 
     const t0 = performance.now();
     const vBefore = this.car.speedAbs;
+    {
+      const lv0 = this.car.body.linvel();
+      this._velBefore.set(lv0.x, lv0.y, lv0.z);
+    }
     if (this.race) {
       // Race: the director steps the player car (held on the grid during the countdown), the AI
       // cars and the physics world once per step.
@@ -1178,19 +1344,33 @@ export class DriveSession {
     }
     this.checkWallContact(dt);
     // Hard impacts: the solver spreads a wall hit over a few fixed steps, so accumulate the
-    // sudden speed loss over a short window (normal braking loses only ~0.09 m/s per step).
+    // sudden speed loss (and the direction of the velocity change) over a short window
+    // (normal braking loses only ~0.09 m/s per step).
     const dv = vBefore - this.car.speedAbs;
-    if (dv > 0.15) this.impactAcc += dv;
+    if (dv > 0.15) {
+      const lv1 = this.car.body.linvel();
+      this.impactAcc += dv;
+      this.impactVec.x += this._velBefore.x - lv1.x;
+      this.impactVec.y += this._velBefore.y - lv1.y;
+      this.impactVec.z += this._velBefore.z - lv1.z;
+    }
     this.impactAcc *= 0.9;
+    this.impactVec.multiplyScalar(0.9);
     if (this.impactAcc > 2.5) {
       const strength = Math.min(1, this.impactAcc / 22);
-      this.condition.addImpact(strength);
+      this.applyPlayerImpact(strength);
       this.audio.impact(strength);
       this.chase.addShake(0.18 + strength * 0.9);
       this.rumblePulseS = Math.max(this.rumblePulseS, Math.min(1, 0.35 + strength * 0.65));
       this.rumblePulseW = Math.max(this.rumblePulseW, Math.min(1, 0.25 + strength * 0.5));
       this.rumblePulseMs = Math.max(this.rumblePulseMs, 140 + strength * 160);
       this.impactAcc = 0;
+      this.impactVec.set(0, 0, 0);
+    }
+    // AI impacts from this step (visual damage only)
+    if (this.race) {
+      const evs = this.race.takeDamageEvents();
+      for (const ev of evs) this.applyAiDamage(ev.opponent, ev.hit, ev.result);
     }
     // Tyre wear builds with distance and sliding; both damage and wear trim grip slightly.
     {
@@ -1200,8 +1380,7 @@ export class DriveSession {
         slip = Math.max(slip, Math.abs(w.slipAngle), Math.abs(w.slipRatio) * 0.6);
       }
       this.condition.update(dt, this.car.speedAbs, slip, this.car.wheels[0].surface.id);
-      this.car.wearGrip = this.condition.gripMul;
-      this.car.drivetrain.powerMul = this.condition.powerMul;
+      this.syncCarDamage();
     }
     this.car.saveSnapshot();
     this.physicsMs += (performance.now() - t0 - this.physicsMs) * 0.05;
@@ -1518,6 +1697,12 @@ export class DriveSession {
     if (hit) {
       this.wallCooldown = 0.035;
       this.carFx.sparkBurst(px, py, pz, 2 + Math.min(5, Math.floor(speed / 9)), speed * 0.55);
+      // Remember the contact point in body-local space for the damage panel on a hard hit
+      const bt = this.car.body.translation();
+      const br = this.car.body.rotation();
+      this._qInv.set(br.x, br.y, br.z, br.w).invert();
+      this._hitLocal.set(px - bt.x, py - bt.y, pz - bt.z).applyQuaternion(this._qInv);
+      this.wallHitLocal = [this._hitLocal.x, this._hitLocal.y, this._hitLocal.z];
     }
   }
 
@@ -1572,6 +1757,7 @@ export class DriveSession {
         o.model.update(alpha, o.car, ob, o.car.speedAbs * 3.6);
       }
     }
+    this.debris.update(frameDt);
     this.carFx.update(frameDt, this.car.wheels as unknown as WheelFx[], Math.abs(this.car.speed), braking);
 
     // Audio: engine, tyre squeal, wind, ambient bed, gear shifts and impacts
@@ -1778,6 +1964,7 @@ export class DriveSession {
             this.carFx.group.visible = false;
             this.ambient.group.visible = false;
             this.roadFx.group.visible = false;
+            this.debris.group.visible = false;
             this.ghost.setVisible(false);
           },
           after: () => {
@@ -1786,6 +1973,7 @@ export class DriveSession {
             this.carFx.group.visible = true;
             this.ambient.group.visible = this.ambient.active;
             this.roadFx.group.visible = true;
+            this.debris.group.visible = true;
             this.ghost.setVisible(this.ghostBaseVisible);
             this.mirrorCallsAfter = info.render.calls - c0;
             this.mirrorTrisAfter = info.render.triangles - t0;
@@ -1915,6 +2103,7 @@ export class DriveSession {
         wiper: +this.windscreen.wiper.toFixed(2),
         refract: this.windscreen.refractActive(cockpit),
         plain: this.windscreen.plainActive(cockpit),
+        broken: this.windscreen.broken,
       },
       road: this.roadFx.stats(),
       ambient: this.ambient.stats(),
@@ -1985,7 +2174,8 @@ export class DriveSession {
     }
     this.sun.castShadow = g.shadows;
     this.fx.setQuality(g.particles);
-    this.carFx.setQuality(Math.min(1, g.particles));
+    this.carFx.setQuality(Math.min(1, g.particles), g.debris);
+    this.debris?.setMaxParts(g.maxDebrisParts);
     this.envUser.mirrorQuality = this.envUser.mirrorQuality ?? 'real';
     this.applyEnvGraphics();
   }
@@ -2012,6 +2202,8 @@ export class DriveSession {
       sway: g.sway,
       reflections: g.reflections,
       puddles: g.puddles,
+      debris: g.debris,
+      maxDebrisParts: g.maxDebrisParts,
     };
   }
 
@@ -2110,7 +2302,13 @@ export class DriveSession {
       vel: { x: v.x, y: v.y, z: v.z },
       angvel: { x: a.x, y: a.y, z: a.z },
       physicsMs: this.physicsMs,
-      fx: this.carFx ? this.carFx.stats() : { smoke: 0, sparks: 0, skidQuads: 0 },
+      fx: this.carFx ? this.carFx.stats() : { smoke: 0, sparks: 0, skidQuads: 0, debris: 0 },
+      debris: this.debris ? this.debris.stats() : { live: 0, asleep: 0, max: 0, tris: 0 },
+      glassIntact: {
+        windscreen: this.model ? this.model.glassIntact('windscreen') : true,
+        sideL: this.model ? this.model.glassIntact('sideL') : true,
+        sideR: this.model ? this.model.glassIntact('sideR') : true,
+      },
       env: this.mirrors ? this.getEnvState() : null,
       weatherFx: this.fx ? this.fx.stats() : { rain: 0, snow: 0, splash: 0 },
       damage: this.condition.telemetry(),

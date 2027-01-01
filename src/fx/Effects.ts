@@ -8,6 +8,7 @@ import * as THREE from 'three';
 
 const SMOKE_MAX = 260;
 const SPARK_MAX = 120;
+const DEBRIS_MAX = 160;
 const SKID_QUADS = 900; // ring buffer of mark segments (oldest overwritten first; no time fade, lasts the session)
 
 const SMOKE_VERT = /* glsl */ `
@@ -77,6 +78,16 @@ export class Effects {
   private smokeMesh!: THREE.Points;
   private smokeNext = 0;
 
+  // Impact debris (glass shards, plastic fragments): short-lived, pooled, gravity + ground stop
+  private debris: SmokeParticle[] = [];
+  private debrisPos!: Float32Array;
+  private debrisCol!: Float32Array;
+  private debrisSize!: Float32Array;
+  private debrisAlpha!: Float32Array;
+  private debrisGeo!: THREE.BufferGeometry;
+  private debrisMesh!: THREE.Points;
+  private debrisNext = 0;
+
   private sparks: SmokeParticle[] = [];
   private sparkPos!: Float32Array;
   private sparkCol!: Float32Array;
@@ -98,6 +109,7 @@ export class Effects {
 
   private emitAcc = 0;
   private quality = 1;
+  private debrisScale = 1;
 
   constructor() {
     // ---- Particle pool (smoke, dust, snow spray and sparks share the layout) ----
@@ -148,6 +160,20 @@ export class Effects {
     this.group.add(this.sparkMesh);
     for (let i = 0; i < SPARK_MAX; i++) this.sparks.push(this.emptyParticle());
 
+    const d = mk(DEBRIS_MAX);
+    this.debrisGeo = d.geo;
+    this.debrisPos = d.pos;
+    this.debrisCol = d.col;
+    this.debrisSize = d.size;
+    this.debrisAlpha = d.alpha;
+    const debrisMat = mat(false);
+    debrisMat.blending = THREE.NormalBlending;
+    this.debrisMesh = new THREE.Points(d.geo, debrisMat);
+    this.debrisMesh.frustumCulled = false;
+    this.debrisMesh.renderOrder = 9;
+    this.group.add(this.debrisMesh);
+    for (let i = 0; i < DEBRIS_MAX; i++) this.debris.push(this.emptyParticle());
+
     // ---- Skid marks (ring buffer of quads) ----
     this.skidPos = new Float32Array(SKID_QUADS * 4 * 3);
     this.skidCol = new Float32Array(SKID_QUADS * 4 * 4);
@@ -181,28 +207,75 @@ export class Effects {
     return { x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0, size: 0, r: 1, g: 1, b: 1, alpha: 0, drag: 0, gravity: 0 };
   }
 
-  /** 0..1 scale for particle emission and skid mark rate (graphics presets). */
-  setQuality(scale: number): void {
+  /**
+   * 0..1 scale for particle emission and skid mark rate, plus the impact debris density
+   * (graphics presets: 0 = no debris particles / glass shards on Low).
+   */
+  setQuality(scale: number, debris = this.debrisScale): void {
     this.quality = Math.max(0, Math.min(1, scale));
+    this.debrisScale = Math.max(0, Math.min(1, debris));
     this.smokeMesh.visible = this.quality > 0.05;
     this.sparkMesh.visible = this.quality > 0.05;
     this.skidMesh.visible = this.quality > 0.15;
+    this.debrisMesh.visible = this.debrisScale > 0.05;
   }
 
   /** Live counters for tests and telemetry. */
-  stats(): { smoke: number; sparks: number; skidQuads: number } {
+  stats(): { smoke: number; sparks: number; skidQuads: number; debris: number } {
     let smoke = 0;
     for (const p of this.smoke) if (p.life > 0) smoke++;
     let sparks = 0;
     for (const p of this.sparks) if (p.life > 0) sparks++;
-    return { smoke, sparks, skidQuads: this.skidCount };
+    let debris = 0;
+    for (const p of this.debris) if (p.life > 0) debris++;
+    return { smoke, sparks, skidQuads: this.skidCount, debris };
   }
 
   /** Clear all particle and mark state (mode / circuit change). */
   clear(): void {
     for (const p of this.smoke) p.life = 0;
     for (const p of this.sparks) p.life = 0;
+    for (const p of this.debris) p.life = 0;
     this.resetSkid();
+  }
+
+  /**
+   * Impact debris burst at a contact point: `kind` picks the look (glass shards are pale and
+   * shiny, plastic fragments take the paint colour). Density follows the graphics preset.
+   */
+  debrisBurst(x: number, y: number, z: number, count: number, kind: 'glass' | 'plastic', r = 0.7, g = 0.75, b = 0.8, speed = 4): void {
+    if (this.debrisScale <= 0.02) return;
+    const n = Math.max(1, Math.round(count * this.debrisScale));
+    for (let i = 0; i < n; i++) {
+      const p = this.debris[this.debrisNext];
+      this.debrisNext = (this.debrisNext + 1) % DEBRIS_MAX;
+      const a = Math.random() * Math.PI * 2;
+      const up = 0.6 + Math.random() * 3.2;
+      const sp = speed * (0.2 + Math.random() * 0.9);
+      p.x = x + (Math.random() - 0.5) * 0.35;
+      p.y = y + (Math.random() - 0.3) * 0.25;
+      p.z = z + (Math.random() - 0.5) * 0.35;
+      p.vx = Math.cos(a) * sp;
+      p.vy = up + Math.random() * sp * 0.4;
+      p.vz = Math.sin(a) * sp;
+      p.life = 0.55 + Math.random() * 0.9;
+      p.maxLife = p.life;
+      p.size = kind === 'glass' ? 0.1 + Math.random() * 0.16 : 0.12 + Math.random() * 0.2;
+      if (kind === 'glass') {
+        const c = 0.78 + Math.random() * 0.22;
+        p.r = 0.78 * c;
+        p.g = 0.9 * c;
+        p.b = 1.0 * c;
+      } else {
+        const c = 0.75 + Math.random() * 0.4;
+        p.r = r * c;
+        p.g = g * c;
+        p.b = b * c;
+      }
+      p.alpha = 0.92;
+      p.drag = 0.5;
+      p.gravity = -9.81;
+    }
   }
 
   private resetSkid(): void {
@@ -413,6 +486,48 @@ export class Effects {
     (this.smokeGeo.attributes.aSize as THREE.BufferAttribute).needsUpdate = true;
     (this.smokeGeo.attributes.aAlpha as THREE.BufferAttribute).needsUpdate = true;
 
+    // ---- Simulate impact debris (falls, bounces once, short lived) ----
+    let debrisActive = 0;
+    if (this.debrisScale > 0.02) {
+      for (let i = 0; i < DEBRIS_MAX; i++) {
+        const p = this.debris[i];
+        if (p.life > 0) {
+          p.life -= step;
+          p.vy += p.gravity * step;
+          const k = Math.exp(-p.drag * step);
+          p.vx *= k;
+          p.vz *= k;
+          p.x += p.vx * step;
+          p.y += p.vy * step;
+          p.z += p.vz * step;
+          if (p.y < 0.035) {
+            p.y = 0.035;
+            p.vy = -p.vy * 0.32;
+            p.vx *= 0.55;
+            p.vz *= 0.55;
+            p.life = Math.min(p.life, 0.22);
+          }
+          const age = 1 - Math.max(0, p.life) / p.maxLife;
+          this.debrisPos[i * 3] = p.x;
+          this.debrisPos[i * 3 + 1] = p.y;
+          this.debrisPos[i * 3 + 2] = p.z;
+          this.debrisCol[i * 3] = p.r;
+          this.debrisCol[i * 3 + 1] = p.g;
+          this.debrisCol[i * 3 + 2] = p.b;
+          this.debrisSize[i] = p.size;
+          this.debrisAlpha[i] = p.alpha * (1 - age * age);
+          debrisActive = i + 1;
+        } else if (this.debrisAlpha[i] !== 0) {
+          this.debrisAlpha[i] = 0;
+        }
+      }
+    }
+    this.debrisGeo.setDrawRange(0, debrisActive);
+    (this.debrisGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (this.debrisGeo.attributes.aColor as THREE.BufferAttribute).needsUpdate = true;
+    (this.debrisGeo.attributes.aSize as THREE.BufferAttribute).needsUpdate = true;
+    (this.debrisGeo.attributes.aAlpha as THREE.BufferAttribute).needsUpdate = true;
+
     // ---- Simulate sparks ----
     let sparkActive = 0;
     for (let i = 0; i < SPARK_MAX; i++) {
@@ -449,6 +564,8 @@ export class Effects {
     (this.smokeMesh.material as THREE.Material).dispose();
     this.sparkGeo.dispose();
     (this.sparkMesh.material as THREE.Material).dispose();
+    this.debrisGeo.dispose();
+    (this.debrisMesh.material as THREE.Material).dispose();
     this.skidGeo.dispose();
     (this.skidMesh.material as THREE.Material).dispose();
   }

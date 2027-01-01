@@ -188,6 +188,12 @@
         <div class="car-name" id="hud-car-name"></div>
         <div class="hud-conditions" id="hud-conditions"></div>
 
+        <!-- Damage report (shown when the car has taken damage) -->
+        <section class="damage-report glass hidden" id="damage-report">
+          <div class="dmg-head"><span>DAMAGE REPORT</span><span class="mono" id="dmg-overall">0%</span></div>
+          <div class="dmg-rows" id="dmg-rows"></div>
+        </section>
+
         <!-- Circuit minimap -->
         <section class="map-panel glass" id="map-panel">
           <canvas id="minimap" width="220" height="220" aria-label="Circuit minimap"></canvas>

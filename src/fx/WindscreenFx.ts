@@ -129,6 +129,8 @@ export class WindscreenFx {
   private quality: ScreenRainQuality = 'off';
   private active = false;
   private time = 0;
+  /** True after the windscreen breaks: no more drops / refraction on this car (cockpit stays usable) */
+  broken = false;
   lastMaskNote = '';
 
   constructor() {
@@ -161,17 +163,26 @@ export class WindscreenFx {
   get currentQuality(): ScreenRainQuality {
     return this.quality;
   }
+  /** Windscreen broke: drops and refraction stop; the glass is gone. */
+  setBroken(broken: boolean): void {
+    this.broken = broken;
+    if (broken) {
+      this.wet = 0;
+      this.wiper = 0;
+    }
+  }
+
   /** Composite uniforms for PostFx (same objects, so updates show in both shaders). */
   get uniforms() {
     return this.shared;
   }
   /** True when the drops must refract the scene (working a render target). */
   refractActive(cockpit: boolean): boolean {
-    return cockpit && this.quality === 'refract' && this.active && this.wet > 0.015;
+    return cockpit && !this.broken && this.quality === 'refract' && this.active && this.wet > 0.015;
   }
   /** True when the plain overlay is drawn. */
   plainActive(cockpit: boolean): boolean {
-    return cockpit && this.quality === 'plain' && this.active && this.wet > 0.015;
+    return cockpit && !this.broken && this.quality === 'plain' && this.active && this.wet > 0.015;
   }
 
   /**
@@ -182,7 +193,11 @@ export class WindscreenFx {
     this.time += dt;
     this.active = cockpit && this.quality !== 'off';
     const step = Math.min(0.05, dt);
-    if (this.active) {
+    if (this.broken) {
+      // No glass left: no drops build up and the wiper stops
+      this.wet = 0;
+      this.wiper = 0;
+    } else if (this.active) {
       if (rain > 0.02) {
         this.wet = Math.min(1, this.wet + step * (0.22 + 0.5 * rain));
       } else {

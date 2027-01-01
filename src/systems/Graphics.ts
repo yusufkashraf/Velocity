@@ -36,13 +36,17 @@ export interface GraphicsDef {
   reflections: boolean;
   /** Puddle patch fraction (0 = none) */
   puddles: number;
+  /** Impact debris particles: glass shards, plastic fragments and extra impact sparks (0 = off) */
+  debris: number;
+  /** Live detached car parts (rigid bodies) allowed at the same time */
+  maxDebrisParts: number;
 }
 
 export const GRAPHICS_DEFS: Record<GraphicsPreset, GraphicsDef> = {
-  low: { id: 'low', label: 'Low', pixelRatio: 0.7, shadows: false, shadowMapSize: 512, shadowExtent: 40, particles: 0.3, fogScale: 0.45, vignette: 0, mirrors: 'off', bloom: 0, screenRain: 'off', ambient: false, sway: false, reflections: false, puddles: 0.35 },
-  medium: { id: 'medium', label: 'Medium', pixelRatio: 1.0, shadows: true, shadowMapSize: 1024, shadowExtent: 46, particles: 0.6, fogScale: 0.75, vignette: 0, mirrors: 'low', bloom: 0, screenRain: 'plain', ambient: true, sway: true, reflections: true, puddles: 0.7 },
-  high: { id: 'high', label: 'High', pixelRatio: 1.5, shadows: true, shadowMapSize: 2048, shadowExtent: 55, particles: 1.0, fogScale: 1.0, vignette: 0.55, mirrors: 'real', bloom: 0.55, screenRain: 'refract', ambient: true, sway: true, reflections: true, puddles: 1 },
-  ultra: { id: 'ultra', label: 'Ultra', pixelRatio: 2.0, shadows: true, shadowMapSize: 4096, shadowExtent: 65, particles: 1.0, fogScale: 1.1, vignette: 0.85, mirrors: 'real', bloom: 0.9, screenRain: 'refract', ambient: true, sway: true, reflections: true, puddles: 1 },
+  low: { id: 'low', label: 'Low', pixelRatio: 0.7, shadows: false, shadowMapSize: 512, shadowExtent: 40, particles: 0.3, fogScale: 0.45, vignette: 0, mirrors: 'off', bloom: 0, screenRain: 'off', ambient: false, sway: false, reflections: false, puddles: 0.35, debris: 0, maxDebrisParts: 6 },
+  medium: { id: 'medium', label: 'Medium', pixelRatio: 1.0, shadows: true, shadowMapSize: 1024, shadowExtent: 46, particles: 0.6, fogScale: 0.75, vignette: 0, mirrors: 'low', bloom: 0, screenRain: 'plain', ambient: true, sway: true, reflections: true, puddles: 0.7, debris: 0.5, maxDebrisParts: 8 },
+  high: { id: 'high', label: 'High', pixelRatio: 1.5, shadows: true, shadowMapSize: 2048, shadowExtent: 55, particles: 1.0, fogScale: 1.0, vignette: 0.55, mirrors: 'real', bloom: 0.55, screenRain: 'refract', ambient: true, sway: true, reflections: true, puddles: 1, debris: 1, maxDebrisParts: 12 },
+  ultra: { id: 'ultra', label: 'Ultra', pixelRatio: 2.0, shadows: true, shadowMapSize: 4096, shadowExtent: 65, particles: 1.0, fogScale: 1.1, vignette: 0.85, mirrors: 'real', bloom: 0.9, screenRain: 'refract', ambient: true, sway: true, reflections: true, puddles: 1, debris: 1, maxDebrisParts: 12 },
 };
 
 export function isGraphicsPreset(v: string): v is GraphicsPreset {

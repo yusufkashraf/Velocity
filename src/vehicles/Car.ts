@@ -149,6 +149,12 @@ export class Car {
   weather = { asphaltGrip: 1, offGrip: 1, snowGrip: 1, rollingAdd: 0 };
   /** Tyre wear grip multiplier (1 = new tyre, lower = worn). Set by DriveSession. */
   wearGrip = 1;
+  /** Extra aero drag multiplier from body damage (1 = as new, up to 1.5). Set by DriveSession. */
+  dragMul = 1;
+  /** Steering pull from damage in radians at the road wheels (+ = right). Set by DriveSession. */
+  steerPull = 0;
+  /** Flat tyres FL FR RL RR: lower grip and extra rolling drag. Set by DriveSession. */
+  flatTyres: [boolean, boolean, boolean, boolean] = [false, false, false, false];
 
   private readonly _pos = new Vector3();
   private readonly _quat = new Quaternion();
@@ -397,7 +403,8 @@ export class Car {
     // ---- 1. Steering rack with a speed-sensitive lock limit ----
     const sc = cfg.steering;
     const angleLimit = sc.maxAngle * (1 - sc.speedReduction * clamp(this.speedAbs / sc.speedLimit, 0, 1));
-    const targetSteer = input.steer * angleLimit;
+    // Damage can pull the steering to one side; the pull stays small enough to steer against
+    const targetSteer = input.steer * angleLimit + this.steerPull;
     this.steerAngle = moveToward(this.steerAngle, targetSteer, 3.4 * dt); // rad/s at the road wheels
 
     // ---- 2. Per-wheel raycast suspension ----
@@ -524,12 +531,15 @@ export class Car {
       const weatherGrip =
         surface.id === 'asphalt' ? cond.asphaltGrip : surface.id === 'snow' ? cond.snowGrip : surface.id === 'grass' || surface.id === 'sand' ? cond.offGrip : 1;
       let mu = tires.baseGrip * this.gripMul * surface.grip * weatherGrip * this.wearGrip * (1 - tires.loadSensitivity * (loadNorm - 1));
+      const flat = this.flatTyres[i];
+      if (flat) mu *= 0.55;
       mu = clamp(mu, 0.15, 2.4);
       w.peak = mu * w.fz;
 
-      // Rolling resistance opposes wheel travel (standing water and slush add to it)
+      // Rolling resistance opposes wheel travel (standing water and slush add to it); a flat
+      // tyre drags hard and scrubs off speed
       const rollRes = surface.rollingResistance + (surface.id === 'asphalt' ? cond.rollingAdd : 0);
-      w.rollRes = rollRes * w.fz * clamp(w.vLong / 0.5, -1, 1);
+      w.rollRes = rollRes * (flat ? 3.4 : 1) * w.fz * clamp(w.vLong / 0.5, -1, 1);
 
       // Lateral force (the longitudinal part is resolved with the wheel speed below)
       w.fyRaw = -magicFormula(Math.tan(w.slipAngle), tires.latB, tires.latC, w.peak, tires.latE);
@@ -673,7 +683,7 @@ export class Car {
     const sp = Math.sqrt(v2);
     if (sp > 0.01) {
       // F = -0.5 ρ CdA |v| v
-      _imp.copy(this._linvel).multiplyScalar(-0.5 * rho * aero.cdA * sp * dt);
+      _imp.copy(this._linvel).multiplyScalar(-0.5 * rho * aero.cdA * this.dragMul * sp * dt);
       body.applyImpulseAtPoint(_imp, this._pos, true);
     }
     const q = 0.5 * rho * v2;

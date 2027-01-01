@@ -1,5 +1,6 @@
 import { formatLapTime } from '../systems/LapTimer';
 import { formatDistance, formatRunTime, formatScore } from '../tracks/endlessModes';
+import type { DamageTelemetry } from '../systems/Damage';
 
 export interface HudTelemetry {
   speedKmh: number;
@@ -38,6 +39,8 @@ export interface HudLabels {
   circuit: string;
   label: string;
   conditions?: string;
+  /** Damage report: system losses and flat tyres shown in the HUD panel */
+  damage?: DamageTelemetry;
 }
 
 /** Endless run data shown in place of the lap panel. */
@@ -131,6 +134,10 @@ export class Hud {
   private carName = document.getElementById('hud-car-name')!;
   private conditionsEl = document.getElementById('hud-conditions')!;
   private lastConditions = '';
+  private dmgEl = document.getElementById('damage-report')!;
+  private dmgOverall = document.getElementById('dmg-overall')!;
+  private dmgRows = document.getElementById('dmg-rows')!;
+  private lastDamageSig = '';
 
   // Endless panel elements
   private endName = document.getElementById('endless-name')!;
@@ -239,6 +246,43 @@ export class Hud {
       this.conditionsEl.textContent = cond;
       this.lastConditions = cond;
     }
+    if (labels.damage) this.updateDamageReport(labels.damage);
+    else this.hideDamageReport();
+  }
+
+  /** Damage report panel: engine power loss, steering pull, drag, flat tyres, glass and parts. */
+  private updateDamageReport(d: DamageTelemetry): void {
+    const flatNames = ['FL', 'FR', 'RL', 'RR'].filter((_, i) => d.flat[i]);
+    const brokenGlass: string[] = [];
+    if (d.glassBroken.windscreen) brokenGlass.push('windscreen');
+    if (d.glassBroken.sideL || d.glassBroken.sideR) brokenGlass.push('side glass');
+    const rows: Array<[string, string, string]> = [];
+    if (d.powerLossPct > 0) rows.push(['ENGINE', `-${d.powerLossPct}% power`, d.powerLossPct >= 25 ? 'bad' : 'warn']);
+    if (d.steerPct > 0) rows.push(['STEERING', `pull ${Math.abs(d.steerPullDeg).toFixed(1)}° ${d.steerPullDeg < 0 ? 'L' : 'R'}`, d.steerPct >= 50 ? 'bad' : 'warn']);
+    if (d.dragPct > 0) rows.push(['BODY', `+${d.dragPct}% drag`, d.dragPct >= 25 ? 'bad' : 'warn']);
+    if (flatNames.length) rows.push(['TYRES', `flat ${flatNames.join(' ')}`, 'bad']);
+    if (brokenGlass.length) rows.push(['GLASS', brokenGlass.join(' · '), 'warn']);
+    if (d.detached.length) rows.push(['PARTS', d.detached.join(' '), 'warn']);
+    const sig = `${d.damagePct}#${rows.map((r) => r.join('|')).join(';')}`;
+    if (sig === this.lastDamageSig) return;
+    this.lastDamageSig = sig;
+    if (rows.length === 0) {
+      this.dmgEl.classList.add('hidden');
+      this.dmgRows.innerHTML = '';
+      this.dmgOverall.textContent = '0%';
+      return;
+    }
+    this.dmgEl.classList.remove('hidden');
+    this.dmgOverall.textContent = `${d.damagePct}%`;
+    this.dmgRows.innerHTML = rows.map(([k, v, c]) => `<div class="dmg-row ${c}"><span>${k}</span><b>${v}</b></div>`).join('');
+  }
+
+  private hideDamageReport(): void {
+    if (this.lastDamageSig === 'hidden') return;
+    this.lastDamageSig = 'hidden';
+    this.dmgEl.classList.add('hidden');
+    this.dmgRows.innerHTML = '';
+    this.dmgOverall.textContent = '0%';
   }
 
   private updateLap(timer: HudTimer): void {

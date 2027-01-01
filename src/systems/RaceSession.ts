@@ -26,7 +26,11 @@ import { CIRCUITS } from '../tracks/circuits';
 import type { RacingLine } from './RacingLine';
 import { AiDriver, difficultyDef, type AiNeighbor, type DifficultyId } from './AiDriver';
 import { getCarConfig } from '../vehicles/cars';
+import { panelForBodyLocal, VehicleCondition, type HitInfo, type HitResult } from './Damage';
 export type { DifficultyId } from './AiDriver';
+
+const _dv = new THREE.Vector3();
+const _dq = new THREE.Quaternion();
 
 
 export type RaceModeId = 'free' | 'single' | 'sprint' | 'championship';
@@ -136,6 +140,20 @@ export interface Opponent {
   cfg: CarConfig;
   model: CarModel;
   driver: AiDriver;
+  /** Visual / panel damage state (Phase 13). AI performance is not changed by it. */
+  condition: VehicleCondition;
+  /** Pre-collision velocity of the last step (for impact direction) */
+  prevVel: { x: number; y: number; z: number };
+  /** Impact energy accumulator (speed loss over a few steps) */
+  impactAcc: number;
+  prevSpeed: number;
+}
+
+/** An AI impact that needs visual damage (drained by DriveSession every fixed step). */
+export interface AiDamageEvent {
+  opponent: Opponent;
+  hit: HitInfo;
+  result: HitResult;
 }
 
 export interface GridSlot {
@@ -381,7 +399,17 @@ export class RaceDirector {
         racer.lateral = pose.lateral;
         racer.prevIdx = pose.idx;
         racer.samplePos = pose.idx;
-        this.opponents.push({ racer, car, cfg, model, driver });
+        this.opponents.push({
+          racer,
+          car,
+          cfg,
+          model,
+          driver,
+          condition: new VehicleCondition(),
+          prevVel: { x: 0, y: 0, z: 0 },
+          impactAcc: 0,
+          prevSpeed: 0,
+        });
       }
     });
   }
@@ -463,7 +491,34 @@ export class RaceDirector {
     }
     this.lastAiInputs = others;
 
+    // Remember the pre-collision velocity of every AI car for impact detection
+    let aiDamageOn = false;
+    if (this.models) {
+      aiDamageOn = true;
+      for (const o of this.opponents) {
+        const lv = o.car.body.linvel();
+        o.prevVel.x = lv.x;
+        o.prevVel.y = lv.y;
+        o.prevVel.z = lv.z;
+        o.prevSpeed = Math.hypot(lv.x, lv.y, lv.z);
+      }
+    }
+
     this.world.step();
+
+    // AI visual damage: a sudden speed loss (wall / car contact) is an impact on the body box
+    if (aiDamageOn) {
+      for (const o of this.opponents) {
+        const lv = o.car.body.linvel();
+        const drop = o.prevSpeed - Math.hypot(lv.x, lv.y, lv.z);
+        if (drop > 0.15) o.impactAcc += drop;
+        o.impactAcc *= 0.9;
+        if (o.impactAcc > 2.5) {
+          this.recordAiHit(o, Math.min(1, o.impactAcc / 22), lv.x, lv.y, lv.z);
+          o.impactAcc = 0;
+        }
+      }
+    }
 
     // AI recovery reset (only after the driver has tried to reverse out and is still stuck)
     for (const o of this.opponents) {
@@ -481,6 +536,45 @@ export class RaceDirector {
 
   /** Inputs applied to the AI cars on the last step (for audio / tests). */
   lastAiInputs: CarInput[] = [];
+
+  /** AI damage events waiting for DriveSession to turn them into dents, debris and particles */
+  readonly damageEvents: AiDamageEvent[] = [];
+
+  /** Turn one AI impact into a panel hit (visual only: AI cars keep their pace). */
+  private recordAiHit(o: Opponent, strength: number, vx: number, vy: number, vz: number): void {
+    const dvx = o.prevVel.x - vx;
+    const dvy = o.prevVel.y - vy;
+    const dvz = o.prevVel.z - vz;
+    const len = Math.hypot(dvx, dvy, dvz);
+    if (len < 1e-4) return;
+    // Velocity change direction in the car frame (impact pushes the car along it)
+    const r = o.car.body.rotation();
+    _dq.set(r.x, r.y, r.z, r.w).invert();
+    _dv.set(dvx / len, dvy / len, dvz / len).applyQuaternion(_dq);
+    const dx = _dv.x;
+    const dy = _dv.y;
+    const dz = _dv.z;
+    const cfg = o.cfg;
+    const x = dx * cfg.width * 0.45;
+    const y = dy * cfg.height * 0.45;
+    const z = dz * cfg.length * 0.45;
+    const panel = panelForBodyLocal(cfg, x, y, z);
+    let wheel = -1;
+    if (panel === 'frontWingL') wheel = 0;
+    else if (panel === 'frontWingR') wheel = 1;
+    else if (panel === 'rearQuarterL') wheel = 2;
+    else if (panel === 'rearQuarterR') wheel = 3;
+    const hit: HitInfo = { strength, panel, local: [x, y, z], dir: [dx, dy, dz], wheel };
+    const result = o.condition.addHit(hit);
+    this.damageEvents.push({ opponent: o, hit, result });
+    if (this.damageEvents.length > 32) this.damageEvents.shift();
+  }
+
+  /** Events collected since the last call (DriveSession drains this every fixed step). */
+  takeDamageEvents(): AiDamageEvent[] {
+    if (this.damageEvents.length === 0) return [];
+    return this.damageEvents.splice(0, this.damageEvents.length);
+  }
 
   /** Neighbours of a racer in track coordinates (for its AI driver). */
   neighborsOf(r: RacerState): AiNeighbor[] {

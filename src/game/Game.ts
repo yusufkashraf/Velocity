@@ -466,6 +466,19 @@ export class Game {
       } else {
         sessionLine = `Free practice · ${t.carName} · ${t.circuitName}`;
       }
+      // Damage report summary in the pause / menu line (readable loss: engine, steering, drag, tyres)
+      const d = t.damage;
+      if (d.damagePct > 0 || d.flatCount > 0 || d.detached.length > 0) {
+        const bits: string[] = [];
+        if (d.damagePct > 0) bits.push(`DMG ${d.damagePct}%`);
+        if (d.powerLossPct > 0) bits.push(`ENGINE -${d.powerLossPct}% power`);
+        if (d.steerPct > 0) bits.push(`STEER pull ${Math.abs(d.steerPullDeg).toFixed(1)}° ${d.steerPullDeg < 0 ? 'L' : 'R'}`);
+        if (d.dragPct > 0) bits.push(`DRAG +${d.dragPct}%`);
+        const flats = ['FL', 'FR', 'RL', 'RR'].filter((_, i) => d.flat[i]);
+        if (flats.length) bits.push(`FLAT ${flats.join(' ')}`);
+        if (d.detached.length) bits.push(`LOST ${d.detached.join(' ').toUpperCase()}`);
+        sessionLine += ` · ${bits.join(' · ')}`;
+      }
     }
     return {
       carId: cfg.id,
@@ -1518,6 +1531,7 @@ export class Game {
           circuit: t.circuitName,
           label: `${t.carName} · ${t.circuitName} · ${CAMERA_NAMES[this.drive.cameraMode]} camera`.toUpperCase(),
           conditions: `${formatClock(t.time.hours)}${t.time.cycle ? ' ↻' : ''} · ${t.weather.label.toUpperCase()}${t.time.headlights > 0.05 ? ' · LIGHTS' : ''}${t.damage.damagePct > 0 ? ` · DMG ${t.damage.damagePct}%` : ''}${t.damage.tyrePct > 0 ? ` · TYRE ${t.damage.tyrePct}%` : ''}`,
+          damage: t.damage,
         },
         t.endless,
         raceHud,

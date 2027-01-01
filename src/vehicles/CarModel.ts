@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { makeContactShadowTexture, makeCrackTexture } from '../fx/Textures';
+import { makeContactShadowTexture, drawCrackCanvas } from '../fx/Textures';
 import type { Car } from './Car';
 import type { CarConfig, RimStyle } from './CarConfig';
+import type { DetachedPartSpec } from '../systems/Debris';
+import { GLASS_IDS, type GlassId, type HitInfo, type HitResult, type PartId, type VehicleCondition } from '../systems/Damage';
 
 /**
  * Parametric 3D car builder.
@@ -24,6 +26,7 @@ const _shadowFwd = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+const GLASS_SEED: Record<GlassId, number> = { windscreen: 11, sideL: 23, sideR: 37 };
 
 /**
  * Materials that do not depend on the car or its options are shared by all car models
@@ -53,13 +56,23 @@ export class CarModel {
   private wheelParts: WheelParts[] = [];
   private brakeMat!: THREE.MeshStandardMaterial;
   private shadowMesh: THREE.Mesh | null = null;
-  // Damage visuals
+  // Damage visuals (Phase 13)
   private headMat: THREE.MeshStandardMaterial | null = null;
   private shellMesh: THREE.Mesh | null = null;
-  private shellOrig: Float32Array | null = null;
-  private crackMesh: THREE.Mesh | null = null;
-  private crackMat: THREE.MeshBasicMaterial | null = null;
+  /** Undeformed positions after the shell was tessellated for panel dents */
+  private shellBase: Float32Array | null = null;
+  private shellTessellated = false;
   private damageApplied = -1;
+  /** Detachable parts: one single-material mesh each, geometry in the body frame */
+  private readonly parts = new Map<PartId, THREE.Mesh>();
+  /** Separate glass panes (break independently of the body) */
+  private readonly glassMeshes: Partial<Record<GlassId, THREE.Mesh>> = {};
+  /** Crack overlays (lazy canvas textures: created on the first crack) */
+  private readonly crackOverlays: Partial<
+    Record<GlassId, { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; canvas: HTMLCanvasElement | null; tex: THREE.CanvasTexture | null; level: number }>
+  > = {};
+  private readonly glassBrokenApplied: Record<GlassId, boolean> = { windscreen: false, sideL: false, sideR: false };
+  private readonly partDetachedApplied = new Set<PartId>();
   private tachNeedle?: THREE.Group;
   private speedNeedle?: THREE.Group;
   private steeringWheel?: THREE.Group;
@@ -268,7 +281,6 @@ export class CarModel {
     shell.receiveShadow = true;
     this.bodyGroup.add(shell);
     this.shellMesh = shell;
-    this.shellOrig = (bodyGeo.attributes.position.array as Float32Array).slice();
     D.push(bodyGeo);
 
     // Extents for placing details
@@ -314,13 +326,14 @@ export class CarModel {
       z: number,
       rx = 0,
       cast = false,
+      parent: THREE.Object3D = this.bodyGroup,
     ): THREE.Mesh => {
       const geo = new THREE.BoxGeometry(w, h, d);
       const m = new THREE.Mesh(geo, mat);
       m.position.set(x, yGround - cog, z);
       m.rotation.x = rx;
       m.castShadow = cast;
-      this.bodyGroup.add(m);
+      parent.add(m);
       D.push(geo);
       return m;
     };
@@ -346,8 +359,44 @@ export class CarModel {
       return m;
     };
 
-    // ---------- Glass ----------
-    const placeGlass = (a: [number, number], b: [number, number]): void => {
+    // ---- Detachable parts and glass helpers (geometry baked into the body frame) ----
+    const boxFrame = (w: number, h: number, d: number, x: number, yGround: number, z: number, rx = 0): THREE.BufferGeometry => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      if (rx) g.rotateX(rx);
+      g.translate(x, yGround - cog, z);
+      return g;
+    };
+    const cylFrame = (radius: number, length: number, x: number, yGround: number, z: number, axis: 'x' | 'y' | 'z'): THREE.BufferGeometry => {
+      const g = new THREE.CylinderGeometry(radius, radius, length, 14);
+      if (axis === 'z') g.rotateX(Math.PI / 2);
+      else if (axis === 'x') g.rotateZ(Math.PI / 2);
+      g.translate(x, yGround - cog, z);
+      return g;
+    };
+    // Detachable panels do not cast their own shadow (saves shadow-pass draw calls; the shell still does)
+    const registerPart = (id: PartId, mat: THREE.Material, geos: THREE.BufferGeometry[], shadow = false): THREE.Mesh => {
+      const merged = mergeGeometries(geos, false)!;
+      for (const g of geos) g.dispose();
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = shadow;
+      mesh.receiveShadow = true;
+      this.bodyGroup.add(mesh);
+      this.parts.set(id, mesh);
+      D.push(merged);
+      return mesh;
+    };
+
+    // ---------- Glass (separate panes so the windscreen and side windows can crack and break) ----------
+    const glassPane = (id: GlassId | null, w: number, h: number, d: number, x: number, yGround: number, z: number, rx = 0): void => {
+      const geo = boxFrame(w, h, d, x, yGround, z, rx);
+      const mesh = new THREE.Mesh(geo, glass);
+      this.bodyGroup.add(mesh);
+      D.push(geo);
+      if (id) this.glassMeshes[id] = mesh;
+    };
+    const glassPair = (a: [number, number], b: [number, number]): { w: number; len: number; ang: number; zc: number; yc: number } => {
       const dz = b[0] - a[0];
       const dy = b[1] - a[1];
       const len = Math.hypot(dz, dy);
@@ -358,70 +407,59 @@ export class CarModel {
       const width = bodyDepth * (1 - body.taperAmount * t) * 0.8;
       const ny = dz / len;
       const nz = -dy / len;
-      addBox(glass, width, 0.02, len * 0.96, 0, yc + ny * 0.014, zc + nz * 0.014, ang);
+      return { w: width, len, ang, zc: zc + nz * 0.014, yc: yc + ny * 0.014 };
     };
-    placeGlass(body.cabin.windshieldBase, body.cabin.roofFront);
-    placeGlass(body.cabin.roofRear, body.cabin.rearGlassBase);
+    const wsG = glassPair(body.cabin.windshieldBase, body.cabin.roofFront);
+    glassPane('windscreen', wsG.w, 0.02, wsG.len * 0.96, 0, wsG.yc, wsG.zc, wsG.ang);
+    const rgG = glassPair(body.cabin.roofRear, body.cabin.rearGlassBase);
+    glassPane(null, rgG.w, 0.02, rgG.len * 0.96, 0, rgG.yc, rgG.zc, rgG.ang);
     const side = body.cabin.side;
     const sideX = halfWidthAt(side.y) + 0.004;
-    addBox(glass, 0.02, side.h, side.len, sideX, side.y, side.z);
-    addBox(glass, 0.02, side.h, side.len, -sideX, side.y, side.z);
+    glassPane('sideR', 0.02, side.h, side.len, sideX, side.y, side.z);
+    glassPane('sideL', 0.02, side.h, side.len, -sideX, side.y, side.z);
 
-    // ---------- Cracked windscreen overlay (hidden until the car takes damage) ----------
-    {
-      const a = body.cabin.windshieldBase;
-      const b = body.cabin.roofFront;
-      const dz = b[0] - a[0];
-      const dy = b[1] - a[1];
-      const len = Math.hypot(dz, dy);
-      const zc = (a[0] + b[0]) * 0.5;
-      const yc = (a[1] + b[1]) * 0.5;
-      const ang = -Math.atan2(dy, dz);
-      const t = clamp((yc - body.taperStart) / (body.taperTop - body.taperStart), 0, 1);
-      const width = bodyDepth * (1 - body.taperAmount * t) * 0.8;
-      const ny = dz / len;
-      const nz = -dy / len;
-      const crackTex = sharedMat('crackTex', makeCrackTexture as unknown as () => THREE.Material) as unknown as THREE.Texture;
-      const crackMat = new THREE.MeshBasicMaterial({
-        map: crackTex,
-        color: 0xe6eef7,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      });
-      const crack = addBox(crackMat, width * 0.94, 0.02, len * 0.9, 0, yc + ny * 0.03, zc + nz * 0.03, ang);
-      crack.visible = false;
-      crack.renderOrder = 2;
-      this.crackMesh = crack;
-      this.crackMat = crackMat;
-      D.push(crackMat);
-    }
+    // ---------- Crack overlays (hidden until a hit cracks the glass; canvas texture made lazily) ----------
+    const addCrackOverlay = (id: GlassId, w: number, h: number, d: number, x: number, yGround: number, z: number, rx = 0): void => {
+      const geo = boxFrame(w, h, d, x, yGround, z, rx);
+      const mat = new THREE.MeshBasicMaterial({ color: 0xe6eef7, transparent: true, opacity: 0, depthWrite: false });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.visible = false;
+      mesh.renderOrder = 2;
+      this.bodyGroup.add(mesh);
+      D.push(geo, mat);
+      this.crackOverlays[id] = { mesh, mat, canvas: null, tex: null, level: 0 };
+    };
+    // Slightly outside the glass panes so they never z-fight
+    addCrackOverlay('windscreen', wsG.w * 0.94, 0.016, wsG.len * 0.9, 0, wsG.yc, wsG.zc, wsG.ang);
+    addCrackOverlay('sideR', 0.016, side.h * 0.92, side.len * 0.92, sideX + 0.006, side.y, side.z);
+    addCrackOverlay('sideL', 0.016, side.h * 0.92, side.len * 0.92, -sideX - 0.006, side.y, side.z);
 
     // ---------- Front end ----------
     // Grille / lower intake
     addBox(carbon, cfg.width * 0.52, 0.16, 0.09, 0, cfg.height * 0.26, frontZ - 0.015);
     // Splitter
     addBox(carbon, cfg.width * 0.94, 0.04, 0.32, 0, 0.2, frontZ + 0.24);
+    // Front bumper cover (detachable part, paint colour)
+    registerPart('frontBumper', paint, [boxFrame(cfg.width * 0.95, 0.2, 0.24, 0, 0.43, frontZ + 0.04)]);
 
-    // Headlights: sit just below the top of the nose
+    // Headlights: sit just below the top of the nose (one detachable assembly)
     void topY;
     const hlY = Math.max(0.35, profileTopAt(minZ + 0.32) - 0.13);
     const hlZ = frontZ - 0.01;
+    const lampGeos: THREE.BufferGeometry[] = [];
     if (body.headlights === 'slim') {
-      addBox(headMat, 0.36, 0.065, 0.08, cfg.width * 0.3, hlY, hlZ);
-      addBox(headMat, 0.36, 0.065, 0.08, -cfg.width * 0.3, hlY, hlZ);
+      lampGeos.push(boxFrame(0.36, 0.065, 0.08, cfg.width * 0.3, hlY, hlZ), boxFrame(0.36, 0.065, 0.08, -cfg.width * 0.3, hlY, hlZ));
     } else if (body.headlights === 'bar') {
-      addBox(headMat, cfg.width * 0.62, 0.06, 0.08, 0, hlY, hlZ);
+      lampGeos.push(boxFrame(cfg.width * 0.62, 0.06, 0.08, 0, hlY, hlZ));
     } else if (body.headlights === 'round') {
-      addCylinder(headMat, 0.11, 0.1, cfg.width * 0.31, hlY, hlZ, 'z');
-      addCylinder(headMat, 0.11, 0.1, -cfg.width * 0.31, hlY, hlZ, 'z');
+      lampGeos.push(cylFrame(0.11, 0.1, cfg.width * 0.31, hlY, hlZ, 'z'), cylFrame(0.11, 0.1, -cfg.width * 0.31, hlY, hlZ, 'z'));
     } else {
       // quad: two round lamps per side
       for (const sx of [-1, 1]) {
-        addCylinder(headMat, 0.085, 0.09, sx * cfg.width * 0.25, hlY, hlZ, 'z');
-        addCylinder(headMat, 0.085, 0.09, sx * cfg.width * 0.39, hlY, hlZ, 'z');
+        lampGeos.push(cylFrame(0.085, 0.09, sx * cfg.width * 0.25, hlY, hlZ, 'z'), cylFrame(0.085, 0.09, sx * cfg.width * 0.39, hlY, hlZ, 'z'));
       }
     }
+    registerPart('lights', headMat, lampGeos, false);
 
     // ---------- Rear end ----------
     const tlY = Math.max(0.4, profileTopAt(maxZ - 0.3) - 0.14);
@@ -446,6 +484,8 @@ export class CarModel {
     }
     // Diffuser
     addBox(carbon, cfg.width * 0.76, 0.13, 0.2, 0, cfg.height * 0.23, rearZ - 0.02);
+    // Rear bumper cover (detachable part)
+    registerPart('rearBumper', paint, [boxFrame(cfg.width * 0.92, 0.2, 0.22, 0, 0.43, rearZ - 0.04)]);
     // Exhaust
     const exY = cfg.height * 0.21;
     if (body.exhaust.side) {
@@ -456,24 +496,39 @@ export class CarModel {
       for (const x of xs) addCylinder(discMat, 0.045, 0.16, x, exY, rearZ + 0.02, 'z');
     }
 
-    // ---------- Wing / spoiler ----------
+    // ---------- Wing / spoiler (detachable part) ----------
     const deckY = body.cabin.rearGlassBase[1];
     if (body.wing === 'lip') {
-      addBox(paint, cfg.width * 0.7, 0.04, 0.16, 0, deckY + 0.04, body.cabin.rearGlassBase[0] + 0.36, 0.1, true);
+      registerPart('spoiler', paint, [boxFrame(cfg.width * 0.7, 0.04, 0.16, 0, deckY + 0.04, body.cabin.rearGlassBase[0] + 0.36, 0.1)]);
     } else if (body.wing === 'wing') {
       const wy = deckY + 0.2;
       const wz = rearZ - 0.3;
-      addBox(carbon, cfg.width * 0.82, 0.035, 0.26, 0, wy, wz, 0.1, true);
-      addBox(carbon, 0.04, 0.2, 0.12, cfg.width * 0.28, wy - 0.1, wz);
-      addBox(carbon, 0.04, 0.2, 0.12, -cfg.width * 0.28, wy - 0.1, wz);
+      registerPart('spoiler', carbon, [
+        boxFrame(cfg.width * 0.82, 0.035, 0.26, 0, wy, wz, 0.1),
+        boxFrame(0.04, 0.2, 0.12, cfg.width * 0.28, wy - 0.1, wz),
+        boxFrame(0.04, 0.2, 0.12, -cfg.width * 0.28, wy - 0.1, wz),
+      ]);
     } else if (body.wing === 'bigWing') {
       const wy = body.cabin.roofRear[1] + 0.1;
       const wz = rearZ - 0.22;
-      addBox(carbon, cfg.width * 0.92, 0.04, 0.36, 0, wy, wz, 0.12, true);
-      addBox(carbon, 0.035, wy - deckY - 0.05, 0.14, cfg.width * 0.3, (wy + deckY) * 0.5, wz);
-      addBox(carbon, 0.035, wy - deckY - 0.05, 0.14, -cfg.width * 0.3, (wy + deckY) * 0.5, wz);
-      addBox(carbon, 0.025, 0.17, 0.42, cfg.width * 0.47, wy, wz);
-      addBox(carbon, 0.025, 0.17, 0.42, -cfg.width * 0.47, wy, wz);
+      registerPart('spoiler', carbon, [
+        boxFrame(cfg.width * 0.92, 0.04, 0.36, 0, wy, wz, 0.12),
+        boxFrame(0.035, wy - deckY - 0.05, 0.14, cfg.width * 0.3, (wy + deckY) * 0.5, wz),
+        boxFrame(0.035, wy - deckY - 0.05, 0.14, -cfg.width * 0.3, (wy + deckY) * 0.5, wz),
+        boxFrame(0.025, 0.17, 0.42, cfg.width * 0.47, wy, wz),
+        boxFrame(0.025, 0.17, 0.42, -cfg.width * 0.47, wy, wz),
+      ]);
+    }
+
+    // ---------- Bonnet overlay (detachable panel; same paint as the shell) ----------
+    {
+      const z0 = minZ + 0.38;
+      const z1 = body.cabin.windshieldBase[0] - 0.07;
+      const y0 = profileTopAt(z0) + 0.02;
+      const y1 = profileTopAt(z1) + 0.02;
+      const len = Math.hypot(z1 - z0, y1 - y0);
+      const rx = -Math.atan2(y1 - y0, z1 - z0);
+      registerPart('bonnet', paint, [boxFrame(cfg.width * 0.76, 0.03, len, 0, (y0 + y1) * 0.5, (z0 + z1) * 0.5, rx)]);
     }
 
     // ---------- Details ----------
@@ -485,10 +540,10 @@ export class CarModel {
     const toRear = cfg.wheelbase * cfg.frontWeight;
     addBox(carbon, 0.04, 0.16, 0.36, cfg.width * 0.5 - 0.01, 0.52, toRear - 0.95);
     addBox(carbon, 0.04, 0.16, 0.36, -(cfg.width * 0.5 - 0.01), 0.52, toRear - 0.95);
-    // Mirrors
+    // Mirrors (separate detachable parts)
     const mirrorX = halfWidthAt(body.cabin.windshieldBase[1]) + 0.06;
-    addBox(accentMat, 0.14, 0.06, 0.1, mirrorX, body.cabin.windshieldBase[1] + 0.04, body.cabin.windshieldBase[0] - 0.16);
-    addBox(accentMat, 0.14, 0.06, 0.1, -mirrorX, body.cabin.windshieldBase[1] + 0.04, body.cabin.windshieldBase[0] - 0.16);
+    registerPart('mirrorR', accentMat, [boxFrame(0.14, 0.06, 0.1, mirrorX, body.cabin.windshieldBase[1] + 0.04, body.cabin.windshieldBase[0] - 0.16)], false);
+    registerPart('mirrorL', accentMat, [boxFrame(0.14, 0.06, 0.1, -mirrorX, body.cabin.windshieldBase[1] + 0.04, body.cabin.windshieldBase[0] - 0.16)], false);
     // Hood scoop (muscle car)
     if (body.scoop) {
       const hoodZ = (minZ + body.cabin.windshieldBase[0]) * 0.5;
@@ -604,7 +659,14 @@ export class CarModel {
     {
       const keepMeshes = new Set<THREE.Mesh>();
       if (this.shellMesh) keepMeshes.add(this.shellMesh);
-      if (this.crackMesh) keepMeshes.add(this.crackMesh);
+      // Glass panes, crack overlays and detachable parts stay separate objects
+      for (const id of GLASS_IDS) {
+        const gm = this.glassMeshes[id];
+        if (gm) keepMeshes.add(gm);
+        const ov = this.crackOverlays[id];
+        if (ov) keepMeshes.add(ov.mesh);
+      }
+      for (const mesh of this.parts.values()) keepMeshes.add(mesh);
       const exclude = new Set<THREE.Object3D>();
       if (this.tachNeedle) exclude.add(this.tachNeedle);
       if (this.speedNeedle) exclude.add(this.speedNeedle);
@@ -739,74 +801,197 @@ export class CarModel {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Show body damage (0..1): dents in the shell at three spots, cracked windscreen from 30 %,
-   * headlights fading out from 65 %. Cheap to call every frame (only reacts to changes > 0.8 %).
+   * Legacy whole-car call: broken headlights from 65 % overall damage. Body dents, glass and
+   * detached parts are driven by `applyHit` (panel-aware).
    */
   setDamage(damage: number): void {
     const d = Math.max(0, Math.min(1, damage));
     if (Math.abs(d - this.damageApplied) < 0.008) return;
     this.damageApplied = d;
-
-    // ---- Shell dents (vertices pulled inward around a few corner / door spots) ----
-    if (this.shellMesh && this.shellOrig) {
-      const cfg = this.cfg;
-      const cog = cfg.cogHeight;
-      const pos = this.shellMesh.geometry.attributes.position as THREE.BufferAttribute;
-      const arr = pos.array as Float32Array;
-      arr.set(this.shellOrig);
-      if (d > 0.1) {
-        let minZ = Infinity;
-        let maxZ = -Infinity;
-        for (const [z] of cfg.body.profile) {
-          if (z < minZ) minZ = z;
-          if (z > maxZ) maxZ = z;
-        }
-        const hw = cfg.width * 0.5 - 0.07;
-        const amount = Math.min(1, (d - 0.1) / 0.75);
-        // [cx, cy, cz, radius, dirX, dirY, dirZ] in body-local space (y relative to CoG)
-        const dents: Array<[number, number, number, number, number, number, number]> = [
-          [-hw, cfg.height * 0.42 - cog, minZ + 0.45, 0.6, 0.85, -0.35, 0.1],
-          [hw, cfg.height * 0.5 - cog, maxZ - 0.4, 0.55, -0.9, -0.25, -0.1],
-          [hw, cfg.height * 0.6 - cog, (minZ + maxZ) * 0.42, 0.5, -0.95, -0.2, 0],
-        ];
-        for (let i = 0; i < arr.length; i += 3) {
-          const x = arr[i];
-          const y = arr[i + 1];
-          const z = arr[i + 2];
-          let dx = 0;
-          let dy = 0;
-          let dz = 0;
-          for (const [cx, cy, cz, r, vx, vy, vz] of dents) {
-            const q = ((x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz)) / (r * r);
-            if (q < 1) {
-              const w = (1 - q) * (1 - q) * amount * 0.085;
-              dx += vx * w;
-              dy += vy * w;
-              dz += vz * w;
-            }
-          }
-          arr[i] = x + dx;
-          arr[i + 1] = y + dy;
-          arr[i + 2] = z + dz;
-        }
-      }
-      pos.needsUpdate = true;
-      this.shellMesh.geometry.computeVertexNormals();
-    }
-
-    // ---- Cracked windscreen ----
-    if (this.crackMat && this.crackMesh) {
-      const k = Math.max(0, Math.min(1, (d - 0.3) / 0.55));
-      this.crackMesh.visible = k > 0.01;
-      this.crackMat.opacity = k * 0.9;
-    }
-
-    // ---- Broken headlights ----
     if (this.headMat) {
       const k = Math.max(0, Math.min(1, (d - 0.65) / 0.3));
       this.headMat.emissiveIntensity = 1.5 * (1 - k * 0.92);
       if (k > 0.5) this.headMat.color.setHex(0x35352f);
     }
+  }
+
+  /**
+   * Panel-aware hit: dent the shell around the contact point (permanent, adds up), grow the
+   * glass cracks / break the glass, and return the parts that came off (cloned geometry and
+   * material for the debris physics system).
+   */
+  applyHit(hit: HitInfo, res: HitResult, condition: VehicleCondition): DetachedPartSpec[] {
+    this.deformShell(hit);
+    this.updateGlass(condition);
+    return this.detachParts(res.detached);
+  }
+
+  /** Tessellate the shell once, on the first hit, so a local dent has vertices to move. */
+  private ensureDeformableShell(): void {
+    if (this.shellTessellated || !this.shellMesh) return;
+    this.shellTessellated = true;
+    const geo = this.shellMesh.geometry;
+    let arr: Float32Array;
+    if (geo.index) {
+      const flat = geo.toNonIndexed();
+      arr = (flat.attributes.position.array as Float32Array).slice();
+      this.shellMesh.geometry = flat;
+    } else {
+      arr = (geo.attributes.position.array as Float32Array).slice();
+    }
+    // Split long triangles at their edge midpoints (two passes): vertices stay on the surface
+    for (let pass = 0; pass < 2; pass++) {
+      const tris = Math.floor(arr.length / 9);
+      const out = new Float32Array(tris * 36);
+      let n = 0;
+      let splits = 0;
+      for (let t = 0; t < tris; t++) {
+        const o = t * 9;
+        const ax = arr[o], ay = arr[o + 1], az = arr[o + 2];
+        const bx = arr[o + 3], by = arr[o + 4], bz = arr[o + 5];
+        const cx = arr[o + 6], cy = arr[o + 7], cz = arr[o + 8];
+        const ab = Math.hypot(ax - bx, ay - by, az - bz);
+        const bc = Math.hypot(bx - cx, by - cy, bz - cz);
+        const ca = Math.hypot(cx - ax, cy - ay, cz - az);
+        if (Math.max(ab, bc, ca) > 0.24 && n + 36 <= out.length) {
+          splits++;
+          const mab = [(ax + bx) / 2, (ay + by) / 2, (az + bz) / 2];
+          const mbc = [(bx + cx) / 2, (by + cy) / 2, (bz + cz) / 2];
+          const mca = [(cx + ax) / 2, (cy + ay) / 2, (cz + az) / 2];
+          const A = [ax, ay, az], B = [bx, by, bz], C = [cx, cy, cz];
+          const push = (p: number[], q: number[], r: number[]): void => {
+            out[n++] = p[0]; out[n++] = p[1]; out[n++] = p[2];
+            out[n++] = q[0]; out[n++] = q[1]; out[n++] = q[2];
+            out[n++] = r[0]; out[n++] = r[1]; out[n++] = r[2];
+          };
+          push(A, mab, mca);
+          push(mab, B, mbc);
+          push(mca, mbc, C);
+          push(mab, mbc, mca);
+        } else {
+          out[n++] = ax; out[n++] = ay; out[n++] = az;
+          out[n++] = bx; out[n++] = by; out[n++] = bz;
+          out[n++] = cx; out[n++] = cy; out[n++] = cz;
+        }
+      }
+      arr = out.slice(0, n);
+      if (splits === 0) break;
+    }
+    const ng = new THREE.BufferGeometry();
+    ng.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    ng.computeVertexNormals();
+    ng.computeBoundingSphere();
+    ng.computeBoundingBox();
+    this.shellMesh.geometry = ng;
+    this.disposables.push(ng);
+    this.shellBase = arr.slice();
+  }
+
+  /** Push shell vertices near the hit point along the impact direction (permanent, capped). */
+  private deformShell(hit: HitInfo): void {
+    if (!this.shellMesh) return;
+    const s = Math.max(0, Math.min(1, hit.strength));
+    const k = Math.max(0, s - 0.04);
+    if (k <= 0) return;
+    this.ensureDeformableShell();
+    const pos = this.shellMesh.geometry.attributes.position as THREE.BufferAttribute;
+    const arr = pos.array as Float32Array;
+    const base = this.shellBase;
+    if (!base || base.length !== arr.length) return;
+    const r = 0.34 + 0.5 * s;
+    const invR2 = 1 / (r * r);
+    const amount = Math.min(0.15, 0.03 + k * 0.17);
+    const hx = hit.local[0];
+    const hy = hit.local[1];
+    const hz = hit.local[2];
+    const dx = hit.dir[0];
+    const dy = hit.dir[1];
+    const dz = hit.dir[2];
+    const maxDisp = 0.17;
+    for (let i = 0; i < arr.length; i += 3) {
+      const px = arr[i];
+      const py = arr[i + 1];
+      const pz = arr[i + 2];
+      const q = ((px - hx) * (px - hx) + (py - hy) * (py - hy) + (pz - hz) * (pz - hz)) * invR2;
+      if (q >= 1) continue;
+      const fall = (1 - q) * (1 - q);
+      let move = fall * amount;
+      // Cap the total displacement from the original surface so panels never turn inside out
+      const cur = (px - base[i]) * dx + (py - base[i + 1]) * dy + (pz - base[i + 2]) * dz;
+      if (cur + move > maxDisp) move = Math.max(0, maxDisp - cur);
+      if (move <= 0) continue;
+      arr[i] = px + dx * move;
+      arr[i + 1] = py + dy * move;
+      arr[i + 2] = pz + dz * move;
+    }
+    pos.needsUpdate = true;
+    this.shellMesh.geometry.computeVertexNormals();
+    this.shellMesh.geometry.computeBoundingSphere();
+  }
+
+  /** Progressive glass cracks (redrawn canvas at growing levels) and broken panes. */
+  private updateGlass(condition: VehicleCondition): void {
+    for (const id of GLASS_IDS) {
+      if (condition.glassBroken[id] && !this.glassBrokenApplied[id]) {
+        this.glassBrokenApplied[id] = true;
+        const gm = this.glassMeshes[id];
+        if (gm) gm.visible = false;
+        const ov = this.crackOverlays[id];
+        if (ov) ov.mesh.visible = false;
+      }
+    }
+    for (const id of GLASS_IDS) {
+      if (condition.glassBroken[id]) continue;
+      const ov = this.crackOverlays[id];
+      if (!ov) continue;
+      const lv = condition.glass[id];
+      if (lv < 0.02) continue;
+      if (ov.level === 0 || lv - ov.level > 0.06) {
+        ov.level = lv;
+        if (!ov.canvas) {
+          ov.canvas = document.createElement('canvas');
+          ov.canvas.width = 256;
+          ov.canvas.height = 256;
+          ov.tex = new THREE.CanvasTexture(ov.canvas);
+          ov.tex.colorSpace = THREE.SRGBColorSpace;
+          ov.mat.map = ov.tex;
+          ov.mat.needsUpdate = true;
+        }
+        const ctx = ov.canvas.getContext('2d');
+        if (ctx) drawCrackCanvas(ctx, lv, GLASS_SEED[id]);
+        if (ov.tex) ov.tex.needsUpdate = true;
+        ov.mesh.visible = true;
+        ov.mat.opacity = Math.min(0.92, 0.32 + lv * 0.6);
+      }
+    }
+  }
+
+  /** Hide the detached part on the car and hand a copy to the debris physics system. */
+  private detachParts(ids: PartId[]): DetachedPartSpec[] {
+    const out: DetachedPartSpec[] = [];
+    for (const id of ids) {
+      if (this.partDetachedApplied.has(id)) continue;
+      const mesh = this.parts.get(id);
+      if (!mesh) continue;
+      this.partDetachedApplied.add(id);
+      mesh.visible = false;
+      out.push({
+        id,
+        geometry: (mesh.geometry as THREE.BufferGeometry).clone(),
+        material: (mesh.material as THREE.Material).clone(),
+      });
+    }
+    return out;
+  }
+
+  /** True when a detachable part is still on the car (tests / telemetry). */
+  hasPart(id: PartId): boolean {
+    return !this.partDetachedApplied.has(id);
+  }
+
+  /** True when a glass pane is still on the car (tests / telemetry). */
+  glassIntact(id: GlassId): boolean {
+    return !this.glassBrokenApplied[id];
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -956,10 +1141,21 @@ export class CarModel {
     }
     this.headMat = null;
     this.shellMesh = null;
-    this.shellOrig = null;
-    this.crackMesh = null;
-    this.crackMat = null;
+    this.shellBase = null;
+    this.shellTessellated = false;
     this.damageApplied = -1;
+    this.parts.clear();
+    (this.glassMeshes as Record<string, THREE.Mesh | undefined>) = {};
+    for (const id of GLASS_IDS) {
+      const ov = this.crackOverlays[id];
+      if (ov) {
+        ov.tex?.dispose();
+        ov.mat.dispose();
+      }
+      delete this.crackOverlays[id];
+      this.glassBrokenApplied[id] = false;
+    }
+    this.partDetachedApplied.clear();
     this.tachNeedle = undefined;
     this.speedNeedle = undefined;
     this.steeringWheel = undefined;

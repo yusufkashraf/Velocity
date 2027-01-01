@@ -1082,6 +1082,54 @@ kbd {
   background: rgba(216, 255, 60, 0.1);
 }
 
+/* ---------- Damage report (Phase 13) ---------- */
+.damage-report {
+  position: absolute;
+  right: 246px;
+  top: 70px;
+  width: 196px;
+  padding: 8px 10px 7px;
+  border-radius: 10px;
+  background: rgba(10, 14, 20, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(242, 245, 248, 0.82);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+.damage-report .dmg-head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  color: rgba(242, 245, 248, 0.62);
+}
+.damage-report .dmg-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 1px 0;
+}
+.damage-report .dmg-row span {
+  color: rgba(242, 245, 248, 0.52);
+}
+.damage-report .dmg-row b {
+  color: #ffd166;
+  font-weight: 800;
+  text-align: right;
+}
+.damage-report .dmg-row.bad b {
+  color: #ff6b5e;
+}
+
+@media (max-width: 1050px) {
+  .damage-report {
+    right: 24px;
+    top: 96px;
+  }
+}
+
 /* ---------- HUD conditions (weather / clock) ---------- */
 .hud-conditions {
   position: absolute;

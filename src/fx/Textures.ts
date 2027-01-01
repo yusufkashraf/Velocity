@@ -142,12 +142,12 @@ export function makeTerrainDetailTexture(seed = 21): THREE.CanvasTexture {
   return tex;
 }
 
-/** Cracked-glass overlay for the windscreen (transparent background, pale crack lines). */
-export function makeCrackTexture(seed = 11): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d')!;
+/**
+ * Draw a cracked-glass pattern on a 2D canvas. `level` (0..1) grows the crack: the rays get
+ * longer, more branches appear and the impact star gets bigger. `seed` makes it repeatable.
+ */
+export function drawCrackCanvas(ctx: CanvasRenderingContext2D, level: number, seed = 11): void {
+  const lv = Math.max(0.05, Math.min(1, level));
   const rng = rng32(seed);
   ctx.clearRect(0, 0, 256, 256);
   const cx = 108 + rng() * 30;
@@ -179,15 +179,28 @@ export function makeCrackTexture(seed = 11): THREE.CanvasTexture {
     }
     ctx.stroke();
   };
-  for (let i = 0; i < 11; i++) {
-    const ang = (i / 11) * Math.PI * 2 + rng() * 0.5;
-    ray(cx, cy, ang, 50 + rng() * 120, 1.6 + rng() * 1.3, 2);
+  // More rays and longer cracks as the damage level grows; each ray is cut to the current radius
+  const rays = 5 + Math.floor(lv * 9);
+  const maxReach = 26 + lv * 165;
+  for (let i = 0; i < rays; i++) {
+    const ang = (i / rays) * Math.PI * 2 + rng() * 0.5;
+    const len = Math.min(maxReach, 34 + rng() * 140 * lv + lv * 20);
+    ray(cx, cy, ang, len, 1.3 + rng() * 1.2 + lv * 0.5, lv > 0.55 ? 2 : 1);
   }
-  // Impact point: small bright star
+  // Impact point: small bright star that grows with the crack
   ctx.fillStyle = 'rgba(240,246,252,0.85)';
   ctx.beginPath();
-  ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 1.8 + lv * 3.2, 0, Math.PI * 2);
   ctx.fill();
+}
+
+/** Cracked-glass overlay texture (transparent background, pale crack lines) at a given level. */
+export function makeCrackTexture(seed = 11, level = 1): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  drawCrackCanvas(ctx, level, seed);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
