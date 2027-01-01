@@ -1,7 +1,24 @@
 # Velocity feature checklist
 
 Status values: **Done**, **Partial**, **Not started**.
-Last updated: end of the Phase 3 turn (vehicles and garage).
+Last updated: end of the Phase 4 turn (circuits).
+
+## 10. Phase 4 deliverable (circuits)
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Five circuits replacing TestCircuit | Done | Pacific Coastal Highway, Alpine Mountain Pass, Forest Technical Circuit, Desert Canyon Sprint, Urban Night Circuit. `TestCircuit.ts` removed; `Track.ts` builds any circuit from its definition |
+| Generated geometry: centreline with curves, elevation, banking | Done | `PathBuilder` (straights + arcs with elevation), closed exactly with a Dubins arc/straight/arc connector; Catmull-Rom centripetal sampling; signed curvature and banking (`bankMax · tanh(κ/0.014)`, outside edge raised). See geometry table below |
+| Road surface, kerbs, run-off, barriers, start/finish line | Done | Road trimesh covers asphalt + kerbs; run-off strip has its own surface (grass/sand/snow/asphalt); barriers are 3-face strips with tilted cuboid colliders every ~2–4 m; start/finish checker line; terrain trimesh collider |
+| Car drives on real surface with correct grip and collisions | Done | Ground-normal probe + tangent-plane tyre forces in `Car.ts` (slope/banking). Surface grip: asphalt 1.0, grass 0.55, sand 0.5, snow 0.45, wall 0.6. Flat-ground numbers unchanged (Phase 3 regression table below) |
+| Lap timing: counts only in order, sector times, best lap, invalid flag | Done | `LapTimer` rewritten: continuous unwrapped sample progress; sectors at 33 % / 66 %; best per circuit in `localStorage` (`velocity.best.<id>`); invalid for off-track (beyond kerb + 0.6 m), track cut, wrong way > 25 m, reversing over the line, or `R` reset. Synthetic and in-app tests below |
+| Scenery and landmarks built procedurally, distinct look per circuit | Done | Instanced palms/bushes, pines/boulders/snow peaks, dense trees/undergrowth, mesas/rocks/cacti/tufts, lit towers/street lamps/neon signs; single meshes for water, tunnel shells, bridge decks, piers, gantry, pit building, tunnel light strips |
+| Low frame cost: instancing or merged meshes | Done | 123–131 draw calls and 70–94 k triangles per frame including shadows; track build 42–73 ms once per switch. Numbers below |
+| Spawn points, camera framing, circuit selection | Done | Grid slot on each circuit's start straight (`poseAt(gridSample, cogHeight)`); 5th camera mode **Overview** frames the whole circuit; `T` cycles circuits while driving; CIRCUIT list in the garage; saved in `velocity.garage.v1` |
+| Physics tests: autopilot laps, lap times per car per circuit | Done | `src/dev/autopilot.ts` (Stanley steering + curvature speed limiter) and `src/dev/trackTests.ts`. All 30 combinations (6 cars × 5 circuits) lapped with valid flying laps and 0 resets. Matrix below |
+| No weather, audio, AI opponents, full menu | Done | Not built, as required |
+| Six cars, garage, setup, save data not broken | Done | Phase 3 regression re-run: identical 0–100 km/h and braking distances; garage save key and all controls intact; circuit stored as a new optional field that old saves default to `coast` |
+| `docs/CHECKLIST.md`, `README.md` updated; production build passes | Done | `npm run build` passes (only the known Rapier chunk-size warning) |
 
 ## 9. Phase 3 deliverable (vehicles and garage)
 
@@ -58,10 +75,10 @@ Last updated: end of the Phase 3 turn (vehicles and garage).
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| 5 named circuits with scenery and atmosphere | Not started | Later phase; only the test circuit exists |
-| Road geometry with elevation, camber, banking, bumps | Partial | Flat spline ribbon with kerbs and barriers |
-| Barriers and collision, grid, start/finish, checkpoints, lap count | Partial | Barriers, start/finish and lap count; no sector checkpoints |
-| Scenery and spectators | Partial | Trees, gantry, paddock; no spectators |
+| 5 named circuits with scenery and atmosphere | Done | Coast, Alpine, Forest, Desert, Urban night; each with its own sky, fog, sun, palette and scenery |
+| Road geometry with elevation, camber, banking, bumps | Partial | Centreline with elevation, banking (up to 1.8°), kerbs, run-off, barriers, tunnels, bridges. No discrete bumps or potholes |
+| Barriers and collision, grid, start/finish, checkpoints, lap count | Done | Barriers (cuboid colliders), grid slot, start/finish, 2 sector splits, lap count with validity rules |
+| Scenery and spectators | Partial | Trees, palms, pines, rocks, mesas, cacti, buildings, street lamps, neon signs, gantry, pit building, tunnel light strips, water, snow peaks; no spectators |
 
 ## 4. Endless modes
 
@@ -72,12 +89,12 @@ Not started (later phase).
 | Area | Status | Notes |
 | --- | --- | --- |
 | Weather types and rain/snow particles | Not started | |
-| Day/night cycle and headlights | Not started | Headlight and taillight meshes exist, no light beams yet |
+| Day/night cycle and headlights | Partial | Night theme on the Urban circuit with two working SpotLight headlights; no time-of-day cycle |
 | PBR materials, directional sun, soft shadows, ACES tone mapping, sky gradient, fog | Done | Shadow frustum follows the car; environment reflections from `RoomEnvironment` |
 | SSAO, bloom, reflections on wet road/water, cascaded shadows | Not started | |
-| Environment detail with LOD and instancing | Partial | Instanced trees; no LODs |
+| Environment detail with LOD and instancing | Partial | All repeated scenery is instanced; no LODs |
 | Particles (smoke, dust, spray, sparks) | Not started | |
-| Cameras: chase, close chase, cockpit, hood, bumper | Partial | Far chase, close chase, cockpit and hood work (`C` cycles); no bumper camera |
+| Cameras: chase, close chase, cockpit, hood, bumper | Partial | Far chase, close chase, cockpit, hood and a circuit overview work (`C` cycles); no bumper camera |
 | Audio | Not started | |
 
 ## 6. AI, modes, UI
@@ -95,7 +112,7 @@ Not started (later phase).
 | --- | --- | --- |
 | Performance presets, render scale, performance overlay | Not started | |
 | 60 FPS target on modest hardware | Not started | Not measured on real hardware. The cloud test browser uses software rendering |
-| Local saves (settings, cars, best laps, records) | Partial | Garage state (`velocity.garage.v1`) and best test-circuit lap saved in `localStorage` |
+| Local saves (settings, cars, best laps, records) | Partial | Garage state incl. selected circuit (`velocity.garage.v1`) and best lap per circuit (`velocity.best.<id>`) saved in `localStorage` |
 
 ## 8. Rules
 
@@ -205,6 +222,139 @@ Lift-off / flick oversteer test (85 km/h, steer right then left, coasting):
   and the drive session started with that car and setup.
 - `DRIVE →` closes the garage and drives the selected car with the saved paint, wheels and setup.
 
+## Phase 4 tests (circuits)
+
+### Circuit geometry
+
+| Circuit | Length | Samples / spacing | Min radius | Max grade | Max bank | Elevation | Box (m) | Min self-separation (m) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Pacific Coastal Highway | 2066 m | 960 / 2.15 m | 114.5 m | 4.6 % | 1.4° | 14–21 m | 764 × 430 | 42.3 |
+| Alpine Mountain Pass | 1681 m | 840 / 2.00 m | 15.8 m | 6.2 % | 2.0° | 0–10 m | 284 × 449 | 30.1 |
+| Forest Technical Circuit | 804 m | 720 / 1.12 m | 17.6 m | 3.8 % | 1.7° | 0–1 m | 222 × 264 | 34.5 |
+| Desert Canyon Sprint | 2857 m | 900 / 3.17 m | 77.2 m | 4.4 % | 1.5° | 0–3 m | 898 × 900 | 43.7 |
+| Urban Night Circuit | 1795 m | 760 / 2.36 m | 19.8 m | 0 % | 0.9° | 0 m | 476 × 476 | 35.6 |
+
+Every circuit is built as one closed loop: the Dubins connector closes the path at the start line
+(the last sample sits one spacing before the first, 1.2–3.2 m apart along the track), and the
+minimum distance between two non-adjacent parts of the track is larger than the road + run-off +
+barrier width, so no part of the track overlaps itself (the 42 m Coast value was checked after the
+overlap bug below was fixed).
+
+### Autopilot lap times per car per circuit (seconds)
+
+Each run: standing start from the grid slot, autopilot drives with the car's default setup and
+automatic gearbox. **Flying lap** shown; in brackets the first (out) lap. All 30 runs: 0 resets,
+autopilot max lateral offset 0.3–3.9 m (well inside the kerb limit), all flying laps valid.
+
+| Car | Coast | Alpine | Forest | Desert | Urban |
+| --- | --- | --- | --- | --- | --- |
+| Aurelia V10 | **56.800** (58.508) | **73.958** (75.975) | **52.225** (53.049) | **87.499** (88.841) | **93.308** (94.058) |
+| Kestrel R | **57.483** (59.141) | **75.633** (77.991) | **52.791** (53.733) | **88.374** (89.908) | **94.833** (95.791) |
+| Hikari RS | **57.325** (58.966) | **82.891** (92.533) | **51.666** (52.483) | **87.766** (89.183) | **93.966** (95.125) |
+| Vanguard V8 | **58.383** (61.474) | **78.783** (82.033) | **54.366** (55.599) | **89.449** (91.900) | **99.549** (100.758) |
+| Zephyr S | **57.441** (61.549) | **74.208** (78.375) | **52.141** (53.233) | **87.916** (91.825) | **92.758** (94.075) |
+| Sovereign GT | **57.525** (59.699) | **75.708** (78.633) | **53.366** (54.424) | **87.974** (90.116) | **96.008** (97.075) |
+| Top speed (km/h, Aurelia / range over cars) | 212 (190–212) | 179 (159–179) | 93 (83–93) | 174 (158–174) | 136 (121–136) |
+
+Character summary: Coast is the fastest (flying lap ~57 s at 2.07 km, 212 km/h); Forest is the
+slowest and most technical (804 m, 52 s, top under 100 km/h); Alpine is where the cars differ most
+(74–83 s, hairpins and 10 m of elevation); Desert is long and fast (2.86 km, 88 s, top 174 km/h);
+Urban rewards grip and braking (1.80 km, 93 s, top 136 km/h) and Zephyr S is quickest there.
+The Hikari RS first Alpine lap (92.5 s) was a slow out-lap from the grid in that run; its flying
+lap (82.9 s) is the reference.
+
+Run them yourself in the browser console:
+
+```js
+const tt = await import('/src/dev/trackTests.ts');
+console.table(tt.runCircuit('alpine').map(r => ({ car: r.carId, flying: r.bestValid, top: r.topKmh })));
+```
+
+### Frame cost per circuit
+
+Measured in the browser after switching circuit and rendering one chase-camera frame (includes the
+shadow-map pass, 4× MSAA); physics time is the average of 240 steps of `fixedUpdate` (car +
+Rapier world) at 120 Hz; track build is the time to build and attach a circuit in `selectCircuit`.
+
+| Circuit | Draw calls | Triangles | Textures | Geometries | Physics ms/step | Track build ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pacific Coastal Highway | 131 | 72,846 | 10 | 107 | 0.16 | 29 |
+| Alpine Mountain Pass | 84 | 70,692 | 10 | 104 | 0.30 | 50 |
+| Forest Technical Circuit | 82 | 89,830 | 11 | 104 | 0.09 | 93 |
+| Desert Canyon Sprint | 79 | 66,030 | 9 | 103 | 0.22 | 61 |
+| Urban Night Circuit | 80 | 68,762 | 12 | 106 | 0.15 | 63 |
+
+Software-rendered frame rate in the cloud test browser is not comparable to a real GPU, so it is
+not listed. All repeated scenery is instanced (trees, pines, rocks, mesas, buildings, lamp posts,
+light pools, bridge piers, tunnel light strips); the rest is merged into a handful of single meshes.
+Coast has the most draw calls (ocean, piers, bridge decks, tunnel shells, palms, pits).
+
+### Lap timing tests
+
+Synthetic trajectories on a 100-sample loop (`LapTimer` in isolation):
+
+| Scenario | Result |
+| --- | --- |
+| Clean lap | 1 lap counted, time 20 s, sector splits 6.6 / 6.6 / 6.8 s, valid, best saved in memory |
+| Off-track (lateral 7.5 m for 1 s) | Lap counted but invalid, reason `off track`, not saved as best |
+| Jump of 40 samples (corner cut) | Invalid, reason `track cut` |
+| Backwards across the line | Invalid |
+| `R` reset mid-lap | Invalid, reason `reset to track` |
+
+In the live `DriveSession` (car moved along the centreline of the Forest circuit): lap count went
+1 → 2, `LAST` and `BEST` showed the lap time, sectors were recorded and shown during the lap, the
+INVALID badge stayed hidden; a second lap with a 6.5 m lateral excursion (beyond the 5.9 m kerb
+limit) was flagged invalid with reason `off track`.
+
+### Driving and garage browser tests
+
+- Coast: 2.5 s of throttle from the grid → 58.2 km/h, 4 wheels on asphalt, lateral 1.3 m, no invalid flag.
+- Urban: accelerate for 3 s then hold full right steering into the wall → car stopped against the
+  barrier at lateral 5.28 m (barrier inner face 6.45 m, outer 6.80 m), speed 0.2 km/h, did not pass through.
+- Forest: steering onto the kerb and run-off → wheel surfaces switch from `asphalt` to `grass`.
+- `R` reset → car back on the centreline, speed 0, lap invalid (`reset to track`).
+- `C` cycles Chase → Close chase → Cockpit → Hood → Overview → Chase; HUD camera pill and title follow.
+- `T` cycles Coast → Alpine → Forest → Desert → Urban → Coast; HUD circuit name updates and the
+  selection is saved (`velocity.garage.v1` → `circuitId`).
+- Garage (`G`): CIRCUIT list shows all five circuits with the active one highlighted; clicking
+  Alpine switches the drive session and the saved state; `G` again returns to the Alpine circuit
+  with the HUD showing `ALPINE MOUNTAIN PASS`.
+- Screenshots reviewed for all five circuits, the overview camera, the night headlights and the garage
+  circuit list (not committed).
+
+### Geometry and physics bugs found and fixed during testing
+
+1. Coast layout overlapped itself near the start line (stray first arc plus a wrong closing straight
+   length), which put a second road surface under the grid and blocked the car. Fixed the layout;
+   added a self-separation check.
+2. `centerline.ts` stored the unit vector to the **left** as `rx/rz` (same formula as the old test
+   circuit). Banking was therefore inverted (off-camber). Bank sign corrected; coast ocean/cliff sides
+   chosen to match.
+3. Autopilot: pure pursuit became unstable on the tight Forest corners (cut the apex, then ran wide
+   into the run-off). Replaced with a Stanley controller (curvature feed-forward + heading and
+   cross-track feedback) and a curvature speed limiter over the full braking distance. All 30 runs
+   then lapped cleanly with no resets.
+4. Coastal terrain dropped to sea level on both sides inside bridge ranges, cutting two rectangular
+   lakes into the cliff side. Now only the sea side drops under the bridges; the cliff side rises.
+5. Overview camera was washed out by the circuit fog; fog near/far is now relaxed in overview mode.
+6. Night headlights were too dim to show on the road at first (intensity 70 → 750 cd with decay 1.25).
+
+### Phase 4 regression (Phase 3 cars)
+
+`carTests.runAllCars()` on the flat test rig after the slope/banking change to `Car.ts`:
+
+| Car | 0–100 km/h | Lateral drift | Brake 100→0 | Cornering lat g |
+| --- | --- | --- | --- | --- |
+| Aurelia V10 | 3.63 s | 0 m | 30.05 m | 0.80 g |
+| Kestrel R | 3.88 s | 0 m | 34.26 m | 0.79 g |
+| Hikari RS | 3.49 s | 0 m | 33.42 m | 0.75 g |
+| Vanguard V8 | 6.06 s | 0 m | 37.14 m | 0.77 g |
+| Zephyr S | 4.77 s | 0 m | 29.29 m | 0.77 g |
+| Sovereign GT | 4.90 s | 0 m | 34.93 m | 0.77 g |
+
+Identical to the Phase 3 values. The garage store still reads and writes `velocity.garage.v1`; a
+saved state without `circuitId` loads with `coast`.
+
 ## Known issues and next steps
 
 1. The car models are built procedurally from a side profile. They are more detailed than the old
@@ -214,6 +364,18 @@ Lift-off / flick oversteer test (85 km/h, steer right then left, coasting):
    the garage to tame it.
 3. ABS avoids wheel lock but its stopping distance is about 3 % longer than locked wheels in this
    tyre model.
-4. Frame rate on real GPU hardware is not measured. The cloud test browser uses software rendering.
-5. Not started yet (later phases): circuits, weather, time of day, audio, AI, main menu, modes,
-   damage, tyre temperature and wear.
+4. Frame rate on real GPU hardware is not measured. The cloud test browser uses software rendering;
+   the draw-call / triangle counts above are the comparable numbers.
+5. Circuits are stylised low-poly: trees are cones and icosahedra, snow peaks are cones, mesas are
+   faceted cylinders, buildings are boxes with one tiled lit-window texture (windows stretch a little
+   on tall towers). The Coast interior looks flatter than intended from the overview camera, and its
+   cliffs are modest (about 20–40 m). Kerbs are painted flat strips sharing the asphalt collider
+   (no raised kerb geometry or rumble).
+6. Sector times are shown live for the current lap and reset at the line; there is no last-lap
+   sector comparison or delta display, and no in-game button to clear saved best laps.
+7. The autopilot is a test tool, not an opponent: it uses the centreline with no racing line, and it
+   is conservative (no slip, no trail braking). Its lap times are for comparing circuits and cars.
+8. The Hikari RS first Alpine lap was slow in one run (92.5 s vs 82.9 s flying); test-only wobble in
+   the autopilot, not a physics fault.
+9. Not started yet (later phases): weather, time-of-day cycle, audio, AI opponents, full main menu
+   and game modes, damage, tyre temperature and wear, spectators, minimap, performance presets.

@@ -80,8 +80,10 @@ export interface WheelState {
   /** Rolling resistance force opposing travel (N) */
   rollRes: number;
   wfX: number;
+  wfY: number;
   wfZ: number;
   wrX: number;
+  wrY: number;
   wrZ: number;
 }
 
@@ -107,6 +109,7 @@ const _imp = new Vector3();
 const _qYaw = new Quaternion();
 const _qSpin = new Quaternion();
 const _ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
+const _probeRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
 
 export class Car {
   readonly cfg: CarConfig;
@@ -149,6 +152,7 @@ export class Car {
   private readonly _angvel = new Vector3();
   private readonly _fwd = new Vector3();
   private readonly _right = new Vector3();
+  private readonly _groundN = new Vector3(0, 1, 0);
 
   private prevSnap: CarSnapshot;
   private curSnap: CarSnapshot;
@@ -194,8 +198,10 @@ export class Car {
       fyRaw: 0,
       rollRes: 0,
       wfX: 0,
+      wfY: 0,
       wfZ: 0,
       wrX: 0,
+      wrY: 0,
       wrZ: 0,
     });
 
@@ -270,6 +276,7 @@ export class Car {
     this.steerAngle = 0;
     this.speed = 0;
     this.speedAbs = 0;
+    this._groundN.set(0, 1, 0);
     this.absActive = false;
     this.tcActive = false;
     this.drivetrain.reset(this.cfg);
@@ -354,12 +361,29 @@ export class Car {
     this._linvel.set(lv.x, lv.y, lv.z);
     this._angvel.set(av.x, av.y, av.z);
 
-    // Body axes projected to the ground plane (the test circuit is flat).
+    // Ground plane under the car: probe the ground normal so slopes and banking work.
+    const groundN = this._groundN;
+    _probeRay.origin.x = t.x;
+    _probeRay.origin.y = t.y;
+    _probeRay.origin.z = t.z;
+    const probe = world.castRayAndGetNormal(_probeRay, 6, true, undefined, undefined, undefined, body);
+    if (probe) {
+      const n = probe.normal;
+      const ny = n.y >= 0 ? n.y : -n.y;
+      const targetX = n.y >= 0 ? n.x : -n.x;
+      const targetZ = n.y >= 0 ? n.z : -n.z;
+      groundN.x += (targetX - groundN.x) * 0.35;
+      groundN.y += (ny - groundN.y) * 0.35;
+      groundN.z += (targetZ - groundN.z) * 0.35;
+      groundN.normalize();
+    }
+
+    // Body axes projected onto the ground plane (tangent plane of the ground normal).
     const fwd = this._fwd.set(0, 0, -1).applyQuaternion(this._quat);
-    fwd.y = 0;
+    fwd.addScaledVector(groundN, -fwd.dot(groundN));
+    if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1);
     fwd.normalize();
-    const right = this._right.set(1, 0, 0).applyQuaternion(this._quat);
-    right.y = 0;
+    const right = this._right.crossVectors(fwd, groundN);
     right.normalize();
 
     const speedFwd = this._linvel.dot(fwd);
@@ -471,15 +495,17 @@ export class Car {
       const sd = Math.sin(delta);
       // Wheel frame on the ground plane
       w.wfX = fwd.x * cd + right.x * sd;
+      w.wfY = fwd.y * cd + right.y * sd;
       w.wfZ = fwd.z * cd + right.z * sd;
       w.wrX = right.x * cd - fwd.x * sd;
+      w.wrY = right.y * cd - fwd.y * sd;
       w.wrZ = right.z * cd - fwd.z * sd;
 
       // Contact patch velocity: v + ω × r
       _rel.subVectors(w.contactPoint, this._pos);
       _v.crossVectors(this._angvel, _rel).add(this._linvel);
-      w.vLong = _v.x * w.wfX + _v.z * w.wfZ;
-      w.vLat = _v.x * w.wrX + _v.z * w.wrZ;
+      w.vLong = _v.x * w.wfX + _v.y * w.wfY + _v.z * w.wfZ;
+      w.vLat = _v.x * w.wrX + _v.y * w.wrY + _v.z * w.wrZ;
       w.denom = Math.max(Math.abs(w.vLong), 2.0);
 
       // Slip ratio κ = (ω·r - v) / |v| ; slip angle α = atan2(v_lat, |v_long|)
@@ -623,7 +649,7 @@ export class Car {
       if (w.contact && w.fz > 0) {
         // Final tyre force at the solved wheel speed
         w.fx = this.tyreFx(w, omega);
-        _imp.set(w.wfX * w.fx + w.wrX * w.fy, 0, w.wfZ * w.fx + w.wrZ * w.fy).multiplyScalar(dt);
+        _imp.set(w.wfX * w.fx + w.wrX * w.fy, w.wfY * w.fx + w.wrY * w.fy, w.wfZ * w.fx + w.wrZ * w.fy).multiplyScalar(dt);
         body.applyImpulseAtPoint(_imp, w.contactPoint, true);
       } else {
         w.fx = 0;

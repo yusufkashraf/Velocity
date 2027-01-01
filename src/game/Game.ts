@@ -11,6 +11,7 @@ import { Hud } from '../ui/Hud';
 import { getCarConfig } from '../vehicles/cars';
 import type { CarModelOptions } from '../vehicles/CarModel';
 import type { CarSetup, RimStyle } from '../vehicles/CarConfig';
+import { CIRCUITS, getCircuitDef } from '../tracks/circuits';
 
 /**
  * Application orchestrator: owns the renderer, input, loop, HUD and the two scenes
@@ -61,7 +62,7 @@ export class Game {
     const cfg = getCarConfig(this.store.state.selectedCarId);
     const custom = this.store.get(cfg.id);
     this.drive = new DriveSession(this.renderer);
-    this.drive.init(cfg, this.modelOptions(custom), custom.setup);
+    this.drive.init(cfg, this.modelOptions(custom), custom.setup, this.store.state.circuitId);
 
     // ---- Garage scene + UI ----
     this.garage = new GarageScene(this.renderer);
@@ -74,6 +75,7 @@ export class Game {
       resetSetup: () => this.resetSetup(),
       setCamera: (i) => this.setGarageCamera(i),
       setAutoRotate: (on) => this.setGarageAutoRotate(on),
+      selectCircuit: (id) => this.selectCircuit(id),
       drive: () => this.closeGarage(),
     };
     this.garageUI = new GarageUI(this.garageRoot, this.store, handlers);
@@ -140,8 +142,24 @@ export class Game {
     this.hudRoot.classList.remove('hud-hidden');
     const cfg = getCarConfig(this.store.state.selectedCarId);
     const custom = this.store.get(cfg.id);
+    this.drive.setCircuit(this.store.state.circuitId);
     this.drive.setCar(cfg, this.modelOptions(custom), custom.setup, true);
     this.drive.cameraMode = 0;
+  }
+
+  /** Select the circuit driven from now on (saved in the garage state). */
+  selectCircuit(id: string): void {
+    const def = getCircuitDef(id);
+    this.store.state.circuitId = def.id;
+    this.store.save();
+    this.drive.setCircuit(def.id);
+    this.garageUI.refresh();
+  }
+
+  private cycleCircuit(): void {
+    const i = CIRCUITS.findIndex((c) => c.id === this.drive.circuitId);
+    const next = CIRCUITS[(i + 1 + CIRCUITS.length) % CIRCUITS.length];
+    this.selectCircuit(next.id);
   }
 
   private toggleGarage(): void {
@@ -258,6 +276,10 @@ export class Game {
       return;
     }
     if (this.mode === 'drive') {
+      if (this.input.consumePress('KeyT')) {
+        this.cycleCircuit();
+        return;
+      }
       this.drive.fixedUpdate(dt, this.input);
     }
   }
@@ -280,8 +302,20 @@ export class Game {
           limiter: this.drive.isLimiting(),
           camera: CAMERA_NAMES[this.drive.cameraMode],
         },
-        { lap: t.lap, current: t.currentLap, last: t.lastLap, best: t.bestLap },
-        `${t.carName.toUpperCase()} · ${CAMERA_NAMES[this.drive.cameraMode]} camera`.toUpperCase(),
+        {
+          lap: t.lap,
+          current: t.currentLap,
+          last: t.lastLap,
+          best: t.bestLap,
+          sector1: t.sector1,
+          sector2: t.sector2,
+          invalid: t.invalid,
+          invalidReason: t.invalidReason,
+        },
+        {
+          circuit: t.circuitName,
+          label: `${t.carName} · ${t.circuitName} · ${CAMERA_NAMES[this.drive.cameraMode]} camera`.toUpperCase(),
+        },
       );
     } else {
       this.garage.render(frameDt);
@@ -308,6 +342,8 @@ export class Game {
     const custom = this.store.get(cfg.id);
     return {
       selectedCarId: s.selectedCarId,
+      circuitId: s.circuitId,
+      circuitName: getCircuitDef(s.circuitId).name,
       carName: cfg.name,
       cameraAngle: s.cameraAngle,
       autoRotate: s.autoRotate,

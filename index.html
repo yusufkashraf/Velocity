@@ -16,7 +16,7 @@
         <!-- Lap timing -->
         <section class="lap-panel glass">
           <div class="lap-head">
-            <span class="kicker">VELOCITY TEST CIRCUIT</span>
+            <span class="kicker" id="circuit-name">CIRCUIT</span>
             <span class="lap-badge">LAP <b id="lap-count">1</b></span>
           </div>
           <div class="time-row current">
@@ -31,6 +31,12 @@
             <span class="t-label">BEST</span>
             <span class="t-value mono" id="time-best">--:--.---</span>
           </div>
+          <div class="sector-row">
+            <span class="sector"><i>S1</i><b class="mono" id="sector-1">--:--.---</b></span>
+            <span class="sector"><i>S2</i><b class="mono" id="sector-2">--:--.---</b></span>
+            <span class="sector"><i>S3</i><b class="mono" id="sector-3">--:--.---</b></span>
+          </div>
+          <div class="invalid-badge" id="lap-invalid"></div>
         </section>
 
         <!-- Key hints + assists -->
@@ -49,6 +55,7 @@
             <span><kbd>Q</kbd><kbd>E</kbd> gears</span>
             <span><kbd>M</kbd> auto / manual</span>
             <span><kbd>C</kbd> camera</span>
+            <span><kbd>T</kbd> circuit</span>
             <span><kbd>R</kbd> reset</span>
             <span><kbd>G</kbd> garage</span>
           </div>

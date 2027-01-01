@@ -3,6 +3,7 @@ import { CARS, getCarConfig } from '../vehicles/cars';
 import { getCarSpecs, peakPowerTorque, type CarSpecs } from '../garage/performance';
 import { GARAGE_CAMERAS } from '../garage/GarageScene';
 import { RIM_COLORS, RIM_STYLES, type GarageStore } from '../garage/GarageStore';
+import { CIRCUITS } from '../tracks/circuits';
 
 export interface GarageUIHandlers {
   selectCar(id: string): void;
@@ -13,6 +14,7 @@ export interface GarageUIHandlers {
   resetSetup(): void;
   setCamera(index: number): void;
   setAutoRotate(on: boolean): void;
+  selectCircuit(id: string): void;
   drive(): void;
 }
 
@@ -21,6 +23,7 @@ const hex = (c: number): string => '#' + c.toString(16).padStart(6, '0');
 /** DOM overlay for the garage: car selection, real specs, paint, wheels and setup. */
 export class GarageUI {
   private readonly carsEl: HTMLElement;
+  private readonly circuitsEl: HTMLElement;
   private readonly panelEl: HTMLElement;
   private readonly camsEl: HTMLElement;
   private readonly autoBtn: HTMLButtonElement;
@@ -41,6 +44,8 @@ export class GarageUI {
         </div>
       </div>
       <aside class="garage-left">
+        <div class="section-label">CIRCUIT</div>
+        <div class="circuit-list" id="garage-circuits"></div>
         <div class="section-label">SELECT CAR</div>
         <div class="car-list" id="garage-cars"></div>
       </aside>
@@ -48,6 +53,7 @@ export class GarageUI {
       <div class="garage-hint">Drag the car to rotate it</div>
     `;
     this.carsEl = root.querySelector('#garage-cars') as HTMLElement;
+    this.circuitsEl = root.querySelector('#garage-circuits') as HTMLElement;
     this.panelEl = root.querySelector('#garage-panel') as HTMLElement;
     this.camsEl = root.querySelector('#garage-cams') as HTMLElement;
     this.autoBtn = root.querySelector('#garage-auto') as HTMLButtonElement;
@@ -76,6 +82,19 @@ export class GarageUI {
     });
     this.autoBtn.classList.toggle('on', s.autoRotate);
     this.autoBtn.textContent = s.autoRotate ? 'Auto-rotate: on' : 'Auto-rotate: off';
+
+    // Circuit list
+    this.circuitsEl.innerHTML = CIRCUITS.map((c) => {
+      const active = c.id === s.circuitId;
+      return `
+        <button type="button" class="circuit-card ${active ? 'active' : ''}" data-circuit="${c.id}" title="${c.description}">
+          <span class="circuit-name">${c.name}</span>
+          <span class="circuit-region">${c.region}</span>
+        </button>`;
+    }).join('');
+    this.circuitsEl.querySelectorAll<HTMLButtonElement>('.circuit-card').forEach((b) => {
+      b.addEventListener('click', () => this.handlers.selectCircuit(b.dataset.circuit as string));
+    });
 
     // Car list
     this.carsEl.innerHTML = CARS.map((c) => {

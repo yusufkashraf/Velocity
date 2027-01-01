@@ -19,9 +19,18 @@ export interface HudTimer {
   current: number;
   last: number | null;
   best: number | null;
+  sector1?: number | null;
+  sector2?: number | null;
+  invalid?: boolean;
+  invalidReason?: string;
 }
 
-/** DOM overlay HUD: speed, RPM, gear, lap timing, assists, camera mode. */
+export interface HudLabels {
+  circuit: string;
+  label: string;
+}
+
+/** DOM overlay HUD: speed, RPM, gear, lap / sector timing, assists, camera mode. */
 export class Hud {
   private speedEl = document.getElementById('speed-value')!;
   private gearEl = document.getElementById('gear-value')!;
@@ -30,6 +39,13 @@ export class Hud {
   private timeCurrent = document.getElementById('time-current')!;
   private timeLast = document.getElementById('time-last')!;
   private timeBest = document.getElementById('time-best')!;
+  private sectorEls = [
+    document.getElementById('sector-1')!,
+    document.getElementById('sector-2')!,
+    document.getElementById('sector-3')!,
+  ];
+  private invalidEl = document.getElementById('lap-invalid')!;
+  private circuitName = document.getElementById('circuit-name')!;
   private indAbs = document.getElementById('ind-abs')!;
   private indTc = document.getElementById('ind-tc')!;
   private indEsc = document.getElementById('ind-esc')!;
@@ -46,8 +62,12 @@ export class Hud {
   private lastBest = '';
   private lastCam = '';
   private lastCar = '';
+  private lastCircuit = '';
+  private lastSectors = ['', '', ''];
+  private lastInvalid = '';
+  private lastLastValid = true;
 
-  update(t: HudTelemetry, timer: HudTimer, carLabel = ''): void {
+  update(t: HudTelemetry, timer: HudTimer, labels: HudLabels): void {
     const speed = Math.round(t.speedKmh);
     if (speed !== this.lastSpeed) {
       this.speedEl.textContent = String(speed);
@@ -78,14 +98,39 @@ export class Hud {
       this.lastCurrent = cur;
     }
     const last = formatLapTime(timer.last);
-    if (last !== this.lastLast) {
+    if (last !== this.lastLast || this.lastLastValid !== true) {
       this.timeLast.textContent = last;
       this.lastLast = last;
+      this.lastLastValid = true;
     }
     const best = formatLapTime(timer.best);
     if (best !== this.lastBest) {
       this.timeBest.textContent = best;
       this.lastBest = best;
+    }
+
+    // Sector splits for the current lap
+    const s1 = timer.sector1 ?? null;
+    const s2 = timer.sector2 ?? null;
+    const splits = [
+      s1 !== null ? formatLapTime(s1) : '--:--.---',
+      s1 !== null && s2 !== null ? formatLapTime(s2 - s1) : '--:--.---',
+      s2 !== null ? formatLapTime(Math.max(0, timer.current - s2)) : '--:--.---',
+    ];
+    for (let i = 0; i < 3; i++) {
+      if (splits[i] !== this.lastSectors[i]) {
+        this.sectorEls[i].textContent = splits[i];
+        this.lastSectors[i] = splits[i];
+        this.sectorEls[i].classList.toggle('done', splits[i] !== '--:--.---');
+      }
+    }
+
+    // Invalid lap flag
+    const invText = timer.invalid ? `INVALID LAP · ${(timer.invalidReason ?? '').toUpperCase()}` : '';
+    if (invText !== this.lastInvalid) {
+      this.invalidEl.textContent = invText;
+      this.invalidEl.classList.toggle('show', timer.invalid === true);
+      this.lastInvalid = invText;
     }
 
     this.indAbs.classList.toggle('active', t.abs);
@@ -98,9 +143,13 @@ export class Hud {
       this.indCam.textContent = t.camera.toUpperCase();
       this.lastCam = t.camera;
     }
-    if (carLabel !== this.lastCar) {
-      this.carName.textContent = carLabel;
-      this.lastCar = carLabel;
+    if (labels.circuit !== this.lastCircuit) {
+      this.circuitName.textContent = labels.circuit.toUpperCase();
+      this.lastCircuit = labels.circuit;
+    }
+    if (labels.label !== this.lastCar) {
+      this.carName.textContent = labels.label;
+      this.lastCar = labels.label;
     }
   }
 }

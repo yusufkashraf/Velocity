@@ -1,5 +1,6 @@
 import { CARS, DEFAULT_CAR_ID, getCarConfig } from '../vehicles/cars';
 import { defaultSetup, type CarConfig, type CarSetup, type Compound, type RimStyle } from '../vehicles/CarConfig';
+import { CIRCUITS, DEFAULT_CIRCUIT_ID } from '../tracks/circuits';
 
 /** Player customisation of one car. */
 export interface CarCustomization {
@@ -12,6 +13,7 @@ export interface CarCustomization {
 
 export interface GarageState {
   selectedCarId: string;
+  circuitId: string;
   cameraAngle: number;
   autoRotate: boolean;
   cars: Record<string, CarCustomization>;
@@ -78,7 +80,7 @@ export class GarageStore {
   private defaults(): GarageState {
     const cars: Record<string, CarCustomization> = {};
     for (const cfg of CARS) cars[cfg.id] = defaultCustomization(cfg);
-    return { selectedCarId: DEFAULT_CAR_ID, cameraAngle: 0, autoRotate: true, cars };
+    return { selectedCarId: DEFAULT_CAR_ID, circuitId: DEFAULT_CIRCUIT_ID, cameraAngle: 0, autoRotate: true, cars };
   }
 
   private load(): GarageState {
@@ -89,6 +91,9 @@ export class GarageStore {
       const parsed = JSON.parse(raw) as Partial<GarageState>;
       if (typeof parsed.selectedCarId === 'string' && CARS.some((c) => c.id === parsed.selectedCarId)) {
         base.selectedCarId = parsed.selectedCarId;
+      }
+      if (typeof parsed.circuitId === 'string' && CIRCUITS.some((c) => c.id === parsed.circuitId)) {
+        base.circuitId = parsed.circuitId;
       }
       if (typeof parsed.cameraAngle === 'number' && parsed.cameraAngle >= 0 && parsed.cameraAngle < 4) {
         base.cameraAngle = Math.floor(parsed.cameraAngle);

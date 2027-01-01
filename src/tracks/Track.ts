@@ -1,0 +1,1373 @@
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { SURFACES, type SurfaceDef } from '../engine/Surface';
+import { getCircuitDef, type TrackDef } from './circuits';
+import { buildCenterline, type CenterSample } from './centerline';
+
+export { type CenterSample };
+
+/** A point near the track used for scenery placement. */
+interface ScatterPoint {
+  x: number;
+  y: number;
+  z: number;
+  idx: number;
+  lat: number;
+  dist: number;
+}
+
+interface RibbonArrays {
+  positions: number[];
+  uvs: number[];
+  indices: number[];
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeTexture(w: number, h: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  draw(ctx, w, h);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+const smooth = (t: number): number => t * t * (3 - 2 * t);
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+function hash2(ix: number, iz: number): number {
+  let h = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Smooth value noise in [0, 1]. */
+function vnoise(x: number, z: number): number {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = smooth(x - ix);
+  const fz = smooth(z - iz);
+  const a = hash2(ix, iz);
+  const b = hash2(ix + 1, iz);
+  const c = hash2(ix, iz + 1);
+  const d = hash2(ix + 1, iz + 1);
+  return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
+}
+
+/**
+ * A circuit: centreline with elevation and banking, road / kerb / run-off / barrier
+ * geometry and colliders, terrain, scenery, landmarks and helper queries for the game.
+ */
+export class Track {
+  readonly def: TrackDef;
+  readonly id: string;
+  readonly name: string;
+  readonly samples: CenterSample[];
+  readonly sampleCount: number;
+  readonly length: number;
+  readonly spacing: number;
+  readonly halfWidth: number;
+  readonly kerbWidth: number;
+  readonly runoffWidth: number;
+  readonly barrierOffset: number;
+  readonly barrierThickness: number;
+  readonly barrierHeight: number;
+  readonly gridSample: number;
+  readonly sectorSamples: [number, number];
+  readonly waterY: number;
+  readonly bounds: { minX: number; maxX: number; minZ: number; maxZ: number; minY: number; maxY: number };
+  readonly overview: { position: THREE.Vector3; target: THREE.Vector3 };
+
+  readonly group = new THREE.Group();
+  private readonly surfaceMap = new Map<number, SurfaceDef>();
+  private readonly disposables: Array<{ dispose(): void }> = [];
+  private readonly fixedBodies: RAPIER.RigidBody[] = [];
+  private readonly terrainCell: number;
+  private readonly terrainMargin = 140;
+  private readonly tx0: number;
+  private readonly tz0: number;
+  private readonly tnx: number;
+  private readonly tnz: number;
+  private readonly terrainHeights: Float32Array;
+  private readonly nearestStep = 2;
+
+  constructor(private readonly world: RAPIER.World, circuitId: string) {
+    this.def = getCircuitDef(circuitId);
+    this.id = this.def.id;
+    this.name = this.def.name;
+    const cl = buildCenterline(this.def);
+    this.samples = cl.samples;
+    this.sampleCount = this.samples.length;
+    this.length = cl.length;
+    this.spacing = cl.spacing;
+    this.halfWidth = this.def.halfWidth;
+    this.kerbWidth = this.def.kerbWidth;
+    this.runoffWidth = this.def.runoffWidth;
+    this.barrierOffset = this.halfWidth + this.kerbWidth + this.runoffWidth;
+    this.barrierThickness = this.def.barrierThickness;
+    this.barrierHeight = this.def.barrierHeight;
+    this.gridSample = this.def.gridSample;
+    this.sectorSamples = [Math.round(this.def.sectors[0] * this.sampleCount), Math.round(this.def.sectors[1] * this.sampleCount)];
+    this.waterY = this.def.waterY ?? -50;
+    this.bounds = { minX: cl.minX, maxX: cl.maxX, minZ: cl.minZ, maxZ: cl.maxZ, minY: cl.minY, maxY: cl.maxY };
+
+    // Terrain grid dimensions
+    this.terrainCell = Math.max(8, Math.min(14, Math.max(cl.maxX - cl.minX, cl.maxZ - cl.minZ) / 62));
+    this.tx0 = cl.minX - this.terrainMargin;
+    this.tz0 = cl.minZ - this.terrainMargin;
+    this.tnx = Math.ceil((cl.maxX - cl.minX + this.terrainMargin * 2) / this.terrainCell) + 1;
+    this.tnz = Math.ceil((cl.maxZ - cl.minZ + this.terrainMargin * 2) / this.terrainCell) + 1;
+
+    // Terrain height field
+    this.terrainHeights = new Float32Array(this.tnx * this.tnz);
+    for (let j = 0; j < this.tnz; j++) {
+      for (let i = 0; i < this.tnx; i++) {
+        const x = this.tx0 + i * this.terrainCell;
+        const z = this.tz0 + j * this.terrainCell;
+        this.terrainHeights[j * this.tnx + i] = this.terrainHeightAt(x, z);
+      }
+    }
+
+    // Overview camera framing: look down on the whole circuit from the south-west.
+    const cx = (cl.minX + cl.maxX) / 2;
+    const cz = (cl.minZ + cl.maxZ) / 2;
+    const span = Math.max(cl.maxX - cl.minX, cl.maxZ - cl.minZ);
+    this.overview = {
+      position: new THREE.Vector3(cx + span * 0.05, Math.max(cl.maxY + 40, 40) + span * 0.62, cz + span * 0.78),
+      target: new THREE.Vector3(cx, cl.minY + 4, cz),
+    };
+
+    this.buildSurface();
+    this.buildTerrain();
+    this.buildColliders();
+    this.buildScenery();
+    this.buildLandmarks();
+    this.buildTerrainCollider();
+  }
+
+  // =============================================================================================
+  // Terrain profile
+  // =============================================================================================
+
+  private inRange(frac: number, ranges?: Array<[number, number]>): boolean {
+    if (!ranges) return false;
+    for (const [a, b] of ranges) if (frac >= a && frac <= b) return true;
+    return false;
+  }
+
+  private profileHeight(s: CenterSample, idx: number, lat: number, x: number, z: number): number {
+    const frac = idx / this.sampleCount;
+    const flatRadius = this.barrierOffset + this.barrierCell();
+    const d = Math.abs(lat) - flatRadius;
+    const shelf = s.y - 0.35;
+    const theme = this.def.theme;
+    if (d <= 0) return theme === 'urban' ? s.y - 0.02 : shelf;
+    const blend = clamp01(d / 9);
+    const n = vnoise(x * 0.045, z * 0.045) - 0.5;
+    let prof: number;
+    if (theme === 'coast') {
+      if (lat > 0) {
+        // Sea side (left of the clockwise lap): drops into the ocean, also under the bridges
+        const bridge = this.inRange(frac, this.def.bridges);
+        const drop = bridge ? 1 : clamp01(d / 26);
+        prof = shelf - smooth(drop) * (shelf - (this.waterY - 3));
+        return shelf + (prof - shelf) * Math.min(1, d / 4) * blend;
+      }
+      // Cliff side (inside the lap): rock climbs inland
+      prof = shelf + Math.min(d * 0.72, 40) + n * 4.5;
+      return shelf + (prof - shelf) * blend;
+    }
+    if (theme === 'alpine') {
+      prof = shelf + Math.min(d * 0.5, 46) + n * 5;
+    } else if (theme === 'forest') {
+      prof = shelf + Math.min(d * 0.05, 3) + n * 2.4;
+    } else if (theme === 'desert') {
+      prof = shelf + Math.min(d * 0.55, 26) + n * 4;
+    } else {
+      prof = s.y - 0.02 + n * 0.04;
+    }
+    return shelf + (prof - shelf) * blend;
+  }
+
+  private barrierCell(): number {
+    return this.terrainCell * 1.15;
+  }
+
+  private terrainHeightAt(x: number, z: number): number {
+    const idx = this.nearestIdx(x, z);
+    const s = this.samples[idx];
+    const lat = (x - s.x) * s.rx + (z - s.z) * s.rz;
+    return this.profileHeight(s, idx, lat, x, z);
+  }
+
+  /** Height of the ground (including the flat shelf) at lateral offset from a sample. */
+  yAt(idx: number, lateral: number): number {
+    const s = this.samples[((idx % this.sampleCount) + this.sampleCount) % this.sampleCount];
+    return s.y + lateral * s.bank;
+  }
+
+  /** Nearest sample by horizontal distance (full scan; used for terrain and scenery). */
+  private nearestIdx(x: number, z: number): number {
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < this.sampleCount; i += this.nearestStep) {
+      const s = this.samples[i];
+      const dx = s.x - x;
+      const dz = s.z - z;
+      const d = dx * dx + dz * dz;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  // =============================================================================================
+  // Surface geometry (road, lines, kerbs, run-off, barriers, start line)
+  // =============================================================================================
+
+  private ribbonData(latA: number, latB: number, yOff: number, uScale: number, filter?: (idx: number) => boolean): RibbonArrays {
+    const N = this.sampleCount;
+    const rows = N + 1;
+    const positions = new Array<number>(rows * 2 * 3);
+    const uvs = new Array<number>(rows * 2 * 2);
+    const indices: number[] = [];
+    let seg = 0;
+    for (let i = 0; i < rows; i++) {
+      const k = i % N;
+      const s = this.samples[k];
+      const d = i === N ? this.length : s.dist;
+      const yA = s.y + latA * s.bank + yOff;
+      const yB = s.y + latB * s.bank + yOff;
+      const p = i * 6;
+      positions[p] = s.x + s.rx * latA;
+      positions[p + 1] = yA;
+      positions[p + 2] = s.z + s.rz * latA;
+      positions[p + 3] = s.x + s.rx * latB;
+      positions[p + 4] = yB;
+      positions[p + 5] = s.z + s.rz * latB;
+      const q = i * 4;
+      uvs[q] = d / uScale;
+      uvs[q + 1] = 0;
+      uvs[q + 2] = d / uScale;
+      uvs[q + 3] = 1;
+    }
+    for (let i = 0; i < N; i++) {
+      if (filter && !(filter(i) && filter((i + 1) % N))) continue;
+      const a = i * 2;
+      const t = seg * 6;
+      indices[t] = a;
+      indices[t + 1] = a + 2;
+      indices[t + 2] = a + 1;
+      indices[t + 3] = a + 1;
+      indices[t + 4] = a + 2;
+      indices[t + 5] = a + 3;
+      seg++;
+    }
+    return { positions, uvs, indices };
+  }
+
+  private mergedRibbon(parts: RibbonArrays[]): THREE.BufferGeometry {
+    let vCount = 0;
+    let pCount = 0;
+    let uCount = 0;
+    let iCount = 0;
+    for (const p of parts) {
+      vCount += p.positions.length / 3;
+      pCount += p.positions.length;
+      uCount += p.uvs.length;
+      iCount += p.indices.length;
+    }
+    const positions = new Float32Array(pCount);
+    const uvs = new Float32Array(uCount);
+    const indices = new Uint32Array(iCount);
+    let vOff = 0;
+    let iOff = 0;
+    for (const p of parts) {
+      positions.set(p.positions, vOff * 3);
+      uvs.set(p.uvs, vOff * 2);
+      for (let k = 0; k < p.indices.length; k++) indices[iOff + k] = p.indices[k] + vOff;
+      vOff += p.positions.length / 3;
+      iOff += p.indices.length;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  private buildSurface(): void {
+    const pal = this.def.palette;
+    const N = this.sampleCount;
+
+    // ---- Textures ----
+    const asphaltTex = makeTexture(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#c8c8c8';
+      ctx.fillRect(0, 0, w, h);
+      const rng = mulberry32(7);
+      for (let i = 0; i < 5200; i++) {
+        const g = 150 + Math.floor(rng() * 90);
+        ctx.fillStyle = `rgba(${g},${g},${g},${0.25 + rng() * 0.4})`;
+        const s = 1 + rng() * 1.8;
+        ctx.fillRect(rng() * w, rng() * h, s, s);
+      }
+      for (let i = 0; i < 26; i++) {
+        ctx.fillStyle = `rgba(40,40,40,${0.05 + rng() * 0.08})`;
+        ctx.beginPath();
+        ctx.ellipse(rng() * w, rng() * h, 12 + rng() * 34, 8 + rng() * 22, rng() * 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+    const kerbTex = makeTexture(128, 16, (ctx, w, h) => {
+      ctx.fillStyle = '#' + pal.kerbA.toString(16).padStart(6, '0');
+      ctx.fillRect(0, 0, w / 2, h);
+      ctx.fillStyle = '#' + pal.kerbB.toString(16).padStart(6, '0');
+      ctx.fillRect(w / 2, 0, w / 2, h);
+    });
+    const barrierTex = makeTexture(128, 64, (ctx, w, h) => {
+      ctx.fillStyle = '#' + pal.barrierA.toString(16).padStart(6, '0');
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#' + pal.barrierB.toString(16).padStart(6, '0');
+      ctx.fillRect(0, 0, w / 2, h);
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillRect(0, h - 9, w, 9);
+    });
+    const runoffTex = makeTexture(128, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#c8c8c8';
+      ctx.fillRect(0, 0, w, h);
+      const rng = mulberry32(13);
+      for (let i = 0; i < 1400; i++) {
+        const g = 150 + Math.floor(rng() * 80);
+        ctx.fillStyle = `rgba(${g},${g},${g},0.35)`;
+        ctx.fillRect(rng() * w, rng() * h, 2 + rng() * 4, 2 + rng() * 4);
+      }
+    });
+    const startTex = makeTexture(256, 32, (ctx, w, h) => {
+      const cols = 16;
+      const rows = 2;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          ctx.fillStyle = (r + c) % 2 === 0 ? '#f4f4f2' : '#15171a';
+          ctx.fillRect((c * w) / cols, (r * h) / rows, w / cols, (h + 1) / rows);
+        }
+      }
+    });
+
+    const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, color: pal.asphaltTint, roughness: 0.92 });
+    const kerbMat = new THREE.MeshStandardMaterial({ map: kerbTex, roughness: 0.7, side: THREE.DoubleSide });
+    const lineMat = new THREE.MeshStandardMaterial({ color: pal.lineColor, roughness: 0.65, side: THREE.DoubleSide });
+    const barrierMat = new THREE.MeshStandardMaterial({ map: barrierTex, roughness: 0.75, metalness: 0.05, side: THREE.DoubleSide });
+    const runoffMat = new THREE.MeshStandardMaterial({ map: runoffTex, color: pal.runoffColor, roughness: 0.95 });
+    const startMat = new THREE.MeshStandardMaterial({ map: startTex, roughness: 0.7, side: THREE.DoubleSide });
+    this.disposables.push(
+      asphaltTex,
+      kerbTex,
+      barrierTex,
+      runoffTex,
+      startTex,
+      asphaltMat,
+      kerbMat,
+      lineMat,
+      barrierMat,
+      runoffMat,
+      startMat,
+    );
+
+    // ---- Road ----
+    const roadGeo = this.mergedRibbon([this.ribbonData(-this.halfWidth, this.halfWidth, 0, 6)]);
+    const road = new THREE.Mesh(roadGeo, asphaltMat);
+    road.receiveShadow = true;
+    this.group.add(road);
+    this.disposables.push(roadGeo);
+
+    // ---- Painted edge lines (both sides in one mesh) ----
+    const edgeParts: RibbonArrays[] = [];
+    for (const side of [-1, 1]) {
+      const a = side > 0 ? this.halfWidth - 0.3 : -this.halfWidth + 0.14;
+      const b = side > 0 ? this.halfWidth - 0.14 : -this.halfWidth + 0.3;
+      edgeParts.push(this.ribbonData(a, b, 0.014, 4));
+    }
+    const lineGeo = this.mergedRibbon(edgeParts);
+    this.group.add(new THREE.Mesh(lineGeo, lineMat));
+    this.disposables.push(lineGeo);
+
+    // ---- Kerbs (both sides in one mesh) ----
+    const kerbParts: RibbonArrays[] = [];
+    for (const side of [-1, 1]) {
+      const a = side > 0 ? this.halfWidth : -this.halfWidth - this.kerbWidth;
+      const b = side > 0 ? this.halfWidth + this.kerbWidth : -this.halfWidth;
+      kerbParts.push(this.ribbonData(a, b, 0.012, 1.4));
+    }
+    const kerbGeo = this.mergedRibbon(kerbParts);
+    const kerb = new THREE.Mesh(kerbGeo, kerbMat);
+    kerb.receiveShadow = true;
+    this.group.add(kerb);
+    this.disposables.push(kerbGeo);
+
+    // ---- Run-off areas (between kerb and barrier) ----
+    const runParts: RibbonArrays[] = [];
+    for (const side of [-1, 1]) {
+      const a = side > 0 ? this.halfWidth + this.kerbWidth : -this.barrierOffset;
+      const b = side > 0 ? this.barrierOffset : -(this.halfWidth + this.kerbWidth);
+      runParts.push(this.ribbonData(a, b, -0.01, 4));
+    }
+    const runGeo = this.mergedRibbon(runParts);
+    const run = new THREE.Mesh(runGeo, runoffMat);
+    run.receiveShadow = true;
+    this.group.add(run);
+    this.disposables.push(runGeo);
+
+    // ---- Start / finish line ----
+    {
+      const s = this.samples[0];
+      const halfLen = 0.9;
+      const hw = this.halfWidth;
+      const corner = (lat: number, along: number): [number, number, number] => [
+        s.x + s.rx * lat + s.tx * along,
+        s.y + lat * s.bank + 0.02,
+        s.z + s.rz * lat + s.tz * along,
+      ];
+      const A0 = corner(-hw, halfLen);
+      const B0 = corner(hw, halfLen);
+      const A1 = corner(-hw, -halfLen);
+      const B1 = corner(hw, -halfLen);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute([...A0, ...B0, ...A1, ...B1], 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 0, 0, 1, 0], 2));
+      geo.setIndex([0, 2, 1, 1, 2, 3]);
+      geo.computeVertexNormals();
+      this.group.add(new THREE.Mesh(geo, startMat));
+      this.disposables.push(geo);
+    }
+
+    // ---- Barriers (visual) ----
+    for (const side of [-1, 1]) {
+      const geo = this.buildBarrierGeometry(side);
+      const wall = new THREE.Mesh(geo, barrierMat);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      this.group.add(wall);
+      this.disposables.push(geo);
+    }
+    void N;
+  }
+
+  private buildBarrierGeometry(side: number): THREE.BufferGeometry {
+    const N = this.sampleCount;
+    const rows = N + 1;
+    const inner = side * this.barrierOffset;
+    const outer = side * (this.barrierOffset + this.barrierThickness);
+    const h = this.barrierHeight;
+    const positions = new Float32Array(rows * 4 * 3);
+    const uvs = new Float32Array(rows * 4 * 2);
+    const indices: number[] = [];
+    for (let i = 0; i < rows; i++) {
+      const s = this.samples[i % N];
+      const d = i === N ? this.length : s.dist;
+      const p = i * 12;
+      const yIn = s.y + inner * s.bank - 0.03;
+      const yOut = s.y + outer * s.bank - 0.03;
+      const ix = s.x + s.rx * inner;
+      const iz = s.z + s.rz * inner;
+      const ox = s.x + s.rx * outer;
+      const oz = s.z + s.rz * outer;
+      positions.set([ix, yIn, iz, ix, yIn + h, iz, ox, yOut + h, oz, ox, yOut, oz], p);
+      const u = d / 2.2;
+      const q = i * 8;
+      uvs.set([u, 0, u, 0.28, u, 0.5, u, 0.78], q);
+      if (i < N) {
+        const a = i * 4;
+        const b = a + 4;
+        const quad = (i0: number, i1: number, i2: number, i3: number) => indices.push(i0, i1, i2, i0, i2, i3);
+        quad(a + 0, b + 0, b + 1, a + 1);
+        quad(a + 1, b + 1, b + 2, a + 2);
+        quad(a + 2, b + 2, b + 3, a + 3);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  // =============================================================================================
+  // Terrain
+  // =============================================================================================
+
+  private buildTerrain(): void {
+    const pal = this.def.palette;
+    const nx = this.tnx;
+    const nz = this.tnz;
+    const positions = new Float32Array(nx * nz * 3);
+    const colors = new Float32Array(nx * nz * 3);
+    const indices = new Uint32Array((nx - 1) * (nz - 1) * 6);
+    const cBase = new THREE.Color(pal.groundColor);
+    const cAccent = new THREE.Color(pal.groundAccent);
+    const cSnow = new THREE.Color(0xf2f6fb);
+    const tmp = new THREE.Color();
+    const waterY = this.def.waterY ?? -50;
+
+    let p = 0;
+    let ci = 0;
+    for (let j = 0; j < nz; j++) {
+      for (let i = 0; i < nx; i++) {
+        const x = this.tx0 + i * this.terrainCell;
+        const z = this.tz0 + j * this.terrainCell;
+        const h = this.terrainHeights[j * nx + i];
+        positions[p++] = x;
+        positions[p++] = h;
+        positions[p++] = z;
+
+        const noise = vnoise(x * 0.08, z * 0.08);
+        tmp.copy(cBase).lerp(cAccent, clamp01((noise - 0.35) * 1.6));
+        if (this.def.theme === 'alpine') {
+          const snow = clamp01((h - 24) / 14 + (noise - 0.5) * 0.5);
+          tmp.lerp(cSnow, snow);
+        } else if (this.def.theme === 'coast') {
+          if (h < waterY + 0.5) tmp.copy(cAccent).multiplyScalar(0.7);
+        }
+        colors[ci++] = tmp.r;
+        colors[ci++] = tmp.g;
+        colors[ci++] = tmp.b;
+      }
+    }
+    let t = 0;
+    for (let j = 0; j < nz - 1; j++) {
+      for (let i = 0; i < nx - 1; i++) {
+        const a = j * nx + i;
+        const b = a + 1;
+        const c = a + nx;
+        const d = c + 1;
+        indices[t++] = a;
+        indices[t++] = c;
+        indices[t++] = b;
+        indices[t++] = b;
+        indices[t++] = c;
+        indices[t++] = d;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1.0, metalness: 0.0 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
+    this.disposables.push(geo, mat);
+  }
+
+  private buildTerrainCollider(): void {
+    const nx = this.tnx;
+    const nz = this.tnz;
+    const verts = new Float32Array(nx * nz * 3);
+    for (let j = 0; j < nz; j++) {
+      for (let i = 0; i < nx; i++) {
+        const k = (j * nx + i) * 3;
+        verts[k] = this.tx0 + i * this.terrainCell;
+        verts[k + 1] = this.terrainHeights[j * nx + i];
+        verts[k + 2] = this.tz0 + j * this.terrainCell;
+      }
+    }
+    const idx = new Uint32Array((nx - 1) * (nz - 1) * 6);
+    let t = 0;
+    for (let j = 0; j < nz - 1; j++) {
+      for (let i = 0; i < nx - 1; i++) {
+        const a = j * nx + i;
+        const b = a + 1;
+        const c = a + nx;
+        const d = c + 1;
+        idx[t++] = a;
+        idx[t++] = c;
+        idx[t++] = b;
+        idx[t++] = b;
+        idx[t++] = c;
+        idx[t++] = d;
+      }
+    }
+    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.fixedBodies.push(body);
+    const col = this.world.createCollider(
+      RAPIER.ColliderDesc.trimesh(verts, idx).setFriction(1.0).setRestitution(0.0),
+      body,
+    );
+    this.surfaceMap.set(col.handle, SURFACES[this.def.palette.terrainSurface]);
+  }
+
+  // =============================================================================================
+  // Colliders for road, run-off and barriers
+  // =============================================================================================
+
+  private buildColliders(): void {
+    const world = this.world;
+
+    // Road + kerbs as a trimesh (collision surface is slightly wider than the asphalt paint)
+    const roadData = this.ribbonData(-(this.halfWidth + this.kerbWidth), this.halfWidth + this.kerbWidth, 0, 1);
+    const roadPos = new Float32Array(roadData.positions);
+    const roadIdx = new Uint32Array(roadData.indices);
+    const roadBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.fixedBodies.push(roadBody);
+    const roadCol = world.createCollider(
+      RAPIER.ColliderDesc.trimesh(roadPos, roadIdx).setFriction(1.0).setRestitution(0.02),
+      roadBody,
+    );
+    this.surfaceMap.set(roadCol.handle, SURFACES.asphalt);
+
+    // Run-off areas (grass / sand / snow / asphalt by theme)
+    const runA = this.ribbonData(this.halfWidth + this.kerbWidth, this.barrierOffset + 0.3, -0.01, 1);
+    const runB = this.ribbonData(-this.barrierOffset - 0.3, -(this.halfWidth + this.kerbWidth), -0.01, 1);
+    const runMerged = this.mergedRibbon([runA, runB]);
+    const runPos = runMerged.getAttribute('position').array as Float32Array;
+    const runIdx = runMerged.getIndex()!.array as Uint32Array;
+    const runBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.fixedBodies.push(runBody);
+    const runCol = world.createCollider(
+      RAPIER.ColliderDesc.trimesh(runPos.slice(), runIdx.slice()).setFriction(1.0).setRestitution(0.0),
+      runBody,
+    );
+    this.surfaceMap.set(runCol.handle, SURFACES[this.def.palette.offSurface]);
+    runMerged.dispose();
+
+    // Barriers: cuboid segments along both edges
+    const barrierBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.fixedBodies.push(barrierBody);
+    const step = Math.max(2, Math.round(4 / Math.max(0.5, this.spacing)));
+    const N = this.sampleCount;
+    const halfH = this.barrierHeight * 0.5;
+    for (const side of [-1, 1]) {
+      const off = side * (this.barrierOffset + this.barrierThickness * 0.5);
+      for (let i = 0; i < N; i += step) {
+        const a = this.samples[i];
+        const b = this.samples[(i + step) % N];
+        const ax = a.x + a.rx * off;
+        const az = a.z + a.rz * off;
+        const ay = a.y + off * a.bank;
+        const bx = b.x + b.rx * off;
+        const bz = b.z + b.rz * off;
+        const by = b.y + off * b.bank;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const dz = bz - az;
+        const len = Math.hypot(dx, dy, dz);
+        if (len < 0.01) continue;
+        // Orientation: local Z along the segment, tilted to follow the slope.
+        const yaw = Math.atan2(dx, dz);
+        const pitch = -Math.asin(Math.max(-0.7, Math.min(0.7, dy / len)));
+        const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch);
+        const q = qYaw.multiply(qPitch);
+        const col = world.createCollider(
+          RAPIER.ColliderDesc.cuboid(this.barrierThickness * 0.5, halfH, len * 0.5 + 0.15)
+            .setTranslation((ax + bx) * 0.5, (ay + by) * 0.5 + halfH, (az + bz) * 0.5)
+            .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+            .setFriction(0.15)
+            .setRestitution(0.12),
+          barrierBody,
+        );
+        this.surfaceMap.set(col.handle, SURFACES.wall);
+      }
+    }
+  }
+
+  // =============================================================================================
+  // Scenery helpers
+  // =============================================================================================
+
+  private scatter(rng: () => number, count: number, opts: { minClear: number; maxSpread: number; radius: number; side?: -1 | 1; minLat?: number }): ScatterPoint[] {
+    const out: ScatterPoint[] = [];
+    const N = this.sampleCount;
+    let guard = 0;
+    while (out.length < count && guard < count * 14) {
+      guard++;
+      const idx = Math.floor(rng() * N);
+      const s = this.samples[idx];
+      const side = opts.side ?? (rng() < 0.5 ? 1 : -1);
+      const lat = side * (Math.max(opts.minClear, this.barrierOffset + opts.radius + 1.5) + rng() * opts.maxSpread);
+      const x = s.x + s.rx * lat + (rng() - 0.5) * 4;
+      const z = s.z + s.rz * lat + (rng() - 0.5) * 4;
+      // Keep clear of every part of the circuit
+      let ok = true;
+      const need = this.barrierOffset + opts.radius + 1.2;
+      for (let j = 0; j < N; j += 2) {
+        const o = this.samples[j];
+        const dx = o.x - x;
+        const dz = o.z - z;
+        if (dx * dx + dz * dz < need * need) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
+      out.push({ x, y: this.terrainHeightAt(x, z), z, idx, lat, dist: s.dist });
+    }
+    return out;
+  }
+
+  private addInstanced(
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    items: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number; color?: THREE.Color }>,
+    castShadow = false,
+  ): THREE.InstancedMesh | null {
+    if (items.length === 0) return null;
+    const mesh = new THREE.InstancedMesh(geo, mat, items.length);
+    const dummy = new THREE.Object3D();
+    items.forEach((it, i) => {
+      dummy.position.set(it.x, it.y, it.z);
+      dummy.rotation.set(0, it.yaw, 0);
+      dummy.scale.set(it.sx, it.sy, it.sz);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      if (it.color) mesh.setColorAt(i, it.color);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = false;
+    this.group.add(mesh);
+    this.disposables.push(mesh);
+    return mesh;
+  }
+
+  // =============================================================================================
+  // Scenery (trees, rocks, buildings, street furniture)
+  // =============================================================================================
+
+  private buildScenery(): void {
+    const theme = this.def.theme;
+    const rng = mulberry32(2027 + this.id.length * 97);
+    if (theme === 'coast') this.sceneryCoast(rng);
+    else if (theme === 'alpine') this.sceneryAlpine(rng);
+    else if (theme === 'forest') this.sceneryForest(rng);
+    else if (theme === 'desert') this.sceneryDesert(rng);
+    else this.sceneryUrban(rng);
+  }
+
+  private sceneryCoast(rng: () => number): void {
+    // Palms along the cliff side (left = -1)
+    const pts = this.scatter(rng, 150, { minClear: 0, maxSpread: 30, radius: 3, side: -1 });
+    const trunkGeo = new THREE.CylinderGeometry(0.14, 0.24, 5.6, 6);
+    trunkGeo.translate(0, 2.8, 0);
+    const crownGeo = new THREE.ConeGeometry(2.6, 1.9, 7);
+    crownGeo.translate(0, 6.2, 0);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7a5c3c, roughness: 0.95 });
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0x3d7a34, roughness: 0.9 });
+    this.disposables.push(trunkGeo, crownGeo, trunkMat, crownMat);
+    const items = pts.map((p) => ({ x: p.x, y: p.y - 0.1, z: p.z, yaw: rng() * Math.PI * 2, sx: 1, sy: 0.85 + rng() * 0.45, sz: 1 }));
+    this.addInstanced(trunkGeo, trunkMat, items, true);
+    this.addInstanced(crownGeo, crownMat, items, true);
+
+    // Scrub and rocks on the cliff side
+    const bushy = this.scatter(rng, 150, { minClear: 0, maxSpread: 60, radius: 2, side: -1 });
+    const bushGeo = new THREE.IcosahedronGeometry(1.4, 0);
+    const bushMat = new THREE.MeshStandardMaterial({ color: 0x6f8a3e, roughness: 1, flatShading: true });
+    this.disposables.push(bushGeo, bushMat);
+    const cols = [new THREE.Color(0x8a7a5c), new THREE.Color(0x6f8a3e), new THREE.Color(0x9a8a6a)];
+    this.addInstanced(
+      bushGeo,
+      bushMat,
+      bushy.map((p) => ({ x: p.x, y: p.y + 0.5, z: p.z, yaw: rng() * 6, sx: 0.7 + rng() * 1.5, sy: 0.5 + rng() * 0.9, sz: 0.7 + rng() * 1.5, color: cols[Math.floor(rng() * 3)] })),
+    );
+
+    // Water plane
+    const waterGeo = new THREE.PlaneGeometry(5200, 5200);
+    waterGeo.rotateX(-Math.PI / 2);
+    const waterMat = new THREE.MeshStandardMaterial({ color: 0x1e6f9e, roughness: 0.18, metalness: 0.25, transparent: true, opacity: 0.94 });
+    const water = new THREE.Mesh(waterGeo, waterMat);
+    water.position.y = this.waterY;
+    this.group.add(water);
+    this.disposables.push(waterGeo, waterMat);
+
+    // Bridge piers
+    const bridgeSamples: number[] = [];
+    for (let i = 0; i < this.sampleCount; i++) if (this.inRange(i / this.sampleCount, this.def.bridges)) bridgeSamples.push(i);
+    const pierGeo = new THREE.BoxGeometry(1.9, 1, 1.9);
+    const pierMat = new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.9 });
+    this.disposables.push(pierGeo, pierMat);
+    const piers: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
+    for (let k = 0; k < bridgeSamples.length; k += Math.max(4, Math.floor(bridgeSamples.length / 12))) {
+      const s = this.samples[bridgeSamples[k]];
+      const h = s.y - this.waterY + 3;
+      piers.push({ x: s.x, y: this.waterY - 3 + h / 2, z: s.z, yaw: 0, sx: 1, sy: h, sz: 1 });
+    }
+    this.addInstanced(pierGeo, pierMat, piers, false);
+  }
+
+  private sceneryAlpine(rng: () => number): void {
+    // Pines on both sides
+    const pts = this.scatter(rng, 260, { minClear: 0, maxSpread: 45, radius: 2.4 });
+    const trunkGeo = new THREE.CylinderGeometry(0.12, 0.22, 1.6, 5);
+    trunkGeo.translate(0, 0.8, 0);
+    const crownGeo = new THREE.ConeGeometry(1.7, 5.2, 6);
+    crownGeo.translate(0, 3.4, 0);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 0.95 });
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0x24483a, roughness: 0.9 });
+    this.disposables.push(trunkGeo, crownGeo, trunkMat, crownMat);
+    const items = pts.map((p) => ({ x: p.x, y: p.y - 0.1, z: p.z, yaw: rng() * 6, sx: 1, sy: 0.8 + rng() * 0.8, sz: 1 }));
+    this.addInstanced(trunkGeo, trunkMat, items, true);
+    this.addInstanced(crownGeo, crownMat, items, true);
+
+    // Boulders
+    const rocks = this.scatter(rng, 70, { minClear: 0, maxSpread: 60, radius: 2 });
+    const rockGeo = new THREE.DodecahedronGeometry(1.2, 0);
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x8a9098, roughness: 1, flatShading: true });
+    this.disposables.push(rockGeo, rockMat);
+    this.addInstanced(
+      rockGeo,
+      rockMat,
+      rocks.map((p) => ({ x: p.x, y: p.y + 0.3, z: p.z, yaw: rng() * 6, sx: 0.8 + rng() * 1.4, sy: 0.6 + rng() * 0.9, sz: 0.8 + rng() * 1.4 })),
+      true,
+    );
+
+    // Snow-capped peaks in the distance
+    const cx = (this.bounds.minX + this.bounds.maxX) / 2;
+    const cz = (this.bounds.minZ + this.bounds.maxZ) / 2;
+    const span = Math.max(this.bounds.maxX - this.bounds.minX, this.bounds.maxZ - this.bounds.minZ);
+    const peakGeo = new THREE.ConeGeometry(1, 1, 6);
+    peakGeo.translate(0, 0.5, 0);
+    const rockPeakMat = new THREE.MeshStandardMaterial({ color: 0x6c7a86, roughness: 1, flatShading: true });
+    const snowPeakMat = new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.9, flatShading: true });
+    this.disposables.push(peakGeo, rockPeakMat, snowPeakMat);
+    const base: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
+    const caps: typeof base = [];
+    const peakCount = 12;
+    for (let i = 0; i < peakCount; i++) {
+      const a = (i / peakCount) * Math.PI * 2 + 0.3;
+      const r = span * (0.9 + rng() * 0.5);
+      const h = 120 + rng() * 190;
+      const w = h * (0.55 + rng() * 0.25);
+      const x = cx + Math.cos(a) * r;
+      const z = cz + Math.sin(a) * r;
+      base.push({ x, y: -10, z, yaw: rng() * 6, sx: w, sy: h, sz: w });
+      caps.push({ x, y: -10 + h * 0.7, z, yaw: rng() * 6, sx: w * 0.3, sy: h * 0.3 + 0.5, sz: w * 0.3 });
+    }
+    this.addInstanced(peakGeo, rockPeakMat, base, false);
+    this.addInstanced(peakGeo, snowPeakMat, caps, false);
+  }
+
+  private sceneryForest(rng: () => number): void {
+    // Dense broadleaf trees close to the barriers
+    const pts = this.scatter(rng, 520, { minClear: 0, maxSpread: 48, radius: 2.2 });
+    const trunkGeo = new THREE.CylinderGeometry(0.16, 0.28, 3.2, 6);
+    trunkGeo.translate(0, 1.6, 0);
+    const crownGeo = new THREE.IcosahedronGeometry(2.6, 0);
+    crownGeo.translate(0, 5.2, 0);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x40301f, roughness: 0.95 });
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0x3d6a2c, roughness: 0.95, flatShading: true });
+    this.disposables.push(trunkGeo, crownGeo, trunkMat, crownMat);
+    const greens = [new THREE.Color(0x3d6a2c), new THREE.Color(0x4f7a30), new THREE.Color(0x2f5c2c), new THREE.Color(0x5b8238)];
+    const items = pts.map((p) => ({
+      x: p.x,
+      y: p.y - 0.1,
+      z: p.z,
+      yaw: rng() * 6,
+      sx: 0.8 + rng() * 0.6,
+      sy: 0.75 + rng() * 0.75,
+      sz: 0.8 + rng() * 0.6,
+      color: greens[Math.floor(rng() * greens.length)],
+    }));
+    this.addInstanced(trunkGeo, trunkMat, items, true);
+    this.addInstanced(crownGeo, crownMat, items, true);
+
+    // Undergrowth
+    const bushes = this.scatter(rng, 220, { minClear: 0, maxSpread: 40, radius: 1.4 });
+    const bushGeo = new THREE.IcosahedronGeometry(1.0, 0);
+    const bushMat = new THREE.MeshStandardMaterial({ color: 0x4d7a34, roughness: 1, flatShading: true });
+    this.disposables.push(bushGeo, bushMat);
+    this.addInstanced(
+      bushGeo,
+      bushMat,
+      bushes.map((p) => ({ x: p.x, y: p.y + 0.3, z: p.z, yaw: rng() * 6, sx: 0.8 + rng() * 1.2, sy: 0.5 + rng() * 0.6, sz: 0.8 + rng() * 1.2 })),
+    );
+  }
+
+  private sceneryDesert(rng: () => number): void {
+    // Mesas and buttes around the circuit
+    const pts = this.scatter(rng, 46, { minClear: 0, maxSpread: 110, radius: 7 });
+    const mesaGeo = new THREE.CylinderGeometry(0.78, 1, 1, 7);
+    mesaGeo.translate(0, 0.5, 0);
+    const mesaMat = new THREE.MeshStandardMaterial({ color: 0xb26a3c, roughness: 1, flatShading: true });
+    const capMat = new THREE.MeshStandardMaterial({ color: 0xd09055, roughness: 1, flatShading: true });
+    this.disposables.push(mesaGeo, mesaMat, capMat);
+    const cols = [new THREE.Color(0xb26a3c), new THREE.Color(0xc47a48), new THREE.Color(0x9a5a34)];
+    const mesaItems = pts.map((p) => {
+      const r = 6 + rng() * 12;
+      const h = 10 + rng() * 24;
+      return { x: p.x, y: p.y - 1, z: p.z, yaw: rng() * 6, sx: r, sy: h, sz: r * (0.8 + rng() * 0.4), color: cols[Math.floor(rng() * cols.length)] };
+    });
+    this.addInstanced(mesaGeo, mesaMat, mesaItems, true);
+
+    // Rocks
+    const rocks = this.scatter(rng, 170, { minClear: 0, maxSpread: 70, radius: 2 });
+    const rockGeo = new THREE.DodecahedronGeometry(1.3, 0);
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0xb87a4c, roughness: 1, flatShading: true });
+    this.disposables.push(rockGeo, rockMat);
+    this.addInstanced(
+      rockGeo,
+      rockMat,
+      rocks.map((p) => ({ x: p.x, y: p.y + 0.35, z: p.z, yaw: rng() * 6, sx: 0.8 + rng() * 1.6, sy: 0.6 + rng() * 1.1, sz: 0.8 + rng() * 1.6 })),
+    );
+
+    // Cacti
+    const cacti = this.scatter(rng, 70, { minClear: 0, maxSpread: 45, radius: 1.6 });
+    const cactusGeo = new THREE.CylinderGeometry(0.24, 0.3, 3.6, 6);
+    cactusGeo.translate(0, 1.8, 0);
+    const cactusMat = new THREE.MeshStandardMaterial({ color: 0x5c7a44, roughness: 0.9 });
+    this.disposables.push(cactusGeo, cactusMat);
+    this.addInstanced(
+      cactusGeo,
+      cactusMat,
+      cacti.map((p) => ({ x: p.x, y: p.y - 0.1, z: p.z, yaw: rng() * 6, sx: 1, sy: 0.7 + rng() * 0.7, sz: 1 })),
+      true,
+    );
+
+    // Dry grass tufts
+    const tufts = this.scatter(rng, 160, { minClear: 0, maxSpread: 50, radius: 1.0 });
+    const tuftGeo = new THREE.ConeGeometry(0.7, 1.0, 5);
+    tuftGeo.translate(0, 0.5, 0);
+    const tuftMat = new THREE.MeshStandardMaterial({ color: 0xbda268, roughness: 1 });
+    this.disposables.push(tuftGeo, tuftMat);
+    this.addInstanced(
+      tuftGeo,
+      tuftMat,
+      tufts.map((p) => ({ x: p.x, y: p.y, z: p.z, yaw: rng() * 6, sx: 0.8 + rng() * 0.9, sy: 0.7 + rng() * 0.8, sz: 0.8 + rng() * 0.9 })),
+    );
+  }
+
+  private sceneryUrban(rng: () => number): void {
+    const N = this.sampleCount;
+    // ---- Buildings with lit windows ----
+    const windowTex = makeTexture(64, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, w, h);
+      const cols = 4;
+      const rows = 10;
+      const r = mulberry32(99);
+      for (let j = 0; j < rows; j++) {
+        for (let i = 0; i < cols; i++) {
+          const lit = r() < 0.55;
+          if (lit) {
+            const warm = r();
+            ctx.fillStyle = warm < 0.7 ? `rgba(255,214,140,${0.65 + r() * 0.35})` : `rgba(150,210,255,${0.6 + r() * 0.4})`;
+          } else {
+            ctx.fillStyle = 'rgba(20,26,40,0.9)';
+          }
+          ctx.fillRect(i * (w / cols) + 2, j * (h / rows) + 3, w / cols - 4, h / rows - 6);
+        }
+      }
+    });
+    const bldgGeo = new THREE.BoxGeometry(1, 1, 1);
+    bldgGeo.translate(0, 0.5, 0);
+    const bldgMat = new THREE.MeshStandardMaterial({
+      color: 0x1d2230,
+      roughness: 0.85,
+      map: windowTex,
+      emissiveMap: windowTex,
+      emissive: 0xffffff,
+      emissiveIntensity: 1.1,
+    });
+    this.disposables.push(windowTex, bldgGeo, bldgMat);
+
+    const bldgs: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number; color?: THREE.Color }> = [];
+    const tints = [new THREE.Color(0x8a93a8), new THREE.Color(0x707a90), new THREE.Color(0xa8a4b0), new THREE.Color(0x60809a)];
+    let guard = 0;
+    while (bldgs.length < 90 && guard < 2000) {
+      guard++;
+      const idx = Math.floor(rng() * N);
+      const s = this.samples[idx];
+      const side = rng() < 0.5 ? 1 : -1;
+      const w = 11 + rng() * 13;
+      const d = 11 + rng() * 13;
+      const lat = side * (this.barrierOffset + 5.5 + w * 0.5 + rng() * 9);
+      const x = s.x + s.rx * lat;
+      const z = s.z + s.rz * lat;
+      // Clearance from every part of the circuit (rectangle approximated by radius)
+      const need = this.barrierOffset + Math.max(w, d) * 0.72 + 1.5;
+      let ok = true;
+      for (let j = 0; j < N; j += 2) {
+        const o = this.samples[j];
+        const ddx = o.x - x;
+        const ddz = o.z - z;
+        if (ddx * ddx + ddz * ddz < need * need) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
+      orangeCheck: {
+        for (const b of bldgs) {
+          if (Math.hypot(b.x - x, b.z - z) < 16) {
+            ok = false;
+            break orangeCheck;
+          }
+        }
+      }
+      if (!ok) continue;
+      const h = 16 + rng() * 46 + (rng() < 0.15 ? 30 : 0);
+      const yaw = Math.atan2(-s.rz, s.rx);
+      bldgs.push({ x, y: -0.2, z, yaw, sx: w, sy: h, sz: d, color: tints[Math.floor(rng() * tints.length)] });
+    }
+    this.addInstanced(bldgGeo, bldgMat, bldgs, false);
+
+    // ---- Street lights ----
+    const poleGeo = new THREE.CylinderGeometry(0.07, 0.1, 7.5, 5);
+    poleGeo.translate(0, 3.75, 0);
+    const armGeo = new THREE.BoxGeometry(1.9, 0.09, 0.09);
+    armGeo.translate(0.95, 7.45, 0);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x3a3f48, roughness: 0.6, metalness: 0.5 });
+    const bulbGeo = new THREE.BoxGeometry(0.7, 0.12, 0.28);
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
+    this.disposables.push(poleGeo, armGeo, poleMat, bulbGeo, bulbMat);
+    const poles: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
+    const bulbs: typeof poles = [];
+    const lightStep = Math.max(4, Math.round(12 / Math.max(0.5, this.spacing)));
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < N; i += lightStep) {
+        const s = this.samples[i];
+        const lat = side * (this.barrierOffset + 1.1);
+        const x = s.x + s.rx * lat;
+        const z = s.z + s.rz * lat;
+        const y = s.y + lat * s.bank - 0.05;
+        const yaw = Math.atan2(-s.rz, s.rx) + (side > 0 ? 0 : Math.PI);
+        poles.push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
+        const bx = x - s.rx * side * 1.6;
+        const bz = z - s.rz * side * 1.6;
+        bulbs.push({ x: bx, y: y + 7.38, z: bz, yaw, sx: 1, sy: 1, sz: 1 });
+      }
+    }
+    this.addInstanced(poleGeo, poleMat, poles, false);
+    this.addInstanced(armGeo, poleMat, poles, false);
+    this.addInstanced(bulbGeo, bulbMat, bulbs, false);
+
+    // Warm glow pools under the lamps (cheap fake lighting: flat additive quads)
+    const poolGeo = new THREE.CircleGeometry(4.2, 12);
+    poolGeo.rotateX(-Math.PI / 2);
+    const poolMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0.13, depthWrite: false, blending: THREE.AdditiveBlending });
+    this.disposables.push(poolGeo, poolMat);
+    this.addInstanced(
+      poolGeo,
+      poolMat,
+      poles.map((p, i) => ({ ...bulbs[i], y: p.y + 0.06 })),
+    );
+
+    // ---- Neon signs on some corners ----
+    const signDefs: Array<{ text: string; color: string; frac: number; side: number }> = [
+      { text: 'NIGHT GP', color: '#d8ff3c', frac: 0.02, side: 1 },
+      { text: 'VELOCITY', color: '#ff4fa3', frac: 0.24, side: -1 },
+      { text: 'DOWNTOWN', color: '#4fd8ff', frac: 0.48, side: 1 },
+      { text: 'TURBO', color: '#ffb020', frac: 0.72, side: -1 },
+      { text: 'RUSH', color: '#b06bff', frac: 0.9, side: 1 },
+    ];
+    for (const sd of signDefs) {
+      const tex = makeTexture(512, 128, (ctx, w, h) => {
+        ctx.fillStyle = '#07090d';
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = sd.color;
+        ctx.lineWidth = 6;
+        ctx.strokeRect(6, 6, w - 12, h - 12);
+        ctx.font = 'bold 78px Arial, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = sd.color;
+        ctx.fillText(sd.text, w / 2, h / 2 + 4);
+      });
+      const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+      const geo = new THREE.PlaneGeometry(7.5, 1.9);
+      this.disposables.push(tex, mat, geo);
+      const idx = Math.floor(sd.frac * N);
+      const s = this.samples[idx];
+      const lat = sd.side * (this.barrierOffset + 1.9);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(s.x + s.rx * lat, s.y + 6.4, s.z + s.rz * lat);
+      mesh.rotation.y = Math.atan2(-s.tx, -s.tz) + (sd.side > 0 ? Math.PI / 2 : -Math.PI / 2);
+      this.group.add(mesh);
+    }
+  }
+
+  // =============================================================================================
+  // Landmarks: gantry, pit building, tunnels, bridges
+  // =============================================================================================
+
+  private buildLandmarks(): void {
+    this.buildGantry();
+    this.buildPit();
+    if (this.def.tunnels) this.buildTunnels();
+    if (this.def.bridges) this.buildBridgeDecks();
+  }
+
+  private buildGantry(): void {
+    const s = this.samples[0];
+    const g = new THREE.Group();
+    g.position.set(s.x, s.y, s.z);
+    g.rotation.y = Math.atan2(-s.rz, s.rx);
+    const metal = new THREE.MeshStandardMaterial({ color: 0x1c1f24, metalness: 0.6, roughness: 0.4 });
+    this.disposables.push(metal);
+    const span = this.barrierOffset + 0.9;
+    const pillarGeo = new THREE.BoxGeometry(0.42, 6.6, 0.42);
+    const beamGeo = new THREE.BoxGeometry(span * 2 + 0.42, 0.95, 0.42);
+    this.disposables.push(pillarGeo, beamGeo);
+    for (const side of [-1, 1]) {
+      const p = new THREE.Mesh(pillarGeo, metal);
+      p.position.set(side * span, 3.3, 0);
+      p.castShadow = true;
+      g.add(p);
+    }
+    const beam = new THREE.Mesh(beamGeo, metal);
+    beam.position.set(0, 6.6, 0);
+    beam.castShadow = true;
+    g.add(beam);
+    const bannerTex = makeTexture(1024, 96, (ctx, w, h) => {
+      ctx.fillStyle = '#0b0e13';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#d8ff3c';
+      ctx.fillRect(0, h - 6, w, 6);
+      ctx.font = 'bold 48px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#f2f5f8';
+      ctx.fillText(this.name.toUpperCase(), w / 2, h / 2 - 2);
+    });
+    const bannerMat = new THREE.MeshBasicMaterial({ map: bannerTex });
+    const bannerGeo = new THREE.PlaneGeometry(Math.min(span * 1.8, 26), 0.8);
+    this.disposables.push(bannerTex, bannerMat, bannerGeo);
+    for (const side of [-1, 1]) {
+      const b = new THREE.Mesh(bannerGeo, bannerMat);
+      b.position.set(0, 6.6, side * 0.225);
+      if (side < 0) b.rotation.y = Math.PI;
+      g.add(b);
+    }
+    this.group.add(g);
+  }
+
+  private buildPit(): void {
+    const s = this.samples[Math.min(this.sampleCount - 1, 26)];
+    const side = 1;
+    const lat = side * (this.barrierOffset + 13);
+    const g = new THREE.Group();
+    g.position.set(s.x + s.rx * lat, s.y - 0.05, s.z + s.rz * lat);
+    g.rotation.y = Math.atan2(-s.rz, s.rx) + Math.PI / 2;
+    const night = this.def.palette.night;
+    const wallMat = new THREE.MeshStandardMaterial({ color: night ? 0x2a3040 : 0xe6e8ea, roughness: 0.7 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x1a1d22, roughness: 0.5, metalness: 0.4 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: night ? 0xffdf9a : 0x14202e,
+      emissive: night ? 0xffcf7a : 0x000000,
+      emissiveIntensity: night ? 0.9 : 0,
+      roughness: 0.1,
+      metalness: 0.6,
+    });
+    const bodyGeo = new THREE.BoxGeometry(22, 5.4, 9);
+    const roofGeo = new THREE.BoxGeometry(24, 0.4, 11);
+    const glassGeo = new THREE.BoxGeometry(19, 1.9, 0.14);
+    this.disposables.push(wallMat, roofMat, glassMat, bodyGeo, roofGeo, glassGeo);
+    const body = new THREE.Mesh(bodyGeo, wallMat);
+    body.position.y = 2.7;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    const roof = new THREE.Mesh(roofGeo, roofMat);
+    roof.position.y = 5.6;
+    roof.castShadow = true;
+    const glass = new THREE.Mesh(glassGeo, glassMat);
+    glass.position.set(0, 3.5, -4.53);
+    g.add(body, roof, glass);
+    this.group.add(g);
+  }
+
+  private buildTunnels(): void {
+    const N = this.sampleCount;
+    const range = (i: number) => this.inRange(((i % N) + N) % N / N, this.def.tunnels);
+    // Only build complete runs inside tunnel ranges.
+    const runs: Array<[number, number]> = [];
+    let start = -1;
+    for (let i = 0; i <= N; i++) {
+      const inside = i < N && range(i);
+      if (inside && start < 0) start = i;
+      if (!inside && start >= 0) {
+        runs.push([start, i - 1]);
+        start = -1;
+      }
+    }
+    if (runs.length === 0) return;
+    const W = this.barrierOffset + 0.55;
+    const H = 5.2;
+    const positions: number[] = [];
+    const indices: number[] = [];
+    const quad = (a: number[], b: number[], c: number[], d: number[]) => {
+      const base = positions.length / 3;
+      positions.push(...a, ...b, ...c, ...d);
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    for (const [a, b] of runs) {
+      for (let i = a; i < b; i++) {
+        const s0 = this.samples[i];
+        const s1 = this.samples[i + 1];
+        const P = (s: CenterSample, lat: number, up: number) => [s.x + s.rx * lat, s.y + lat * s.bank + up, s.z + s.rz * lat];
+        // Left wall, right wall, roof
+        quad(P(s0, -W, -0.2), P(s0, -W, H), P(s1, -W, H), P(s1, -W, -0.2));
+        quad(P(s0, W, -0.2), P(s0, W, H), P(s1, W, H), P(s1, W, -0.2));
+        quad(P(s0, -W, H), P(s0, W, H), P(s1, W, H), P(s1, -W, H));
+      }
+      // Portal headers
+      for (const end of [a, b]) {
+        const s = this.samples[((end % N) + N) % N];
+        const P = (lat: number, up: number) => [s.x + s.rx * lat, s.y + lat * s.bank + up, s.z + s.rz * lat];
+        quad(P(-W, H), P(W, H), P(W, H + 0.9), P(-W, H + 0.9));
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: 0x8a8d90, roughness: 0.95, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
+    this.disposables.push(geo, mat);
+
+    // Ceiling light strips inside each tunnel
+    const stripGeo = new THREE.BoxGeometry(0.22, 0.08, 1.1);
+    const stripMat = new THREE.MeshBasicMaterial({ color: 0xfff2cc });
+    this.disposables.push(stripGeo, stripMat);
+    const strips: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
+    for (const [a, b] of runs) {
+      for (let i = a + 4; i < b - 2; i += Math.max(4, Math.round(12 / Math.max(0.5, this.spacing)))) {
+        const s = this.samples[i];
+        strips.push({ x: s.x, y: s.y + H - 0.16, z: s.z, yaw: Math.atan2(-s.tx, -s.tz), sx: 1, sy: 1, sz: 1 });
+      }
+    }
+    this.addInstanced(stripGeo, stripMat, strips, false);
+  }
+
+  private buildBridgeDecks(): void {
+    const N = this.sampleCount;
+    const runs: Array<[number, number]> = [];
+    let start = -1;
+    for (let i = 0; i <= N; i++) {
+      const inside = i < N && this.inRange(i / N, this.def.bridges);
+      if (inside && start < 0) start = i;
+      if (!inside && start >= 0) {
+        runs.push([start, i - 1]);
+        start = -1;
+      }
+    }
+    if (runs.length === 0) return;
+    const W = this.barrierOffset + this.barrierThickness;
+    const positions: number[] = [];
+    const indices: number[] = [];
+    const quad = (a: number[], b: number[], c: number[], d: number[]) => {
+      const base = positions.length / 3;
+      positions.push(...a, ...b, ...c, ...d);
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    const DECK = 1.1;
+    for (const [a, b] of runs) {
+      for (let i = a; i < b; i++) {
+        const s0 = this.samples[i];
+        const s1 = this.samples[i + 1];
+        const P = (s: CenterSample, lat: number, dy: number) => [s.x + s.rx * lat, s.y + lat * s.bank + dy, s.z + s.rz * lat];
+        // Underside + two outer faces
+        quad(P(s0, -W, -DECK), P(s0, W, -DECK), P(s1, W, -DECK), P(s1, -W, -DECK));
+        quad(P(s0, -W, -DECK), P(s1, -W, -DECK), P(s1, -W, 0), P(s0, -W, 0));
+        quad(P(s0, W, -DECK), P(s1, W, -DECK), P(s1, W, 0), P(s0, W, 0));
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.9, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = true;
+    this.group.add(mesh);
+    this.disposables.push(geo, mat);
+  }
+
+  // =============================================================================================
+  // Queries
+  // =============================================================================================
+
+  surfaceOf(handle: number): SurfaceDef {
+    return this.surfaceMap.get(handle) ?? SURFACES.asphalt;
+  }
+
+  /** Nearest centreline sample. Uses a local window first, then a full scan if far away. */
+  nearestSample(x: number, z: number, hint: number): number {
+    const N = this.sampleCount;
+    let best = -1;
+    let bestD = Infinity;
+    const scan = (from: number, to: number) => {
+      for (let k = from; k <= to; k++) {
+        const idx = ((k % N) + N) % N;
+        const s = this.samples[idx];
+        const dx = s.x - x;
+        const dz = s.z - z;
+        const d = dx * dx + dz * dz;
+        if (d < bestD) {
+          bestD = d;
+          best = idx;
+        }
+      }
+    };
+    const half = Math.min(N - 1, Math.round(45 / Math.max(0.5, this.spacing)) + 8);
+    scan(hint - half, hint + half);
+    const limit = Math.max(30, this.barrierOffset + 22);
+    if (bestD > limit * limit || best < 0) {
+      best = -1;
+      bestD = Infinity;
+      scan(0, N - 1);
+    }
+    return best;
+  }
+
+  /** Lateral offset (m, positive to the right) of a point from the centreline sample. */
+  lateralAt(x: number, z: number, idx: number): { lateral: number; along: number } {
+    const s = this.samples[idx];
+    const dx = x - s.x;
+    const dz = z - s.z;
+    return { lateral: dx * s.rx + dz * s.rz, along: dx * s.tx + dz * s.tz };
+  }
+
+  /** Centreline pose at a sample: returns world position (at CoG height) and heading. */
+  poseAt(idx: number, cogHeight: number, lateral = 0): { x: number; y: number; z: number; yaw: number } {
+    const s = this.samples[((idx % this.sampleCount) + this.sampleCount) % this.sampleCount];
+    const yaw = Math.atan2(-s.tx, -s.tz);
+    return {
+      x: s.x + s.rx * lateral,
+      y: s.y + lateral * s.bank + cogHeight + 0.03,
+      z: s.z + s.rz * lateral,
+      yaw,
+    };
+  }
+
+  dispose(scene: THREE.Scene): void {
+    scene.remove(this.group);
+    for (const d of this.disposables) d.dispose();
+    for (const body of this.fixedBodies) this.world.removeRigidBody(body);
+    this.fixedBodies.length = 0;
+    this.surfaceMap.clear();
+  }
+}
+
+export { Track as Circuit };

@@ -6,15 +6,16 @@ import type { SurfaceDef } from '../engine/Surface';
 import { Car, type CarInput } from '../vehicles/Car';
 import { CarModel, type CarModelOptions } from '../vehicles/CarModel';
 import type { CarConfig, CarSetup } from '../vehicles/CarConfig';
-import { TestCircuit } from '../tracks/TestCircuit';
+import { Track } from '../tracks/Track';
+import { DEFAULT_CIRCUIT_ID, getCircuitDef } from '../tracks/circuits';
 import { ChaseCamera } from '../cameras/ChaseCamera';
 import { LapTimer } from '../systems/LapTimer';
 
 export const FIXED_DT = 1 / 120;
 
-/** 0 = far chase, 1 = close chase, 2 = cockpit, 3 = hood */
-export type CameraMode = 0 | 1 | 2 | 3;
-export const CAMERA_NAMES = ['Chase', 'Close chase', 'Cockpit', 'Hood'];
+/** 0 = far chase, 1 = close chase, 2 = cockpit, 3 = hood, 4 = circuit overview */
+export type CameraMode = 0 | 1 | 2 | 3 | 4;
+export const CAMERA_NAMES = ['Chase', 'Close chase', 'Cockpit', 'Hood', 'Overview'];
 
 const SKY_VERT = /* glsl */ `
   varying vec3 vDir;
@@ -30,13 +31,15 @@ const SKY_FRAG = /* glsl */ `
   uniform vec3 horizonColor;
   uniform vec3 bottomColor;
   uniform vec3 sunDir;
+  uniform vec3 sunTint;
+  uniform float sunPower;
   void main() {
     vec3 d = normalize(vDir);
     float h = d.y;
     vec3 col = mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55));
     col = mix(col, bottomColor, smoothstep(0.0, -0.22, h));
     float s = max(dot(d, normalize(sunDir)), 0.0);
-    col += vec3(1.0, 0.86, 0.62) * (pow(s, 420.0) * 2.4 + pow(s, 10.0) * 0.2);
+    col += sunTint * (pow(s, 420.0) * sunPower + pow(s, 10.0) * sunPower * 0.08);
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -44,27 +47,31 @@ const SKY_FRAG = /* glsl */ `
 `;
 
 /**
- * Driving scene: physics world, test circuit, active car and camera.
+ * Driving scene: physics world, active circuit, active car and camera.
  * Owns its own THREE.Scene; the Game owns the renderer and the loop.
  */
 export class DriveSession {
   readonly scene = new THREE.Scene();
   private world!: RAPIER.World;
-  private track!: TestCircuit;
+  private track!: Track;
   private car!: Car;
   private model!: CarModel;
   private readonly chase = new ChaseCamera(1);
   private timer!: LapTimer;
   private sun!: THREE.DirectionalLight;
+  private hemi!: THREE.HemisphereLight;
   private sky!: THREE.Mesh;
   private skyMat!: THREE.ShaderMaterial;
   private cockpitLight!: THREE.PointLight;
+  private headlights: THREE.SpotLight[] = [];
+  private headlightTargets: THREE.Object3D[] = [];
   private readonly sunDir = new THREE.Vector3(0.52, 0.62, 0.38).normalize();
   private readonly skyPos = new THREE.Vector3();
 
   private cfg!: CarConfig;
   private cameraFov = 58;
   private sampleIdx = 0;
+  private lateral = 0;
   private simTime = 0;
   private physicsMs = 0;
   private readonly carPos = new THREE.Vector3();
@@ -74,10 +81,11 @@ export class DriveSession {
   private readonly _fwd = new THREE.Vector3();
   private readonly _look = new THREE.Vector3();
   cameraMode: CameraMode = 0;
+  circuitId = DEFAULT_CIRCUIT_ID;
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {}
 
-  init(cfg: CarConfig, options: CarModelOptions, setup: CarSetup): void {
+  init(cfg: CarConfig, options: CarModelOptions, setup: CarSetup, circuitId = DEFAULT_CIRCUIT_ID): void {
     // ---- Scene ----
     this.scene.fog = new THREE.Fog(0xbcd4e8, 200, 1250);
 
@@ -98,6 +106,8 @@ export class DriveSession {
         horizonColor: { value: new THREE.Color(0xbcd8f0) },
         bottomColor: { value: new THREE.Color(0x8fa3b5) },
         sunDir: { value: this.sunDir.clone() },
+        sunTint: { value: new THREE.Color(1.0, 0.86, 0.62) },
+        sunPower: { value: 2.4 },
       },
     });
     const skyGeo = new THREE.SphereGeometry(2600, 32, 16);
@@ -105,16 +115,17 @@ export class DriveSession {
     this.sky.frustumCulled = false;
     this.scene.add(this.sky);
 
-    this.scene.add(new THREE.HemisphereLight(0xaecbff, 0x51603f, 0.85));
+    this.hemi = new THREE.HemisphereLight(0xaecbff, 0x51603f, 0.85);
+    this.scene.add(this.hemi);
 
     this.sun = new THREE.DirectionalLight(0xfff0d8, 3.1);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
-    sc.left = -50;
-    sc.right = 50;
-    sc.top = 50;
-    sc.bottom = -50;
+    sc.left = -55;
+    sc.right = 55;
+    sc.top = 55;
+    sc.bottom = -55;
     sc.near = 1;
     sc.far = 320;
     this.sun.shadow.bias = -0.0004;
@@ -126,17 +137,82 @@ export class DriveSession {
     this.cockpitLight = new THREE.PointLight(0xfff1dd, 0, 3.5, 2);
     this.scene.add(this.cockpitLight);
 
-    // ---- Physics world + track ----
+    // Headlights for night circuits
+    for (let i = 0; i < 2; i++) {
+      const light = new THREE.SpotLight(0xf2f6ff, 0, 85, 0.58, 0.65, 1.25);
+      light.castShadow = false;
+      const target = new THREE.Object3D();
+      this.scene.add(light, target);
+      light.target = target;
+      this.headlights.push(light);
+      this.headlightTargets.push(target);
+    }
+
+    // ---- Physics world + circuit ----
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = FIXED_DT;
-    this.track = new TestCircuit(this.world);
+    this.circuitId = circuitId;
+    this.track = new Track(this.world, circuitId);
     this.scene.add(this.track.group);
-
-    this.timer = new LapTimer(this.track.sampleCount, this.track.gridSample);
+    this.timer = this.makeTimer();
+    this.applyTheme();
     this.setCar(cfg, options, setup);
 
     window.addEventListener('resize', this.onResize);
     this.resize();
+  }
+
+  private makeTimer(): LapTimer {
+    return new LapTimer({
+      trackId: this.track.id,
+      sampleCount: this.track.sampleCount,
+      spacing: this.track.spacing,
+      halfWidth: this.track.halfWidth,
+      kerbWidth: this.track.kerbWidth,
+      sectors: this.track.def.sectors,
+    });
+  }
+
+  /** Apply the circuit's sky, fog, sun, hemisphere and exposure. */
+  private applyTheme(): void {
+    const pal = this.track.def.palette;
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.setHex(pal.fogColor);
+    fog.near = pal.fogNear;
+    fog.far = pal.fogFar;
+    this.sunDir.set(pal.sunDir[0], pal.sunDir[1], pal.sunDir[2]).normalize();
+    const u = this.skyMat.uniforms;
+    (u.topColor.value as THREE.Color).setHex(pal.skyTop);
+    (u.horizonColor.value as THREE.Color).setHex(pal.skyHorizon);
+    (u.bottomColor.value as THREE.Color).setHex(pal.skyBottom);
+    (u.sunDir.value as THREE.Vector3).copy(this.sunDir);
+    (u.sunTint.value as THREE.Color).setHex(pal.sunColor);
+    (u.sunPower.value as number) = pal.night ? 0.6 : 2.4;
+    this.hemi.color.setHex(pal.hemiSky);
+    this.hemi.groundColor.setHex(pal.hemiGround);
+    this.hemi.intensity = pal.hemiIntensity;
+    this.sun.color.setHex(pal.sunColor);
+    this.sun.intensity = pal.sunIntensity;
+    this.renderer.toneMappingExposure = pal.exposure;
+    this.scene.environmentIntensity = pal.night ? 0.18 : 0.55;
+    for (const l of this.headlights) l.intensity = pal.night ? 750 : 0;
+  }
+
+  /** Switch circuit: rebuild the track, timer and sky, then place the car on the grid. */
+  setCircuit(circuitId: string): void {
+    const id = getCircuitDef(circuitId).id;
+    if (this.track && id === this.circuitId) return;
+    if (this.track) this.track.dispose(this.scene);
+    this.circuitId = id;
+    this.track = new Track(this.world, id);
+    this.scene.add(this.track.group);
+    this.timer = this.makeTimer();
+    this.applyTheme();
+    this.sampleIdx = this.track.gridSample;
+    if (this.car) {
+      this.timer.resetSession(this.track.gridSample);
+      this.placeCarAt(this.track.gridSample, true);
+    }
   }
 
   /** Swap the active car (or rebuild it with new paint / wheels / setup) and put it on the grid. */
@@ -198,7 +274,7 @@ export class DriveSession {
       return;
     }
     if (input.consumePress('KeyC')) {
-      this.cameraMode = ((this.cameraMode + 1) % 4) as CameraMode;
+      this.cameraMode = ((this.cameraMode + 1) % CAMERA_NAMES.length) as CameraMode;
     }
 
     const carInput: CarInput = {
@@ -222,7 +298,8 @@ export class DriveSession {
     const t = this.car.body.translation();
     const idx = this.track.nearestSample(t.x, t.z, this.sampleIdx);
     this.sampleIdx = idx;
-    this.timer.update(dt, idx);
+    this.lateral = this.track.lateralAt(t.x, t.z, idx).lateral;
+    this.timer.update(dt, idx, this.lateral);
   }
 
   render(alpha: number, frameDt: number): void {
@@ -233,12 +310,33 @@ export class DriveSession {
 
     const camera = this.chase.camera;
     const mode = this.cameraMode;
+    const fog = this.scene.fog as THREE.Fog;
+    const pal = this.track.def.palette;
+    if (mode === 4) {
+      // Pull the fog back in the circuit overview so the whole lap stays visible
+      const span = Math.max(this.track.bounds.maxX - this.track.bounds.minX, this.track.bounds.maxZ - this.track.bounds.minZ);
+      fog.near = Math.max(pal.fogNear, span * 0.7);
+      fog.far = Math.max(pal.fogFar, span * 3.2);
+    } else {
+      fog.near = pal.fogNear;
+      fog.far = pal.fogFar;
+    }
 
     if (mode <= 1) {
       this.chase.mode = mode;
       this.chase.setFov(this.cameraFov);
       this.chase.update(frameDt, this.carPos, this.carQuat, this.car.speed, braking);
       this.cameraFov = camera.fov;
+    } else if (mode === 4) {
+      // Circuit overview: fixed camera framing the whole loop
+      const ov = this.track.overview;
+      camera.position.copy(ov.position);
+      camera.lookAt(ov.target);
+      this.cameraFov += (48 - this.cameraFov) * (1 - Math.exp(-frameDt * 8));
+      if (Math.abs(camera.fov - this.cameraFov) > 0.02) {
+        camera.fov = this.cameraFov;
+        camera.updateProjectionMatrix();
+      }
     } else {
       // Cockpit / hood: rigidly attached to the body
       const eye = this.cfg.body.cockpit.eye;
@@ -272,6 +370,22 @@ export class DriveSession {
         camera.updateProjectionMatrix();
       }
     }
+
+    // Headlights follow the body
+    if (this.track.def.palette.night) {
+      const cog = this.cfg.cogHeight;
+      const frontZ = this.cfg.body.cabin.windshieldBase[0] - 1.55;
+      const half = this.cfg.width * 0.3;
+      for (let i = 0; i < 2; i++) {
+        const side = i === 0 ? -1 : 1;
+        this._fwd.set(side * half, 0.62 - cog, frontZ).applyQuaternion(this.carQuat).add(this.carPos);
+        this.headlights[i].position.copy(this._fwd);
+        this._look.set(side * half * 0.6, 0.05 - cog, frontZ - 18).applyQuaternion(this.carQuat).add(this.carPos);
+        this.headlightTargets[i].position.copy(this._look);
+        this.headlightTargets[i].updateMatrixWorld();
+      }
+    }
+
     // Sun and shadow frustum follow the car so shadows stay sharp
     this.sun.position.copy(this.carPos).addScaledVector(this.sunDir, 110);
     this.sun.target.position.copy(this.carPos);
@@ -283,7 +397,7 @@ export class DriveSession {
 
     // Cockpit fill light
     if (mode === 2) {
-      this.cockpitLight.intensity = 1.6;
+      this.cockpitLight.intensity = this.track.def.palette.night ? 2.6 : 1.6;
       this.cockpitLight.position.copy(camera.position);
       this.cockpitLight.position.y -= 0.05;
     } else {
@@ -323,9 +437,12 @@ export class DriveSession {
     const r = this.car.body.rotation();
     const v = this.car.body.linvel();
     const a = this.car.body.angvel();
+    const offTrack = Math.abs(this.lateral) > this.track.halfWidth + this.track.kerbWidth + 0.6;
     return {
       carId: this.cfg.id,
       carName: this.cfg.name,
+      circuitId: this.track.id,
+      circuitName: this.track.name,
       simTime: this.simTime,
       speedKmh: this.car.speedAbs * 3.6,
       forwardSpeed: this.car.speed,
@@ -343,8 +460,20 @@ export class DriveSession {
       currentLap: this.timer.current,
       lastLap: this.timer.last,
       bestLap: this.timer.best,
+      sector1: this.timer.sector1,
+      sector2: this.timer.sector2,
+      splitsLast: [...this.timer.splitsLast] as [number | null, number | null, number | null],
+      invalid: this.timer.invalid,
+      invalidReason: this.timer.invalidReason,
+      lastValid: this.timer.lastValid,
+      lastInvalidReason: this.timer.lastInvalidReason,
+      validLaps: this.timer.validLaps,
+      invalidLaps: this.timer.invalidLaps,
       sampleIdx: this.sampleIdx,
+      lateral: this.lateral,
+      offTrack,
       trackLength: this.track.length,
+      trackTheme: this.track.def.theme,
       pos: { x: t.x, y: t.y, z: t.z },
       quat: { x: r.x, y: r.y, z: r.z, w: r.w },
       vel: { x: v.x, y: v.y, z: v.z },
