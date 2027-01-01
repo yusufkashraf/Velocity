@@ -240,6 +240,7 @@ export class CarModel {
   private build(): void {
     const cfg = this.cfg;
     const body = cfg.body;
+    const vWidth = body.visualWidth ?? cfg.width;
     const cog = cfg.cogHeight;
     const opt = this.options;
     const D = this.disposables;
@@ -315,9 +316,9 @@ export class CarModel {
     // ---------- Body shell ----------
     // Smooth lofted shell: closed side profile x rounded cross-sections, wheel-arch flaring and
     // a shoulder line, so the paint reads as curved panels rather than an extruded slab.
-    const bodyDepth = cfg.width - 0.14;
+    const bodyDepth = vWidth - 0.14;
     const bodyGeo = loftBodyGeometry({
-      width: cfg.width,
+      width: vWidth,
       wheelbase: cfg.wheelbase,
       frontWeight: cfg.frontWeight,
       wheelRadius: cfg.wheelRadius,
@@ -484,11 +485,11 @@ export class CarModel {
 
     // ---------- Front end ----------
     // Grille / lower intake
-    addBox(carbon, cfg.width * 0.52, 0.16, 0.09, 0, cfg.height * 0.26, frontZ - 0.015);
+    addBox(carbon, vWidth * 0.52, 0.16, 0.09, 0, cfg.height * 0.26, frontZ - 0.015);
     // Splitter
-    addBox(carbon, cfg.width * 0.94, 0.04, 0.32, 0, 0.2, frontZ + 0.24);
+    addBox(carbon, vWidth * 0.94, 0.04, 0.32, 0, 0.2, frontZ + 0.24);
     // Front bumper cover (detachable part, paint colour)
-    registerPart('frontBumper', paint, [boxFrame(cfg.width * 0.95, 0.2, 0.24, 0, 0.43, frontZ + 0.04)]);
+    registerPart('frontBumper', paint, [boxFrame(vWidth * 0.95, 0.2, 0.24, 0, 0.43, frontZ + 0.04)]);
 
     // Headlights: sit just below the top of the nose (one detachable assembly)
     void topY;
@@ -496,15 +497,15 @@ export class CarModel {
     const hlZ = frontZ - 0.01;
     const lampGeos: THREE.BufferGeometry[] = [];
     if (body.headlights === 'slim') {
-      lampGeos.push(boxFrame(0.36, 0.065, 0.08, cfg.width * 0.3, hlY, hlZ), boxFrame(0.36, 0.065, 0.08, -cfg.width * 0.3, hlY, hlZ));
+      lampGeos.push(boxFrame(0.36, 0.065, 0.08, vWidth * 0.3, hlY, hlZ), boxFrame(0.36, 0.065, 0.08, -vWidth * 0.3, hlY, hlZ));
     } else if (body.headlights === 'bar') {
-      lampGeos.push(boxFrame(cfg.width * 0.62, 0.06, 0.08, 0, hlY, hlZ));
+      lampGeos.push(boxFrame(vWidth * 0.62, 0.06, 0.08, 0, hlY, hlZ));
     } else if (body.headlights === 'round') {
-      lampGeos.push(cylFrame(0.11, 0.1, cfg.width * 0.31, hlY, hlZ, 'z'), cylFrame(0.11, 0.1, -cfg.width * 0.31, hlY, hlZ, 'z'));
+      lampGeos.push(cylFrame(0.11, 0.1, vWidth * 0.31, hlY, hlZ, 'z'), cylFrame(0.11, 0.1, -vWidth * 0.31, hlY, hlZ, 'z'));
     } else {
       // quad: two round lamps per side
       for (const sx of [-1, 1]) {
-        lampGeos.push(cylFrame(0.085, 0.09, sx * cfg.width * 0.25, hlY, hlZ, 'z'), cylFrame(0.085, 0.09, sx * cfg.width * 0.39, hlY, hlZ, 'z'));
+        lampGeos.push(cylFrame(0.085, 0.09, sx * vWidth * 0.25, hlY, hlZ, 'z'), cylFrame(0.085, 0.09, sx * vWidth * 0.39, hlY, hlZ, 'z'));
       }
     }
     registerPart('lights', headMat, lampGeos, false);
@@ -513,58 +514,58 @@ export class CarModel {
     const tlY = Math.max(0.4, profileTopAt(maxZ - 0.3) - 0.14);
     const tlZ = rearZ + 0.01;
     if (body.taillights === 'strip') {
-      addBox(this.brakeMat, cfg.width * 0.72, 0.055, 0.08, 0, tlY, tlZ);
+      addBox(this.brakeMat, vWidth * 0.72, 0.055, 0.08, 0, tlY, tlZ);
     } else if (body.taillights === 'bar') {
-      addBox(this.brakeMat, 0.46, 0.08, 0.08, cfg.width * 0.29, tlY, tlZ);
-      addBox(this.brakeMat, 0.46, 0.08, 0.08, -cfg.width * 0.29, tlY, tlZ);
+      addBox(this.brakeMat, 0.46, 0.08, 0.08, vWidth * 0.29, tlY, tlZ);
+      addBox(this.brakeMat, 0.46, 0.08, 0.08, -vWidth * 0.29, tlY, tlZ);
     } else if (body.taillights === 'round') {
       for (const sx of [-1, 1]) {
-        addCylinder(this.brakeMat, 0.085, 0.09, sx * cfg.width * 0.25, tlY, tlZ, 'z');
-        addCylinder(this.brakeMat, 0.085, 0.09, sx * cfg.width * 0.37, tlY, tlZ, 'z');
+        addCylinder(this.brakeMat, 0.085, 0.09, sx * vWidth * 0.25, tlY, tlZ, 'z');
+        addCylinder(this.brakeMat, 0.085, 0.09, sx * vWidth * 0.37, tlY, tlZ, 'z');
       }
     } else {
       // triple: three slim bars per side
       for (const sx of [-1, 1]) {
         for (let k = 0; k < 3; k++) {
-          addBox(this.brakeMat, 0.09, 0.07, 0.08, sx * (cfg.width * 0.24 + k * 0.11), tlY + 0.1, tlZ - 0.01);
+          addBox(this.brakeMat, 0.09, 0.07, 0.08, sx * (vWidth * 0.24 + k * 0.11), tlY + 0.1, tlZ - 0.01);
         }
       }
     }
     // Diffuser
-    addBox(carbon, cfg.width * 0.76, 0.13, 0.2, 0, cfg.height * 0.23, rearZ - 0.02);
+    addBox(carbon, vWidth * 0.76, 0.13, 0.2, 0, cfg.height * 0.23, rearZ - 0.02);
     // Rear bumper cover (detachable part)
-    registerPart('rearBumper', paint, [boxFrame(cfg.width * 0.92, 0.2, 0.22, 0, 0.43, rearZ - 0.04)]);
+    registerPart('rearBumper', paint, [boxFrame(vWidth * 0.92, 0.2, 0.22, 0, 0.43, rearZ - 0.04)]);
     // Exhaust
     const exY = cfg.height * 0.21;
     if (body.exhaust.side) {
-      addCylinder(carbon, 0.05, 0.16, cfg.width * 0.5 + 0.02, 0.28, 0.3, 'x');
+      addCylinder(carbon, 0.05, 0.16, vWidth * 0.5 + 0.02, 0.28, 0.3, 'x');
     } else {
       const n = body.exhaust.pipes;
-      const xs = n === 1 ? [cfg.width * 0.3] : n === 2 ? [-cfg.width * 0.24, cfg.width * 0.24] : [-cfg.width * 0.32, -cfg.width * 0.22, cfg.width * 0.22, cfg.width * 0.32];
+      const xs = n === 1 ? [vWidth * 0.3] : n === 2 ? [-vWidth * 0.24, vWidth * 0.24] : [-vWidth * 0.32, -vWidth * 0.22, vWidth * 0.22, vWidth * 0.32];
       for (const x of xs) addCylinder(discMat, 0.045, 0.16, x, exY, rearZ + 0.02, 'z');
     }
 
     // ---------- Wing / spoiler (detachable part) ----------
     const deckY = body.cabin.rearGlassBase[1];
     if (body.wing === 'lip') {
-      registerPart('spoiler', paint, [boxFrame(cfg.width * 0.7, 0.04, 0.16, 0, deckY + 0.04, body.cabin.rearGlassBase[0] + 0.36, 0.1)]);
+      registerPart('spoiler', paint, [boxFrame(vWidth * 0.7, 0.04, 0.16, 0, deckY + 0.04, body.cabin.rearGlassBase[0] + 0.36, 0.1)]);
     } else if (body.wing === 'wing') {
       const wy = deckY + 0.2;
       const wz = rearZ - 0.3;
       registerPart('spoiler', carbon, [
-        boxFrame(cfg.width * 0.82, 0.035, 0.26, 0, wy, wz, 0.1),
-        boxFrame(0.04, 0.2, 0.12, cfg.width * 0.28, wy - 0.1, wz),
-        boxFrame(0.04, 0.2, 0.12, -cfg.width * 0.28, wy - 0.1, wz),
+        boxFrame(vWidth * 0.82, 0.035, 0.26, 0, wy, wz, 0.1),
+        boxFrame(0.04, 0.2, 0.12, vWidth * 0.28, wy - 0.1, wz),
+        boxFrame(0.04, 0.2, 0.12, -vWidth * 0.28, wy - 0.1, wz),
       ]);
     } else if (body.wing === 'bigWing') {
       const wy = body.cabin.roofRear[1] + 0.1;
       const wz = rearZ - 0.22;
       registerPart('spoiler', carbon, [
-        boxFrame(cfg.width * 0.92, 0.04, 0.36, 0, wy, wz, 0.12),
-        boxFrame(0.035, wy - deckY - 0.05, 0.14, cfg.width * 0.3, (wy + deckY) * 0.5, wz),
-        boxFrame(0.035, wy - deckY - 0.05, 0.14, -cfg.width * 0.3, (wy + deckY) * 0.5, wz),
-        boxFrame(0.025, 0.17, 0.42, cfg.width * 0.47, wy, wz),
-        boxFrame(0.025, 0.17, 0.42, -cfg.width * 0.47, wy, wz),
+        boxFrame(vWidth * 0.92, 0.04, 0.36, 0, wy, wz, 0.12),
+        boxFrame(0.035, wy - deckY - 0.05, 0.14, vWidth * 0.3, (wy + deckY) * 0.5, wz),
+        boxFrame(0.035, wy - deckY - 0.05, 0.14, -vWidth * 0.3, (wy + deckY) * 0.5, wz),
+        boxFrame(0.025, 0.17, 0.42, vWidth * 0.47, wy, wz),
+        boxFrame(0.025, 0.17, 0.42, -vWidth * 0.47, wy, wz),
       ]);
     }
 
@@ -576,18 +577,18 @@ export class CarModel {
       const y1 = profileTopAt(z1) + 0.02;
       const len = Math.hypot(z1 - z0, y1 - y0);
       const rx = -Math.atan2(y1 - y0, z1 - z0);
-      registerPart('bonnet', paint, [boxFrame(cfg.width * 0.76, 0.03, len, 0, (y0 + y1) * 0.5, (z0 + z1) * 0.5, rx)]);
+      registerPart('bonnet', paint, [boxFrame(vWidth * 0.76, 0.03, len, 0, (y0 + y1) * 0.5, (z0 + z1) * 0.5, rx)]);
     }
 
     // ---------- Details ----------
     // Side skirts
-    addBox(carbon, 0.05, 0.1, cfg.wheelbase * 0.78, cfg.width * 0.5 - 0.01, 0.19, 0);
-    addBox(carbon, 0.05, 0.1, cfg.wheelbase * 0.78, -(cfg.width * 0.5 - 0.01), 0.19, 0);
+    addBox(carbon, 0.05, 0.1, cfg.wheelbase * 0.78, vWidth * 0.5 - 0.01, 0.19, 0);
+    addBox(carbon, 0.05, 0.1, cfg.wheelbase * 0.78, -(vWidth * 0.5 - 0.01), 0.19, 0);
     // Side intakes (ahead of the rear wheels)
     const toFront = cfg.wheelbase * (1 - cfg.frontWeight);
     const toRear = cfg.wheelbase * cfg.frontWeight;
-    addBox(carbon, 0.04, 0.16, 0.36, cfg.width * 0.5 - 0.01, 0.52, toRear - 0.95);
-    addBox(carbon, 0.04, 0.16, 0.36, -(cfg.width * 0.5 - 0.01), 0.52, toRear - 0.95);
+    addBox(carbon, 0.04, 0.16, 0.36, vWidth * 0.5 - 0.01, 0.52, toRear - 0.95);
+    addBox(carbon, 0.04, 0.16, 0.36, -(vWidth * 0.5 - 0.01), 0.52, toRear - 0.95);
     // Mirrors (separate detachable parts)
     const mirrorX = halfWidthAt(body.cabin.windshieldBase[1]) + 0.06;
     registerPart('mirrorR', accentMat, [boxFrame(0.14, 0.06, 0.1, mirrorX, body.cabin.windshieldBase[1] + 0.04, body.cabin.windshieldBase[0] - 0.16)], false);
@@ -596,8 +597,8 @@ export class CarModel {
     if (body.scoop) {
       const hoodZ = (minZ + body.cabin.windshieldBase[0]) * 0.5;
       const hoodY = profileTopAt(hoodZ + 0.1);
-      addBox(carbon, cfg.width * 0.32, 0.09, 0.56, 0, hoodY + 0.035, hoodZ + 0.1, -0.05, true);
-      addBox(carbon, cfg.width * 0.26, 0.06, 0.08, 0, hoodY + 0.078, hoodZ - 0.12);
+      addBox(carbon, vWidth * 0.32, 0.09, 0.56, 0, hoodY + 0.035, hoodZ + 0.1, -0.05, true);
+      addBox(carbon, vWidth * 0.26, 0.06, 0.08, 0, hoodY + 0.078, hoodZ - 0.12);
     }
 
     // ---------- Wheel arches ----------
@@ -607,7 +608,7 @@ export class CarModel {
     for (const sx of [-1, 1]) {
       for (const z of [-toFront, toRear]) {
         const arch = new THREE.Mesh(archGeo, carbon);
-        arch.position.set(sx * (cfg.width * 0.5 - 0.03), cfg.wheelRadius - cog, z);
+        arch.position.set(sx * (vWidth * 0.5 - 0.03), cfg.wheelRadius - cog, z);
         this.bodyGroup.add(arch);
       }
     }
@@ -617,7 +618,7 @@ export class CarModel {
     const cabZMid = (cab.windshieldBase[0] + cab.roofRear[0]) * 0.5;
     const dashY = cab.windshieldBase[1] - 0.15;
     const dashZ = cab.windshieldBase[0] + 0.17;
-    const driverX = -cfg.width * 0.17;
+    const driverX = -vWidth * 0.17;
     const seatZ = cabZMid + 0.42;
     const roofZ0 = cab.roofFront[0];
     const roofZ1 = cab.roofRear[0];
@@ -669,7 +670,7 @@ export class CarModel {
     addBox(dialMat, 0.22, 0.05, 0.008, 0, cab.roofFront[1] - 0.13, roofZ0 + 0.15);
 
     // Gauges: two dials with needles (tachometer left, speedometer right), on top of the dash face
-    const dialGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.014, 20);
+    const dialGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.014, 12);
     dialGeo.rotateX(Math.PI / 2);
     D.push(dialGeo);
     const needleGeo = new THREE.BoxGeometry(0.006, 0.054, 0.005);
@@ -702,7 +703,7 @@ export class CarModel {
 
     // Seats (the driver seat lines up with the driver's eye)
     for (const sx of [-1, 1]) {
-      const seatX = sx < 0 ? driverX : cfg.width * 0.18;
+      const seatX = sx < 0 ? driverX : vWidth * 0.18;
       addBox(seatMat, 0.46, 0.12, 0.52, seatX, 0.44, seatZ);
       addBox(seatMat, 0.46, 0.62, 0.1, seatX, 0.74, seatZ + 0.26, 0.18);
       addBox(seatMat, 0.25, 0.16, 0.09, seatX, 1.03, seatZ + 0.32, 0.18);
@@ -787,14 +788,14 @@ export class CarModel {
       };
 
       // Tyre: open tread tube plus two sidewall rings, so the rim stays visible
-      const tread = push(new THREE.CylinderGeometry(r, r, width, 28, 1, true));
+      const tread = push(new THREE.CylinderGeometry(r, r, width, 20, 1, true));
       tread.rotateZ(Math.PI / 2);
       const treadMesh = new THREE.Mesh(tread, tireMat);
       treadMesh.castShadow = true;
       outer.add(treadMesh);
       this.tireMeshes.push(treadMesh);
       for (const s of [1, -1]) {
-        const wall = push(new THREE.RingGeometry(r * 0.68, r, 28));
+        const wall = push(new THREE.RingGeometry(r * 0.68, r, 20));
         wall.rotateY((s * Math.PI) / 2);
         const m = new THREE.Mesh(wall, tireMat);
         m.position.x = s * w2;
@@ -802,16 +803,16 @@ export class CarModel {
       }
 
       // Brake disc spins with the wheel
-      const discGeo = push(new THREE.CylinderGeometry(r * 0.56, r * 0.56, 0.035, 20));
+      const discGeo = push(new THREE.CylinderGeometry(r * 0.56, r * 0.56, 0.035, 12));
       discGeo.rotateZ(Math.PI / 2);
       outer.add(new THREE.Mesh(discGeo, discMat));
 
       // Rim barrel (thin open tube) and lips
-      const barrelGeo = push(new THREE.CylinderGeometry(r * 0.7, r * 0.7, width * 0.9, 24, 1, true));
+      const barrelGeo = push(new THREE.CylinderGeometry(r * 0.7, r * 0.7, width * 0.9, 12, 1, true));
       barrelGeo.rotateZ(Math.PI / 2);
       outer.add(new THREE.Mesh(barrelGeo, rimDarkMat));
       for (const s of [1, -1]) {
-        const lipGeo = push(new THREE.TorusGeometry(r * 0.69, 0.02, 6, 24));
+        const lipGeo = push(new THREE.TorusGeometry(r * 0.69, 0.02, 4, 12));
         lipGeo.rotateY(Math.PI / 2);
         const lip = new THREE.Mesh(lipGeo, rimMat);
         lip.position.x = s * w2 * 0.9;
@@ -819,26 +820,26 @@ export class CarModel {
       }
 
       if (opt.wheelStyle === 'dish') {
-        const faceGeo = push(new THREE.CylinderGeometry(r * 0.67, r * 0.67, width * 0.4, 24));
+        const faceGeo = push(new THREE.CylinderGeometry(r * 0.67, r * 0.67, width * 0.4, 16));
         faceGeo.rotateZ(Math.PI / 2);
         const face = new THREE.Mesh(faceGeo, rimMat);
         face.position.x = w2 * 0.32;
         outer.add(face);
-        const capGeo = push(new THREE.CylinderGeometry(r * 0.24, r * 0.24, width * 0.46, 16));
+        const capGeo = push(new THREE.CylinderGeometry(r * 0.24, r * 0.24, width * 0.46, 10));
         capGeo.rotateZ(Math.PI / 2);
         const cap = new THREE.Mesh(capGeo, rimDarkMat);
         cap.position.x = w2 * 0.34;
         outer.add(cap);
       } else {
         // Open spoke design: hub and spokes in the wheel plane
-        const hubGeo = push(new THREE.CylinderGeometry(r * 0.19, r * 0.19, width * 0.5, 14));
+        const hubGeo = push(new THREE.CylinderGeometry(r * 0.19, r * 0.19, width * 0.5, 8));
         hubGeo.rotateZ(Math.PI / 2);
         const hub = new THREE.Mesh(hubGeo, rimMat);
         hub.position.x = w2 * 0.28;
         outer.add(hub);
         const count = opt.wheelStyle === 'star' ? 5 : 10;
         // Tapered spoke: wide at the hub, narrow at the rim lip, sitting in the wheel plane
-        const spokeGeo = push(new THREE.CylinderGeometry(count === 5 ? 0.022 : 0.016, count === 5 ? 0.05 : 0.032, r * 0.54, 6));
+        const spokeGeo = push(new THREE.CylinderGeometry(count === 5 ? 0.022 : 0.016, count === 5 ? 0.05 : 0.032, r * 0.54, 4));
         spokeGeo.translate(0, r * 0.37, 0);
         for (let k = 0; k < count; k++) {
           const holder = new THREE.Group();
@@ -865,7 +866,7 @@ export class CarModel {
 
     // ---------- Contact shadow (soft blob under the car; the real shadow map fades at speed) ----------
     const shadowTex = sharedMat('contactShadowTex', makeContactShadowTexture as unknown as () => THREE.Material) as unknown as THREE.Texture;
-    const shadowGeo = new THREE.PlaneGeometry(cfg.width * 1.6, cfg.length * 1.14);
+    const shadowGeo = new THREE.PlaneGeometry(vWidth * 1.6, cfg.length * 1.14);
     shadowGeo.rotateX(-Math.PI / 2);
     const shadowMat = sharedMat('contactShadowMat', () => new THREE.MeshBasicMaterial({
       map: shadowTex,

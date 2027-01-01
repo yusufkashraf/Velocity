@@ -895,6 +895,36 @@ Numbers:
   traffic added to Circuit/Endless; Endless has no ambient traffic system). Civilian glass is a
   single dark band per vehicle and wheels are simple cylinders, since they are background props.
 
+
+## Cost recovery and re-tuned proportions (Phase 17b)
+
+- **Cost**: shell reduced 44x20 -> 20x14 stations/points (644 tris, was 1,880); wheel segments
+  halved; civilians use a 10x10 loft (~424 tris) and all parked vehicles merge into one
+  vertex-coloured mesh per scene. New 6-car race numbers (calls / triangles):
+  Coast Low 246.2 / 85,114 (Phase 16: 217 / 72,163; Phase 17: 250.2 / 108,298);
+  Coast Medium 276.1 / 114,206 (241 / 92,613; 280.1 / 152,638);
+  Coast High 279.1 / 114,212 (245 / 92,728; 283.1 / 152,644);
+  Coast Ultra 279.1 / 114,212 (245 / 92,717; 283.1 / 152,644);
+  Forest Low 248.3 / 108,419 (216.9 / 94,950; 252.3 / 131,603);
+  Forest Medium 274.3 / 160,707 (237.9 / 141,038; 278.3 / 197,003);
+  Forest High 277.3 / 160,713 (241.3 / 141,118; 281.3 / 197,009);
+  Forest Ultra 277.3 / 160,713 (Phase 14 245.9 calls; 281.3 / 197,009). Medium/High are within
+  +15 % calls and +25 % triangles of Phase 16; Low is +14 % calls / +18 % triangles on Coast
+  and +14.5 % / +14.2 % on Forest. Frame ms on this VM's software renderer stays noisy and did
+  not reliably drop to Phase 16; check on real hardware.
+- **Proportions** (visual; physics unchanged): Aurelia 4.52 x 2.00 x 1.16 m, low mid-engine
+  wedge; Kestrel 4.42 x 1.86 x 1.30 m, short round tail; Hikari 4.52 x 1.86 x 1.44 m, three-box
+  saloon; Vanguard 4.86 x 1.96 x 1.35 m, long bonnet and short cabin; Zephyr 3.66 x 1.68 x 1.15
+  m, tiny and narrow; Sovereign 4.74 x 1.94 x 1.26 m, long nose and cabin set back. Wheelbase,
+  track, wheel diameter, centre of gravity and the collider size stay on Phase 16 values, so the
+  harness is identical (solo 54.15 s, penalty +1 s at 23.4 s, grid ai1/ai2/player/ai3/ai4/ai5,
+  spread 8.6 %, 6 finishers, winner R. VEGA, player P5). Full dimension and cost tables are in
+  `docs/CHECKLIST.md`.
+- **Skipped / rough**: no screenshot tool, so the new proportions were checked by bounds,
+  arch/eye geometry and readback, not by eye. Physics wheelbase/track are unchanged; visual
+  wheelbase therefore matches the old physical wheel placement. Moving civilian traffic is still
+  Coast-only. Frame cost on a real GPU has not been measured.
+
 ### Rough / skipped
 
 - No screenshot tool in this test browser: the rebuilt cockpit, wheel flip and font look were

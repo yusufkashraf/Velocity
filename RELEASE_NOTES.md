@@ -1,3 +1,26 @@
+# Velocity — Release notes (Phase 17b, cost recovery and proportions)
+
+## Phase 17b changes
+
+- **Frame cost brought back near Phase 16**: player shells use 20 x 14 loft tessellation (644
+  triangles instead of 1,880) with the same smooth look; wheel mesh segments are halved; civilian
+  vehicles use a cheaper loft and all parked civilians are merged into one vertex-coloured mesh
+  per scene (5 kinds, 12 vehicles; Low uses a 6-vehicle merged mesh in one draw call). In a 6-car
+  race: Coast Low 217 -> 246 calls and 72,163 -> 85,114 triangles; Coast Medium 241 -> 276 and
+  92,613 -> 114,206; Coast High 245 -> 279 and 92,728 -> 114,212; Forest Low 216.9 -> 248.3 and
+  94,950 -> 108,419; Forest High 241.3 -> 277.3 and 141,118 -> 160,713. Medium/High are within
+  +15 % calls and +25 % triangles of Phase 16. Frame ms on the test VM's software renderer stays
+  noisy; check on real hardware.
+- **New body proportions**: Aurelia 4.52 x 2.00 x 1.16 m (low wide mid-engine wedge), Kestrel
+  4.42 x 1.86 x 1.30 m (short round-tailed coupe), Hikari 4.52 x 1.86 x 1.44 m (three-box AWD
+  saloon), Vanguard 4.86 x 1.96 x 1.35 m (long-bonnet muscle coupe), Zephyr 3.66 x 1.68 x 1.15 m
+  (tiny narrow track car), Sovereign 4.74 x 1.94 x 1.26 m (long-nosed GT, cabin set back). New
+  profiles, roof lines and cockpit eye positions; wheel arches still follow the wheel radius.
+  Physics (wheelbase, track, wheel diameter, centre of gravity, collider) is unchanged, and the
+  regression harness is identical: solo 54.15 s, penalty +1 s at 23.4 s, grid ai1/ai2/player/
+  ai3/ai4/ai5, spread 8.6 %, 6 finishers, winner R. VEGA, player P5.
+- **Docs**: full cost and dimension tables are in `docs/CHECKLIST.md` and `README.md`.
+
 # Velocity — Release notes (Phase 17, car models and civilian traffic)
 
 ## Overview

@@ -43,20 +43,15 @@ function profileLines(body: LoftCfg['body']): Lines {
   const pts = body.profile;
   let minZ = Infinity;
   let maxZ = -Infinity;
-  let topIdx = 0;
   for (let i = 0; i < pts.length; i++) {
     if (pts[i][0] < minZ) minZ = pts[i][0];
     if (pts[i][0] > maxZ) maxZ = pts[i][0];
-    if (pts[i][1] > pts[topIdx][1]) topIdx = i;
   }
-  // Walk from the highest point forward and backward along the polygon until the z extremes
-  // turn back (the nose and the tail): those two runs are the upper line.
-  const pts2 = pts.map(([z, y]) => ({ z, y }));
-  // Simpler and robust: for each z, take the max and min y of all edges crossing that z.
+  // For each z, take the max and min y of all edges crossing that z.
   const segs: Array<[number, number, number, number]> = [];
-  for (let i = 0; i < pts2.length; i++) {
-    const a = pts2[i];
-    const b = pts2[(i + 1) % pts2.length];
+  for (let i = 0; i < pts.length; i++) {
+    const a = { z: pts[i][0], y: pts[i][1] };
+    const b = { z: pts[(i + 1) % pts.length][0], y: pts[(i + 1) % pts.length][1] };
     segs.push([a.z, a.y, b.z, b.y]);
   }
   const top = (z: number): number => {
@@ -114,7 +109,8 @@ export function loftBodyGeometry(cfg: LoftCfg): THREE.BufferGeometry {
   const baseHalf = cfg.width * 0.5 - 0.075;
   const bevel = 0.03;
 
-  const stations = cfg.stations ?? 44;
+  // 20 stations x 14 ring points keeps the silhouette smooth at a third of the old cost
+  const stations = cfg.stations ?? 20;
   const zs: number[] = [];
   const tops: number[] = [];
   const bots: number[] = [];
@@ -142,7 +138,7 @@ export function loftBodyGeometry(cfg: LoftCfg): THREE.BufferGeometry {
     [0.32, 0.995],
     [0.0, 1.0],
   ];
-  const wantLevels = cfg.halfCount ?? fullLevels.length;
+  const wantLevels = cfg.halfCount ?? 8;
   const ringLevels = wantLevels >= fullLevels.length
     ? fullLevels
     : Array.from({ length: wantLevels }, (_, i) => fullLevels[Math.round((i * (fullLevels.length - 1)) / (wantLevels - 1))]);
@@ -319,7 +315,7 @@ function partBox(w: number, h: number, d: number, x: number, y: number, z: numbe
 }
 
 /** Civilian vehicle geometry in car-local space: y up from the ground (0), front = -z. */
-export function civilianGeometry(kind: CivilianKind): THREE.BufferGeometry {
+export function civilianGeometry(kind: CivilianKind, paint?: number): THREE.BufferGeometry {
   const sp = CIV_SPECS[kind];
   const parts: THREE.BufferGeometry[] = [];
   const white: [number, number, number] = [1, 1, 1];
@@ -335,8 +331,8 @@ export function civilianGeometry(kind: CivilianKind): THREE.BufferGeometry {
     frontWeight: 0.5,
     wheelRadius: sp.wheels[0]?.[1] ?? 0.32,
     // Low detail: these are background vehicles drawn in one instanced mesh per kind
-    stations: 18,
-    halfCount: 8,
+    stations: 10,
+    halfCount: 6,
     body: {
       profile: sp.profile,
       taperStart: sp.height * 0.58,
@@ -355,12 +351,10 @@ export function civilianGeometry(kind: CivilianKind): THREE.BufferGeometry {
   const cH = cy1 - cy0;
   const cW = sp.width * (kind === 'truck' ? 0.84 : 0.8);
   parts.push(partBox(cW, cH, cLen, 0, (cy0 + cy1) * 0.5, (cz0 + cz1) * 0.5, glassCol));
-  // Windscreen front face (slightly raked)
-  parts.push(partBox(cW * 0.94, cH * 0.95, 0.04, 0, (cy0 + cy1) * 0.5 + 0.02, cz0 - 0.02, glassCol, 0.35));
   // Wheels: simple dark cylinders across the car
   for (const [wz, wr, ww] of sp.wheels) {
     for (const sx of [-1, 1]) {
-      const g = new THREE.CylinderGeometry(wr, wr, ww, 6);
+      const g = new THREE.CylinderGeometry(wr, wr, ww, 5);
       g.rotateZ(Math.PI / 2);
       g.translate(sx * (sp.width * 0.5 - ww * 0.4), wr, wz);
       parts.push(colorize(g, dark[0], dark[1], dark[2]));
@@ -387,6 +381,18 @@ export function civilianGeometry(kind: CivilianKind): THREE.BufferGeometry {
 
   const merged = mergeGeometries(parts, false);
   for (const p of parts) p.dispose();
+  if (merged && paint !== undefined) {
+    // Multiply only the white body vertices by the paint colour (dark glass, lamps and
+    // bumpers keep their own colours).
+    const c = new THREE.Color(paint);
+    const attr = merged.getAttribute('color') as THREE.BufferAttribute;
+    for (let i = 0; i < attr.count; i++) {
+      if (attr.getX(i) > 0.99 && attr.getY(i) > 0.99 && attr.getZ(i) > 0.99) {
+        attr.setXYZ(i, c.r, c.g, c.b);
+      }
+    }
+    attr.needsUpdate = true;
+  }
   if (merged) {
     merged.computeBoundingSphere();
     merged.computeBoundingBox();

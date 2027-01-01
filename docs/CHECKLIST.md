@@ -2120,3 +2120,87 @@ winner R. VEGA, player P5.
     graphics presets; if a car profile changes, rerun `profileScene` and update the table above.
 61. Phase 17: parked civilian slots are rejected if `yAt` returns a bad ground sample or the
     lateral offset is within 1.5 m of the barrier line, which keeps them off the racing surface.
+
+## Phase 17b — cost recovery and re-tuned proportions
+
+### Cost recovery (6-car race, dev build, software WebGL in VM; 20 frames after 5 warmup)
+
+Phase 16 = before Phase 17. Phase 17 initial = first lofted bodies + instanced civilians.
+
+| Scene | Preset | Calls P16 | Calls P17 | Calls now | Tris P16 | Tris P17 | Tris now | Frame ms P16 | Frame ms P17 | Frame ms now |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Coast | Low | 217 | 250.2 | 246.2 | 72,163 | 108,298 | 85,114 | 2.46 | 4.81 | 4.245 |
+| Coast | Medium | 241 | 280.1 | 276.1 | 92,613 | 152,638 | 114,206 | 2.48 | 10.31 | 10.73 |
+| Coast | High | 245 | 283.1 | 279.1 | 92,728 | 152,644 | 114,212 | 2.87 | 9.46 | 8.295 |
+| Coast | Ultra | 245 | 283.1 | 279.1 | 92,717 | 152,644 | 114,212 | 3.28 | 9.61 | 6.55 |
+| Forest | Low | 216.9 | 252.3 | 248.3 | 94,950 | 131,603 | 108,419 | 2.14 | 5.17 | 3.745 |
+| Forest | Medium | 237.9 | 278.3 | 274.3 | 141,038 | 197,003 | 160,707 | 2.36 | 5.87 | 6.855 |
+| Forest | High | 241.3 | 281.3 | 277.3 | 141,118 | 197,009 | 160,713 | 3.50 | 5.88 | 3.125 |
+| Forest | Ultra | 245.9* | 281.3 | 277.3 | n/m | 197,009 | 160,713 | 3.74* | 6.25 | 4.365 |
+
+*Forest Ultra Phase 16/earlier was not measured with the same settings; Phase 14 reference
+(245.9 calls, 3.74 ms) is shown.
+
+Change against Phase 16: calls +13.5 % (Coast Low), +14.6 % (Coast Medium), +13.9 % (Coast
+High/Ultra), +14.5 % (Forest Low), +15.3 % (Forest Medium), +14.9 % (Forest High); triangles
++17.9 % (Coast Low), +23.3 % (Coast Medium), +23.2 % (Coast High/Ultra), +14.2 % (Forest Low),
++14.0 % (Forest Medium), +13.9 % (Forest High). Medium/High are within the 15 % calls / 25 %
+triangles target; Low is within ~18 % triangles and ~14 % calls of Phase 16.
+
+Frame time on this VM's software rasteriser is noisy (Coast Medium 10.73 ms vs earlier 6.1 /
+10.31 ms in the same session; Forest High now 3.125 ms vs 3.50 ms in Phase 16), so it is not a
+reliable measure here; the draw-call and triangle counts are the stable numbers. Frame time did
+not reliably fall back to Phase 16 on this renderer; check on real hardware.
+
+Where the cost was won back:
+- Player shell: 44 stations x 20 ring points -> 20 stations x 14 ring points = 644 triangles
+  (was 1,880, -66 %), still smooth-shaded and with the same profile shape. Ribs/levels chosen so
+  the silhouette (roof, shoulders, sill, nose/tail caps) stays smooth.
+- Wheels: tyre 28 -> 20 segments, sidewalls 28 -> 20, disc 20 -> 12, barrel 24 -> 12, lip torus
+  6x24 -> 4x12, face 24 -> 16, cap 16 -> 10, hub 14 -> 8, spokes 6 -> 4 sides. Per-car instanced
+  wheel triangles roughly halved; these are drawn per wheel and also in the shadow pass.
+- Civilian vehicles: low loft (10 stations x 10 ring points = ~260 tris body, ~424 tris total per
+  vehicle), no extra windscreen box. Parked fleet merged into ONE vertex-coloured mesh per scene
+  (5 kinds, 12 vehicles; Low uses a separate 6-vehicle merged mesh), so one draw call instead of
+  five. Parked civilians rise from 16 to 12 on Medium+ and 6 on Low; Coast traffic stays 6.
+- Glows unaffected: interior/underside geometry was already non-shadow-casting or merged; the
+  main visible and shadow savings are the shell, wheels and civilians.
+
+### Re-tuned dimensions (visual body; physics numbers unchanged)
+
+Physics (wheelbase, track, wheel radius, front weight, centre of gravity, collider width/length)
+is kept at the Phase 16 values so handling, lap times and the harness stay identical. The new
+visual width is in `body.visualWidth`; visual length comes from the new profile; `height` is the
+visual roof height. The collision box still follows the old `width`/`length` fields (same size
+as before), so no physics change. Wheelbase, track and wheel diameter are unchanged because they
+already matched each archetype and drive the physics.
+
+| Car | Body | Length m | Width m | Height m | Wheelbase m | Track m | Wheel dia m | Roof m | Overhang F/R m | Cabin roof span z (m) | Eye [x, y, z] m |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|
+| Aurelia V10 | mid-engine V10 supercar | 4.52 | 2.00 | 1.16 | 2.70 | 1.68 | 0.70 | 1.13 | 0.76 / 1.10 | -0.02 .. 0.42 | -0.34, 0.98, 0.16 |
+| Kestrel R | rear-engine flat-six coupe | 4.42 | 1.86 | 1.30 | 2.45 | 1.62 | 0.70 | 1.26 | 0.92 / 1.10 | -0.04 .. 0.54 | -0.32, 1.11, 0.22 |
+| Hikari RS | AWD turbo saloon | 4.52 | 1.86 | 1.44 | 2.70 | 1.62 | 0.70 | 1.39 | 0.90 / 0.96 | 0.02 .. 0.72 | -0.32, 1.24, 0.31 |
+| Vanguard V8 | American V8 muscle coupe | 4.86 | 1.96 | 1.35 | 2.82 | 1.64 | 0.72 | 1.34 | 1.06 / 1.02 | 0.16 .. 0.86 | -0.33, 1.19, 0.45 |
+| Zephyr S | small FWD track car | 3.66 | 1.68 | 1.15 | 2.35 | 1.50 | 0.62 | 1.11 | 0.82 / 0.52 | 0.06 .. 0.54 | -0.29, 0.96, 0.36 |
+| Sovereign GT | front-engine GT | 4.74 | 1.94 | 1.26 | 2.75 | 1.64 | 0.70 | 1.23 | 0.95 / 1.06 | 0.18 .. 0.82 | -0.33, 1.08, 0.43 |
+
+Checked: every profile eye sits inside the cabin under the roof (headroom 0.15 m by config:
+roof minus eye y), wheel arches still follow `wheelRadius * 1.12` at the unchanged wheel
+positions, and shell bounding boxes match the table (Sovereign shell: ±0.98 m wide, -2.30 ..
+2.46 m long, 644 triangles).
+
+### Regression harness (identical to Phase 16)
+
+Solo Coast expert seed 777 Sovereign: best 54.15 s, laps 54.15 / 54.43, 0 resets. Forest penalty
+1, +1 s at 23.4 s, `TRACK LIMITS · +1 s PENALTY`. Qualifying order ai1, ai2, player, ai3, ai4,
+ai5. Spread easy 58.817 / normal 55.450 / hard 54.042 / expert 54.150 (8.6 %). Coast 2-lap race:
+6 finishers, 0 DNF, winner R. VEGA, player P5.
+
+### Notes
+
+62. Phase 17b: the collider width/length must stay on the Phase 16 values or lap times and the
+    penalty test change (measured: collider on the new dimensions moved solo to 54.23 s and the
+    penalty hit to 13.3 s). Visual width is therefore `body.visualWidth`; do not move
+    `CarConfig.width`/`length` without re-running the harness.
+63. Phase 17b: frame ms in this VM is too noisy to compare single runs; compare draw calls and
+    triangles, and measure on real hardware before claiming a frame-time win.

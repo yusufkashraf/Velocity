@@ -31,6 +31,8 @@ export interface CarBodySpec {
   taperStart: number;
   taperTop: number;
   taperAmount: number;
+  /** Visual body width used by the model only; the physics collider keeps `CarConfig.width`. */
+  visualWidth?: number;
   wing: 'none' | 'lip' | 'wing' | 'bigWing';
   headlights: 'slim' | 'round' | 'bar' | 'quad';
   taillights: 'strip' | 'round' | 'bar' | 'triple';

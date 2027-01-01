@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CenterSample } from '../tracks/centerline';
-import { civilianGeometry, CIVILIAN_COLOURS } from '../vehicles/carBody';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { civilianGeometry, CIVILIAN_COLOURS, type CivilianKind } from '../vehicles/carBody';
 
 /**
  * Ambient life: cheap, pooled and switchable (user setting + graphics preset).
@@ -87,8 +88,11 @@ export class AmbientLife {
 
   private traffic: Traffic[] = [];
   private trafficMesh: THREE.InstancedMesh | null = null;
-  /** Parked civilian vehicles (hatchbacks / saloons / vans) around the circuit paddock and verges */
-  private civs: Array<{ kind: string; mesh: THREE.InstancedMesh; total: number }> = [];
+  /** Parked civilian vehicles: one merged mesh for the full set, one small one for Low */
+  private civMesh: THREE.Mesh | null = null;
+  private civLowMesh: THREE.Mesh | null = null;
+  private civFullN = 0;
+  private civLowN = 0;
 
   constructor() {
     this.group.name = 'ambient';
@@ -219,16 +223,16 @@ export class AmbientLife {
     this.disposables.push(merged, tm, tmesh);
   }
 
-  /** Parked civilian vehicles: a few low-detail instanced kinds placed outside the barrier. */
+  /** Parked civilian vehicles: one merged, vertex-coloured mesh for the whole scene. */
   private buildCivilians(t: AmbientTrack): void {
     const N = t.sampleCount;
-    // mix: car-park hatchbacks and saloons, a couple of vans and lorries, one bus
-    const plan: Array<[string, number]> = [['hatch', 6], ['saloon', 4], ['van', 3], ['truck', 2], ['bus', 1]];
+    const plan: Array<[CivilianKind, number]> = [['hatch', 5], ['saloon', 3], ['van', 2], ['truck', 1], ['bus', 1]];
+    const lowPlan: Record<string, number> = { hatch: 4, saloon: 1, van: 1 };
+    type Slot = { kind: CivilianKind; x: number; y: number; z: number; yaw: number; col: number; low: boolean };
+    const slots: Slot[] = [];
     let k = 0;
     for (const [kind, want] of plan) {
-      const geo = civilianGeometry(kind as 'hatch');
-      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.18 });
-      const slots: Array<{ x: number; y: number; z: number; yaw: number; col: number }> = [];
+      let kept = 0;
       for (let i = 0; i < want; i++, k++) {
         // Deterministic spread around the lap. Coast land side is positive lateral (the side
         // away from the sea); other circuits use both verges. Set back from the barrier so
@@ -244,45 +248,77 @@ export class AmbientLife {
         const x = s.x + s.rx * lat;
         const z = s.z + s.rz * lat;
         const yaw = Math.atan2(s2.x - s.x, s2.z - s.z) + (side > 0 ? 0 : Math.PI);
-        slots.push({ x, y: y0, z, yaw, col: CIVILIAN_COLOURS[k % CIVILIAN_COLOURS.length] });
+        const low = kept < (lowPlan[kind] ?? 0);
+        kept++;
+        slots.push({ kind, x, y: y0, z, yaw, col: CIVILIAN_COLOURS[k % CIVILIAN_COLOURS.length], low });
       }
-      if (!slots.length) { geo.dispose(); mat.dispose(); continue; }
-      const mesh = new THREE.InstancedMesh(geo, mat, slots.length);
-      mesh.name = 'parkedCivilians';
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
-      mesh.frustumCulled = false;
-      const p = new THREE.Vector3();
-      const q = new THREE.Quaternion();
-      const sc = new THREE.Vector3(1, 1, 1);
-      for (let i = 0; i < slots.length; i++) {
-        const c = slots[i];
-        p.set(c.x, c.y, c.z);
-        q.setFromAxisAngle(_up, c.yaw);
-        _m.compose(p, q, sc);
-        mesh.setMatrixAt(i, _m);
-        mesh.setColorAt(i, new THREE.Color(c.col));
+    }
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.18 });
+    this.disposables.push(mat);
+    const full = this.buildCivMesh(slots, mat);
+    if (full) {
+      full.name = 'parkedCivilians';
+      this.group.add(full);
+      this.civMesh = full;
+      this.civFullN = slots.length;
+    }
+    const lowSlots = slots.filter((s) => s.low);
+    if (lowSlots.length && lowSlots.length < slots.length) {
+      const low = this.buildCivMesh(lowSlots, mat);
+      if (low) {
+        low.visible = false;
+        this.group.add(low);
+        this.civLowMesh = low;
+        this.civLowN = lowSlots.length;
       }
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.count = 0;
-      this.group.add(mesh);
-      this.civs.push({ kind, mesh, total: slots.length });
-      this.disposables.push(geo, mat, mesh);
+    } else if (full) {
+      this.civLowMesh = full;
+      this.civLowN = slots.length;
     }
   }
 
-  private clearCivilians(): void {
-    for (const c of this.civs) {
-      const mesh = c.mesh;
-      this.group.remove(mesh);
-      const geo = mesh.geometry;
-      const mat = mesh.material;
-      this.disposables = this.disposables.filter((d) => d !== mesh && d !== geo && d !== mat);
-      geo.dispose();
-      (mat as THREE.Material).dispose();
+  private buildCivMesh(slots: Array<{ kind: CivilianKind; x: number; y: number; z: number; yaw: number; col: number }>, mat: THREE.Material): THREE.Mesh | null {
+    if (!slots.length) return null;
+    const parts: THREE.BufferGeometry[] = [];
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const pos = new THREE.Vector3();
+    const one = new THREE.Vector3(1, 1, 1);
+    for (const c of slots) {
+      const g = civilianGeometry(c.kind, c.col);
+      q.setFromAxisAngle(_up, c.yaw);
+      pos.set(c.x, c.y, c.z);
+      m.compose(pos, q, one);
+      g.applyMatrix4(m);
+      parts.push(g);
     }
-    this.civs = [];
+    const merged = mergeGeometries(parts, false);
+    for (const g of parts) g.dispose();
+    if (!merged) return null;
+    merged.computeBoundingSphere();
+    merged.computeBoundingBox();
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    this.disposables.push(merged);
+    return mesh;
+  }
+
+  private clearCivilians(): void {
+    for (const mesh of [this.civMesh, this.civLowMesh]) {
+      if (!mesh) continue;
+      this.group.remove(mesh);
+      if (mesh.geometry) {
+        this.disposables = this.disposables.filter((d) => d !== mesh.geometry);
+        mesh.geometry.dispose();
+      }
+      this.disposables = this.disposables.filter((d) => d !== mesh);
+    }
+    this.civMesh = null;
+    this.civLowMesh = null;
+    this.civFullN = 0;
+    this.civLowN = 0;
   }
 
   private clearCoast(): void {
@@ -345,12 +381,11 @@ export class AmbientLife {
     for (const m of [this.birdMesh, this.hullMesh, this.sailMesh, this.foamMesh, this.trafficMesh]) {
       if (m) m.visible = full;
     }
-    for (const c of this.civs) {
-      if (!c.mesh) continue;
-      c.mesh.visible = on;
-      // Low keeps a few hatchbacks / a saloon around so the scene still feels alive
-      const lowN = c.kind === 'hatch' ? Math.min(4, c.total) : c.kind === 'saloon' || c.kind === 'van' ? Math.min(1, c.total) : 0;
-      c.mesh.count = this.presetOn ? c.total : lowN;
+    // Parked civilians: one merged draw either way; Low uses the smaller merged mesh
+    if (this.civMesh && this.civLowMesh) {
+      const useLow = !this.presetOn && this.civLowMesh !== this.civMesh;
+      this.civMesh.visible = on && !useLow;
+      this.civLowMesh.visible = on && useLow;
     }
   }
 
@@ -474,7 +509,7 @@ export class AmbientLife {
       boats: this.boats.length,
       foam: this.foams.length,
       traffic: this.traffic.length,
-      civilians: this.civs.reduce((n, c) => n + c.mesh.count, 0),
+      civilians: this.presetOn ? this.civFullN : this.civLowN,
     };
   }
 
@@ -493,6 +528,7 @@ export class AmbientLife {
     this.sailMesh = null;
     this.foamMesh = null;
     this.trafficMesh = null;
-    this.civs = [];
+    this.civMesh = null;
+    this.civLowMesh = null;
   }
 }
