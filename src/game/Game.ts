@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import RAPIER from '@dimforge/rapier3d-compat';
 import { Input } from '../engine/Input';
 import { FixedLoop } from '../engine/FixedLoop';
 import { DriveSession, FIXED_DT, CAMERA_NAMES } from './DriveSession';
@@ -128,7 +127,6 @@ export class Game {
 
   async init(): Promise<void> {
     this.bootMark('init start');
-    await RAPIER.init();
     this.bootMark('rapier');
 
     // ---- Renderer ----

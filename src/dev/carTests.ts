@@ -3,7 +3,7 @@
  * Loaded on demand from the browser console / test harness: `await import('/src/dev/carTests.ts')`.
  * Not imported by the game bundle.
  */
-import RAPIER from '@dimforge/rapier3d-compat';
+import RAPIER from '@dimforge/rapier3d';
 import { Quaternion, Vector3 } from 'three';
 import { Car, type CarInput } from '../vehicles/Car';
 import { CARS, getCarConfig } from '../vehicles/cars';

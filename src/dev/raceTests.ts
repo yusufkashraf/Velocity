@@ -2,7 +2,7 @@
  * Headless tests for the racing line and the AI driver (and later full races).
  * Not part of the production bundle; import from the browser console / tests.
  */
-import RAPIER from '@dimforge/rapier3d-compat';
+import RAPIER from '@dimforge/rapier3d';
 import { CARS, getCarConfig } from '../vehicles/cars';
 import { defaultSetup } from '../vehicles/CarConfig';
 import { Car } from '../vehicles/Car';

@@ -15,7 +15,7 @@
  *  - Championship: 5 rounds, points 10-8-6-5-4-3, saved in localStorage.
  */
 import * as THREE from 'three';
-import RAPIER from '@dimforge/rapier3d-compat';
+import RAPIER from '@dimforge/rapier3d';
 import type { SurfaceDef } from '../engine/Surface';
 import { Car, type CarInput } from '../vehicles/Car';
 import { CarModel } from '../vehicles/CarModel';

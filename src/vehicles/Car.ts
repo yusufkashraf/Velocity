@@ -1,4 +1,4 @@
-import RAPIER from '@dimforge/rapier3d-compat';
+import RAPIER from '@dimforge/rapier3d';
 import { Quaternion, Vector3 } from 'three';
 import { carDerived, COMPOUND_GRIP, defaultSetup, SUSPENSION_SCALE, type CarConfig, type CarSetup } from './CarConfig';
 import { Drivetrain } from './Drivetrain';

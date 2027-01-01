@@ -1,4 +1,4 @@
-import RAPIER from '@dimforge/rapier3d-compat';
+import RAPIER from '@dimforge/rapier3d';
 import { Quaternion, Vector3 } from 'three';
 import { COMPOUND_GRIP, type CarConfig, type Compound } from '../vehicles/CarConfig';
 import { Car } from '../vehicles/Car';

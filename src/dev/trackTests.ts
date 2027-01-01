@@ -3,7 +3,7 @@
  * flying lap on a circuit in a fresh Rapier world. Used during tuning and for the
  * lap-time matrix in docs/CHECKLIST.md. Not part of the production bundle.
  */
-import RAPIER from '@dimforge/rapier3d-compat';
+import RAPIER from '@dimforge/rapier3d';
 import { CARS, getCarConfig } from '../vehicles/cars';
 import { defaultSetup } from '../vehicles/CarConfig';
 import { Car } from '../vehicles/Car';

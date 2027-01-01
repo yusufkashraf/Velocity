@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { makeAsphaltTexture } from '../fx/Textures';
-import RAPIER from '@dimforge/rapier3d-compat';
+import RAPIER from '@dimforge/rapier3d';
 import { SURFACES, type SurfaceDef } from '../engine/Surface';
 import { getCircuitDef, type TrackDef } from './circuits';
 import { buildCenterline, type CenterSample } from './centerline';
