@@ -565,16 +565,16 @@ export class CarModel {
       addBox(darkTrim, w + 0.05, h + 0.045, 0.06, x, tlY, rearZ - 0.035);
       addBox(this.brakeMat, w, h, 0.03, x, tlY, tlZ + 0.004);
       const sx = Math.sign(x) || 1;
-      addBox(darkTrim, 0.06, h + 0.04, 0.24, sx * (halfW - 0.072), tlY, rearZ - 0.14);
-      addBox(this.brakeMat, 0.028, h * 0.85, 0.2, sx * (halfW - 0.036), tlY, rearZ - 0.14);
+      addBox(darkTrim, 0.06, h + 0.04, 0.24, sx * (halfW - 0.105), tlY, rearZ - 0.14);
+      addBox(this.brakeMat, 0.028, h * 0.85, 0.2, sx * (halfW - 0.07), tlY, rearZ - 0.14);
     };
     if (body.taillights === 'strip') {
       addBox(darkTrim, vWidth * 0.76, 0.1, 0.06, 0, tlY, rearZ - 0.03);
       addBox(this.brakeMat, vWidth * 0.7, 0.05, 0.03, 0, tlY, tlZ + 0.004);
       for (const sx of [-1, 1]) {
         addBox(this.brakeMat, 0.05, 0.11, 0.03, sx * vWidth * 0.33, tlY, tlZ + 0.004);
-        addBox(darkTrim, 0.06, 0.14, 0.22, sx * (halfW - 0.072), tlY, rearZ - 0.13);
-        addBox(this.brakeMat, 0.028, 0.1, 0.18, sx * (halfW - 0.036), tlY, rearZ - 0.13);
+        addBox(darkTrim, 0.06, 0.14, 0.22, sx * (halfW - 0.105), tlY, rearZ - 0.13);
+        addBox(this.brakeMat, 0.028, 0.1, 0.18, sx * (halfW - 0.07), tlY, rearZ - 0.13);
       }
     } else if (body.taillights === 'bar') {
       for (const sx of [-1, 1]) wrapLamp(sx * vWidth * 0.29, 0.44, 0.07);
@@ -585,7 +585,7 @@ export class CarModel {
           addCyl(this.brakeMat, 0.078, 0.03, sx * vWidth * xd, tlY, rearZ + 0.006, 'z', 18);
         }
         addBox(darkTrim, 0.06, 0.16, 0.2, sx * (halfW - 0.026), tlY, rearZ - 0.1);
-        addBox(this.brakeMat, 0.028, 0.09, 0.16, sx * (halfW - 0.038), tlY, rearZ - 0.12);
+        addBox(this.brakeMat, 0.028, 0.09, 0.16, sx * (halfW - 0.072), tlY, rearZ - 0.12);
       }
     } else {
       for (const sx of [-1, 1]) {
@@ -594,8 +594,8 @@ export class CarModel {
           addBox(darkTrim, 0.075, 0.18, 0.05, x, tlY + 0.01, rearZ - 0.02);
           addBox(this.brakeMat, 0.058, 0.15, 0.025, x, tlY + 0.01, tlZ + 0.004);
         }
-        addBox(darkTrim, 0.06, 0.18, 0.22, sx * (halfW - 0.072), tlY, rearZ - 0.12);
-        addBox(this.brakeMat, 0.028, 0.09, 0.18, sx * (halfW - 0.036), tlY, rearZ - 0.12);
+        addBox(darkTrim, 0.06, 0.18, 0.22, sx * (halfW - 0.105), tlY, rearZ - 0.12);
+        addBox(this.brakeMat, 0.028, 0.09, 0.18, sx * (halfW - 0.07), tlY, rearZ - 0.12);
       }
     }
     // rear number-plate recess with plate
@@ -607,7 +607,7 @@ export class CarModel {
       const dy = 0.2;
       const dz0 = rearZ - 0.62;
       const dz1 = rearZ - 0.16;
-      addBox(carbon, vWidth * 0.66, 0.03, dz1 - dz0, 0, dy, (dz0 + dz1) * 0.5, 0.06);
+      addBox(carbon, vWidth * 0.62, 0.02, dz1 - dz0, 0, dy + 0.05, (dz0 + dz1) * 0.5, 0.06);
       for (let k = -2; k <= 2; k++) {
         addBox(carbon, 0.016, 0.1, dz1 - dz0, k * vWidth * 0.115, dy - 0.045, (dz0 + dz1) * 0.5, 0.06);
       }
@@ -630,8 +630,6 @@ export class CarModel {
         addCyl(carbon, 0.035, 0.104, x, exY, rearZ - 0.02, 'z', 16);
       }
     }
-    // rear tow hook
-    addBox(accentMat, 0.03, 0.075, 0.03, vWidth * 0.19, 0.2, rearZ - 0.08, -0.3);
 
     // ---------- Wing / spoiler: aerofoil element, end plates with thickness, deck mounts ----------
     const aerofoil = (span: number, chord: number, thick: number, aoa: number, y: number, z: number): THREE.BufferGeometry => {
@@ -723,9 +721,7 @@ export class CarModel {
       const zA = L.wheelZFront + L.archR;
       const zB = L.wheelZRear - L.archR;
       const sillLen = Math.max(0.2, zB - zA);
-      for (const sx of [-1, 1]) {
-        addBox(carbon, 0.05, 0.05, sillLen, sx * (halfW - 0.075), 0.2, (zA + zB) * 0.5);
-      }
+      void sillLen;
       const beltY = ws[1];
       const sideYAt = (y: number): number =>
         (halfW - 0.02) * (1 - body.taperAmount * clamp((y - body.taperStart) / Math.max(0.01, body.taperTop - body.taperStart), 0, 1) ** 2);
