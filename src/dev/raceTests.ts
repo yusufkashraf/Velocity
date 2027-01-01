@@ -322,7 +322,7 @@ export interface RaceTestResult {
   simSeconds: number;
   trackInfo: { n: number; sp: number; grid: number; len: number; offLimit: number };
   entrants: Array<{ name: string; carId: string; best: number | null; total: number | null; resets: number; recoveries: number; mistakes: number; offS: number; penalties: number }>;
-  trace?: Array<{ t: number; pos: number[]; kmh: number[]; idx: number[]; sp: number[]; ll: number[] }>;
+  trace?: Array<{ t: number; pos: number[]; kmh: number[]; idx: number[]; sp: number[]; ll: number[]; lat: number[] }>;
   dump: Array<{ name: string; lapsDone: number; lap: number; progress: number; idx: number; kmh: number; finished: boolean; lastLap: number | null; lapTimes: number[] }>;
 }
 
@@ -360,14 +360,14 @@ export function runRace(circuitId: string, playerCarId: string, laps: number, op
   const pIdx = director.player.idx;
   playerDriver.afterReset(pIdx);
   playerDriver.setLaunchLane(director.player.lateral);
-  playerDriver.beginLaunch();
+  playerDriver.beginLaunch(director.player.index * 0.3);
   const lights: Array<{ t: number; on: number }> = [];
   let lastOn = -1;
   let goAt: number | null = null;
   let simT = 0;
   const maxTime = opts.maxTime ?? 90 + laps * 150;
   const wall0 = performance.now();
-  const trace: Array<{ t: number; pos: number[]; kmh: number[]; idx: number[]; sp: number[]; ll: number[] }> = [];
+  const trace: Array<{ t: number; pos: number[]; kmh: number[]; idx: number[]; sp: number[]; ll: number[]; lat: number[]; dbg?: any; dbgAi?: any }> = [];
   let nextTrace = 0;
   while (!director.finished && simT < maxTime) {
     const pInput = director.state === 'countdown' ? { throttle: 0, brake: 0, steer: 0, handbrake: true, shiftUp: false, shiftDown: false, toggleAuto: false }
@@ -389,6 +389,7 @@ export function runRace(circuitId: string, playerCarId: string, laps: number, op
         idx: director.racers.map((r) => r.idx),
         sp: director.racers.map((r) => +r.samplePos.toFixed(0)),
         ll: director.racers.map((r) => r.lapLine),
+        lat: director.racers.map((r) => +r.lateral.toFixed(2)),
       });
     }
     if (director.state === 'countdown' && director.lightsOn !== lastOn) {

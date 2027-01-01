@@ -23,8 +23,8 @@ npm run preview   # serve the production build
 npm run typecheck # TypeScript only
 ```
 
-Open the URL, wait for the loading screen to fade, then drive. Click the page once if the keyboard
-does not respond.
+Open the URL, wait for the loading screen to fade, and the main menu appears. Click the page once
+if the keyboard does not respond.
 
 ## Controls
 
@@ -40,17 +40,40 @@ does not respond.
 | T             | Next circuit (circuit mode) / next endless mode (endless mode) |
 | R             | Reset the car onto the nearest track point (counts as a reset in an endless run) |
 | G             | Open / close the garage (car, circuit and endless mode selection) |
+| Esc (or Start / P) | Pause menu (Resume, Restart, Options, Quit to menu) |
+
+In menus: arrow keys or `W` / `S` move, `Enter` / `Space` select, `Esc` / `Backspace` go back; the
+main menu is also reachable with `G` → **MENU**.
+
+### Gamepad
+
+Any controller with a standard button / axis layout (Xbox, PlayStation, most generic pads) works
+next to the keyboard; the larger input wins, and the last device used sets the button hints.
+
+| Pad control | Action |
+| --- | --- |
+| Left stick | Steer (analog, with dead zone and sensitivity) |
+| RT / LT | Throttle / brake (analog triggers) |
+| A or X | Handbrake |
+| RB / LB | Shift up / down (manual gearbox) |
+| Y | Cycle camera |
+| Back / Select | Toggle automatic / manual gearbox |
+| Start | Pause menu |
+| D-pad / left stick + A, B | Menus: move, select, back |
+
+Rumble comes from tyre slip, kerbs, gravel and impacts; strength is adjustable. Dead zone, stick
+sensitivity, vibration strength and keyboard steering smoothing are in **Settings → Controls**.
 
 ## Cars
 
 | Car | Class | Layout | Diff | Gearbox | Mass | Power |
 | --- | --- | --- | --- | --- | --- | --- |
-| Aurelia V10 | Mid-engine supercar | RWD | LSD | 7-speed DCT | 1450 kg | 630 hp |
-| Kestrel R | Rear-engine coupe | RWD | LSD | 8-speed DCT | 1520 kg | 520 hp |
-| Hikari RS | Japanese AWD coupe | AWD | LSD | 6-speed DCT | 1600 kg | 550 hp |
-| Vanguard V8 | American muscle | RWD | LSD (low lock) | 6-speed manual-ratio auto | 1730 kg | 470 hp |
-| Zephyr S | Lightweight track car | FWD | LSD | 6-speed close-ratio | 800 kg | 285 hp |
-| Sovereign GT | Front-engine GT | RWD | LSD | 8-speed auto | 1540 kg | 555 hp |
+| Aurelia V10 | Mid-engine supercar | RWD | LSD | 7-speed DCT | 1505 kg | 629 hp |
+| Kestrel R | Rear-engine coupe | RWD | LSD | 8-speed DCT | 1460 kg | 541 hp |
+| Hikari RS | Japanese AWD coupe | AWD | LSD | 6-speed DCT | 1520 kg | 549 hp |
+| Vanguard V8 | American muscle | RWD | LSD (low lock) | 6-speed manual-ratio auto | 1560 kg | 539 hp |
+| Zephyr S | Lightweight track car | FWD | LSD | 6-speed close-ratio | 860 kg | 256 hp |
+| Sovereign GT | Front-engine GT | RWD | LSD | 8-speed auto | 1480 kg | 576 hp |
 
 Each car has its own body profile, lights, wheels, cockpit, torque curve, gearbox, differential,
 suspension, aero and assists. Defaults: ABS and TC on for the road cars, ESC on for all except the
@@ -252,7 +275,14 @@ first.
   pod, GO banner and penalty banner. At the end a results table shows position, driver, car,
   time / gap, best lap, penalties and points, with **Race again** / **Next round** / **Garage**.
   `R` (reset to track) and `T` (cycle circuit) are disabled during a race.
-- Not in this phase: pit stops, fuel, tyre wear per race, safety car, rolling starts, full main menu.
+- **Grid and pack behaviour after Phase 9**: rows are 13 m apart, the start holds each car's grid
+  lane until it has room to merge, the AI keeps a stopping-distance gap behind a car in its lane,
+  caps its closing speed on cars ahead in the next lane, holds a car's width when alongside, brakes
+  and steers around a slow / stopped car (even in a bend), and only passes on a straight long
+  enough to finish the pass before the next braking zone. Cars are much closer in pace now (solo
+  Coast best laps 53.02–54.15 s, 2.1 % spread); the tight Forest first corner is still the roughest
+  start (see `docs/CHECKLIST.md`, Phase 9).
+- Not in this phase: pit stops, fuel, tyre wear per race, safety car, rolling starts, key rebinding.
 
 ## Damage, tyre wear and graphics settings
 
@@ -299,6 +329,37 @@ Press `G` (or select **DRIVE →** in the garage to go back to the circuit). The
 Garage state is saved in `localStorage` under `velocity.garage.v1` (including weather, time of day /
 cycle, graphics preset, audio volume and mute).
 
+## Main menu, pause and settings
+
+Since Phase 9 the game boots to a main menu (game logo, styled panels):
+
+- **Quick Race** – starts the selected circuit with the current race mode and settings.
+- **Championship** – round, next circuit and a new-season option; opens the championship race.
+- **Circuit select** – five circuits with length, corners and saved best lap.
+- **Car select** – six cars with mass, power, layout and saved paint.
+- **Garage** – the full studio (setup, paint, weather, graphics, audio).
+- **Endless** – Highway, Mountain and Scenic with their saved best scores.
+- **Settings** – graphics preset, weather, time of day, day / night cycle, master volume, mute,
+  stick dead zone, stick sensitivity, keyboard steering smoothing, vibration strength, camera
+  stiffness, camera distance, camera shake, speed-based field of view, brake / throttle camera pull,
+  circuit minimap, key / button hints, HUD scale, high-contrast HUD and reduce motion.
+- **About / Credits**.
+
+Every menu works with the keyboard and with a gamepad; the hint line at the bottom switches between
+keyboard keys and pad buttons as soon as the active device changes. `Esc` / `Start` in a drive
+opens the pause menu: **Resume**, **Restart**, **Options** (the full settings list) and **Quit to
+menu**. A short loading overlay (circuit, car, tip) covers the switch into a drive. The race HUD now
+has a circuit minimap (cached outline, sector ticks, AI dots and player arrow), a lap / sector panel
+with saved sector bests and a last-lap delta, and a GAP row in races; the results and championship
+screens have podium badges, a fastest-lap marker and a round-by-round history.
+
+Driving feel: speed-based field of view (58° base, up to +16°), a camera pull on hard braking and
+acceleration, shake from kerbs, speed and impacts, and camera stiffness / distance / shake
+sliders. All of it can be turned off (pull, dynamic FOV, shake = 0, or reduce motion).
+
+All of these settings live in the same saved garage state (`velocity.garage.v1`) and are restored on
+reload. Key rebinding is not implemented.
+
 ## What is in the box
 
 ```
@@ -321,7 +382,7 @@ src/
                 RacingLine (racing line + speed profile), AiDriver (AI control, traffic,
                 recovery), RaceSession (RaceDirector: grid, lights, laps, gaps, penalties,
                 results, championship save)
-  ui/           Hud, GarageUI
+  ui/           Hud, GarageUI, MenuUI (main menu, settings, pause, about), Minimap
   game/         Game (orchestrator), DriveSession (drive scene, themes, weather, time of day,
                 headlights, effects, audio, cameras)
   dev/          carTests.ts, trackTests.ts, raceTests.ts + autopilot.ts (headless tests, not in

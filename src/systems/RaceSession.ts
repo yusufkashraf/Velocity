@@ -66,7 +66,7 @@ export const AI_DRIVERS: Array<{ id: string; name: string }> = [
   { id: 'ai5', name: 'K. MENSAH' },
 ];
 /** Per-driver base pace offset around the difficulty pace (spread of the AI field) */
-export const AI_SKILLS: Record<string, number> = { ai1: 1.008, ai2: 0.998, ai3: 0.99, ai4: 0.985, ai5: 0.98 };
+export const AI_SKILLS: Record<string, number> = { ai1: 0.995, ai2: 0.995, ai3: 0.99, ai4: 0.995, ai5: 0.993 };
 export const PLAYER_ID = 'player';
 export const PLAYER_NAME = 'YOU';
 
@@ -188,10 +188,10 @@ export function placeOnGrid(track: Track, cogHeight: number, slot: number, total
   const rows = Math.max(1, Math.ceil(total / 2));
   // The grid sits just past the start/finish line (the same convention as the solo track
   // timing, where lap 1 is a full lap from the standing start). Slot 0 is pole and starts
-  // furthest ahead; the last row is 2 m past the line, rows are 8 m apart and the left column
-  // is staggered 3.5 m further forward than the right.
-  const stagger = rows > 1 ? 3.5 : 0;
-  const ahead = 2 + (rows - 1 - row) * 8 + (col === 0 ? stagger : 0);
+  // furthest ahead; the last row is 2 m past the line, rows are 13 m apart and the left column
+  // is staggered 4.5 m further forward than the right (room for the field to fan out at the start).
+  const stagger = rows > 1 ? 4.5 : 0;
+  const ahead = 2 + (rows - 1 - row) * 13 + (col === 0 ? stagger : 0);
   const idx = Math.round(track.gridSample + ahead / sp) % N;
   const lateral = gridSlotLateral(slot);
   const pose = track.poseAt(idx, cogHeight, lateral);
@@ -417,7 +417,7 @@ export class RaceDirector {
           r.lapLine = 0;
           r.hasStarted = true;
         }
-        for (const o of this.opponents) o.driver.beginLaunch();
+        for (const o of this.opponents) o.driver.beginLaunch(o.racer.index * 0.3);
       }
     }
 
@@ -490,7 +490,7 @@ export class RaceDirector {
       let d = other.idx - r.idx;
       if (d > this.N / 2) d -= this.N;
       if (d < -this.N / 2) d += this.N;
-      out.push({ lateral: other.lateral, along: d * this.sp, speed: other.speed });
+      out.push({ lateral: other.lateral, along: d * this.sp, speed: other.speed, hazard: other.speed < 1.5 });
     }
     return out;
   }

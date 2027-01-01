@@ -305,9 +305,10 @@ comparable numbers. AI physics and control cost sits in the fixed step, not in t
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| AI opponents | Done | Five named AI drivers in the other five cars on a generated racing line, four difficulty levels, traffic (follow / pass / defend / alongside), recovery; see section 13. Rough in first-lap traffic |
+| AI opponents | Done | Five named AI drivers in the other five cars on a generated racing line, four difficulty levels, traffic (follow / pass / defend / alongside / hazard avoid / stopping-distance cap / pack pace), recovery; see section 13 and Phase 9. First-lap traffic still rough on Forest |
 | Practice, Time Trial, Race modes | Done | Free practice, Single race (3 laps), Sprint (1 lap) and Championship (5 rounds x 2 laps, points) on the five circuits, plus a qualifying-lap option; three endless modes (Highway, Mountain, Scenic) reached from the garage. No dedicated Time Trial / ghost |
-| Premium UI, menus, track/car select, garage, pause, results, settings, rebinding, gamepad | Partial | Garage overlay, in-race HUD, weather / time-of-day pickers, graphics / audio settings, race mode / difficulty / qualifying controls and the race results screen are done. Full main menu (Phase 9), pause and key rebinding / gamepad are not started |
+| Premium UI, menus, track/car select, garage, pause, results, settings, rebinding, gamepad | Partial | Phase 9: main menu (logo, Quick Race, Championship, Circuit select, Car select, Garage, Endless, Settings, About / Credits), pause menu (Resume, Restart, Options, Quit), loading overlay, device hints, minimap, lap / sector panel with last-lap delta, settings for graphics / weather / time / audio / controls / camera / accessibility, gamepad with analog steering / triggers / rumble. Key rebinding is not implemented (fixed keyboard layout); the garage's own setup controls and the menu Settings are not merged into one screen |
+| Gamepad support | Done | Any standard-mapping pad (Xbox, PlayStation, generic): left stick steering with dead zone + sensitivity, RT / LT analog throttle / brake, A / X handbrake, RB / LB shift, Y camera, Back gearbox, Start pause, D-pad / A / B menus; rumble from tyre slip, kerbs, gravel and impacts with adjustable strength; device detection switches the hints. Tested with synthetic standard-mapping pads in the browser harness, not with physical hardware |
 | Every button works | Done | All garage buttons, cards, sliders and toggles were clicked in the browser test and changed the state (including the new preset, volume and mute controls) |
 
 ## 7. Performance and saves
@@ -316,7 +317,7 @@ comparable numbers. AI physics and control cost sits in the fixed step, not in t
 | --- | --- | --- |
 | Performance presets, render scale, performance overlay | Partial | Low / Medium / High / Ultra presets change pixel ratio, shadows, shadow map size, shadow distance, particle counts, visibility and vignette, and are saved. No live FPS overlay and no manual render-scale slider |
 | 60 FPS target on modest hardware | Not started | Not measured on real hardware. The cloud test browser uses software rendering |
-| Local saves (settings, cars, best laps, records) | Partial | Garage state incl. selected circuit, play mode, endless mode, weather, time of day / cycle, graphics preset, audio volume / mute (`velocity.garage.v1`), best lap per circuit (`velocity.best.<id>`) and best endless run per mode (`velocity.endless.<id>`) saved in `localStorage` |
+| Local saves (settings, cars, best laps, records) | Partial | Garage state incl. selected circuit, play mode, endless mode, weather, time of day / cycle, graphics preset, audio volume / mute, controls (dead zone, sensitivity, keyboard smoothing, vibration), camera (stiffness, distance, shake) and accessibility (dynamic FOV, camera pull, minimap, hints, HUD scale, high contrast, reduce motion) in `velocity.garage.v1`, best lap per circuit (`velocity.best.<id>`), best sector times per circuit (`velocity.sectors.<id>`), best endless run per mode (`velocity.endless.<id>`) and championship progress (`velocity.champ.v1`); saved in `localStorage` |
 
 ## 8. Rules
 
@@ -751,6 +752,111 @@ renderer state, draw calls and triangles.
 - Damage visuals use three fixed dent spots, one windscreen overlay and dimmed headlights; damage resets with each new run.
 - Tyre wear is one combined value for all four wheels.
 
+## Phase 9 tests (main menu, gamepad, driving feel, AI pack and balance)
+
+All browser checks ran in the cloud test browser (Chromium, software rendering) with synthetic
+keyboard / gamepad events; the physics and AI numbers come from the in-page test modules at 120 Hz.
+
+### Input and driving feel (9.1)
+
+| Check | Result |
+| --- | --- |
+| Pad detection and device switch | Connecting a standard-mapping pad (axes, 17 buttons, triggers) sets the device to `gamepad` and switches the HUD / menu hints to Xbox-style labels (A, B, RB, Start...); the first key press switches back to keyboard labels. A second pad event with no input does not switch unless a button / stick moves |
+| Analog steering | Left stick with dead zone 0.12 and sensitivity 1.0: stick 0.05 → 0 steer; stick 0.5 → 0.43; stick 1.0 → 1.0; dead zone 0.3 → stick 0.2 gives 0; sensitivity 1.5 reaches full lock at stick 0.71 |
+| Triggers | RT drives throttle 0..1 and LT brake 0..1 linearly after a 0.05 trigger dead zone (standard pads report them on buttons 7 / 6; axis-type pads are converted); LT + RT together: brake wins (same as keyboard) |
+| Rumble | Tyre slip drives the weak motor, kerbs / gravel add a strong + weak pulse, wall / car impacts add a decaying impact pulse; `vibration = 0` sends no rumble commands (getRumbleState confirms 0 on all channels); strength 0.7 scales all three. The harness confirms the commands are issued; physical rumble is unverified (see 28) |
+| Keyboard smoothing | Steering ramps to full lock in about 0.22 s from rest and returns to centre in about 0.14 s with smoothing on (measured at 120 Hz); with smoothing off it snaps in one step |
+| Speed FOV | Base 58°, widening up to +16° toward top speed (offsets by 0.02° are written to the projection); off → stays 58° |
+| Brake / accel pull | Hard braking pulls the camera in up to 0.68 m and adds up to +3.15° FOV; acceleration pulls it back up to 0.38 m; the pull toggle turns both off |
+| Shake | Kerbs, speed and impacts drive camera shake; shake 0 turns all of it off; reduce motion forces shake 0, pull off and dynamic FOV off |
+| Camera stiffness / distance | Stiffness 0.5–1.6 scales the follow rate; distance 0.8–1.3 scales the chase distance (close and far views) |
+
+### Menus, pause and settings (9.2)
+
+| Check | Result |
+| --- | --- |
+| Main menu | Logo, Quick Race (starts the selected circuit / race mode at the current settings), Championship (round, next circuit or new season), Circuit select (5 circuits with length / corners / best lap), Car select (6 cars with mass, power, layout), Garage (opens the studio), Endless (3 modes), Settings, About / Credits. Every entry was opened and returned from with the keyboard and with the pad (D-pad / stick + A / B) |
+| Pause menu | Start / Esc / P pauses a drive; Resume, Restart, Options (full settings list from inside the pause), Quit to menu. Lights keep the race state; resume continues from the same moment |
+| Loading overlay | Shown for 420 ms between the menu choice and the drive scene (set to 0 in the test harness); shows a spinner, the circuit / car and a tip |
+| Hints | A hint line at the bottom of every menu / garage / results screen switches between keyboard keys and pad buttons with the detected device |
+| Settings screen | Graphics preset, weather, time of day, day / night cycle, master volume, mute, stick dead zone, stick sensitivity, keyboard steering smoothing, vibration strength, camera stiffness, camera distance, camera shake, speed-based FOV, brake / throttle pull, minimap, hints, HUD scale, high contrast, reduce motion. Every value was changed, saved, the page reloaded and the value restored from `velocity.garage.v1` |
+| Results and championship | Podium badges (gold / silver / bronze), fastest-lap marker, penalties, points; championship adds the standings with gaps and a round-by-round history table; navigable with keyboard and pad |
+
+### HUD, lap / sector panel and minimap (9.3)
+
+| Item | Measured |
+| --- | --- |
+| Minimap path update | 0.0028 ms per frame (canvas 2D, 6 car dots + player arrow) |
+| Minimap outline layer rebuild | 0.7 ms, only when the circuit changes (cached bitmap layer) |
+| HUD update | 0.0027 ms per frame |
+| WebGL cost of the minimap | none: the minimap is a DOM canvas; the same Coast free-practice scene shows 91 draw calls / 67.9 k triangles with or without it |
+| Lap / sector panel | Live sector times with colour states (purple best / green personal best / neutral), saved sector bests per circuit (`velocity.sectors.<id>`), last-lap delta (+ / −) against the personal best lap, race GAP row to the car ahead / leader |
+
+### AI pack and car balance (9.4)
+
+What changed:
+- **Grid**: rows 13 m apart (was 8 m), left column staggered 4.5 m, so six cars line up over about 35 m
+  instead of 28 m. Launch holds the grid lane until a driver's hold time (1.0 s + 0.3 s per slot)
+  and while a car is close in the neighbouring lane, then merges gradually; launch throttle ramps in
+  over 1.2 s so the Zephyr's front tyres do not spin into a bog-down.
+- **Pack awareness**: wider lane recognition for the car ahead (2.6 m), a stopping-distance cap
+  behind a same-lane car, a pack pace cap on closing speed for cars ahead in an adjacent lane, a
+  side-by-side rule that holds a safe gap instead of steering into another car, a hazard mode for
+  slow / stopped cars (brake to a speed that allows a pass, steer around on the clear side, even in
+  a bend), passing only on a straight that is long enough to finish the pass before the next
+  braking zone, corner-proximity easing when two cars arrive together, a rolling follow floor so a
+  queue does not stop dead in a corner, and recovery that waits for a car behind before reversing
+  and only returns to racing once actually rolling forward again.
+- **Oversteer catch**: the AI steers into a slide and lifts / brakes on a big slip angle, so
+  tail-happy cars (Kestrel, Vanguard, Zephyr with ESC off) no longer spin into repeated recoveries.
+- **Cars**: Aurelia and Zephyr trimmed, Kestrel / Hikari / Vanguard / Sovereign given more grip,
+  downforce and less weight, all still different in layout, engine and aero:
+  Aurelia 1505 kg / 629 hp / grip 1.16; Kestrel 1460 kg / 541 hp / 1.29; Hikari 1520 kg / 549 hp /
+  1.26; Vanguard 1560 kg / 539 hp / 1.34; Zephyr 860 kg / 256 hp / 1.20; Sovereign 1480 kg /
+  576 hp / 1.22. AI skill multipliers are now almost equal (0.990–0.995; was 0.990–1.006).
+
+Solo pace, Coast, expert AI, 2 laps, seed 777 (best lap, s):
+
+| Car | Before Phase 9 | After Phase 9 |
+| --- | --- | --- |
+| Hikari RS | 52.68 | 53.02 |
+| Zephyr S | 51.31 | 53.14 |
+| Aurelia V10 | 50.97 | 53.71 |
+| Vanguard V8 | 55.26 | 53.73 |
+| Kestrel R | 53.11 | 53.94 |
+| Sovereign GT | 52.68 | 54.15 |
+| Spread | 4.29 s (8.4 %) | 1.13 s (2.1 %) |
+
+(All six runs clean: 0 resets, 0 recoveries.)
+
+Race spread, normal difficulty, 2 laps, player car Sovereign driven by the test AI, three seeds
+(4242 / 777 / 1234), finishing spread in seconds (winner time):
+
+| Circuit | Spread before Phase 9 (seed 4242) | Spread after Phase 9 (seeds 4242 / 777 / 1234) | Resets (3 seeds) | Notes |
+| --- | --- | --- | --- | --- |
+| Coast | 13.0 s | 4.5 / 5.3 / 5.7 s (112.1 / 112.8 / 112.3 s) | 0 | clean, all 18 laps within 1 s of each other |
+| Alpine | not measured | 13.6 / 21.4 / 17.2 s (157.1 / 157.2 / 157.9 s) | 0 / 2 / 0 | winners VEGA ×3; lap 2 clean |
+| Desert | 38.6 s | 6.9 / 21.0 / 33.0 s (177.7 / 176.8 / 176.7 s) | 0 / 0 / 3 | seed 4242 has a lap-2 incident |
+| Urban | 23.1 s | 11.4 / 9.8 / 11.2 s (193.9 / 195.3 / 195.5 s) | 0 | clean |
+| Forest | 38.6 s | 37.8 / 47.1 / 40.7 s (95.6 / 96.0 / 106.3 s) | 2 / 3 / 7 | tight first corner still causes incidents |
+
+No DNFs in any of the 15 races (before the phase one Forest run and one Desert run ended with an
+AI retirement and the AI-driven player lost up to 30 s on lap 1). Lap-2 lap times are clean everywhere (Forest 47-48 s, Alpine 77-79 s, Desert 88-89 s,
+Coast 55-59 s, Urban 97-100 s); the remaining race spread is almost all lost on lap 1 in the pack
+and in the occasional lap-2 recovery.
+
+AI difficulty spread (Coast, Sovereign, 2 laps, seed 777): Easy 58.95 s, Normal 55.49 s,
+Hard 54.18 s, Expert 54.29 s → 8.6 % from Easy to Expert (Hard and Expert are within 0.2 % on this
+run, the AI mistake / form noise is bigger than their pace difference on the 2-lap run).
+
+### Rough in this phase (see also Known issues)
+
+- Forest first-lap pack traffic: still incidents and resets, and the pole car usually escapes.
+- Pack racing on stop-and-go circuits is still processional: the follower caps that prevent contact
+  also make passes slow to complete, so the winner (usually pole) is rarely challenged.
+- Gamepad and rumble were tested with synthetic events only; no physical pad was available.
+- Key rebinding is not implemented.
+
 ## Known issues and next steps
 
 1. The car models are built procedurally from a side profile. They are more detailed than the old
@@ -823,10 +929,36 @@ renderer state, draw calls and triangles.
 24. The garage's GRAPHICS & AUDIO block sits below Time of day; on narrow windows the left column
     scrolls, so the presets and mute control can be below the fold. Preset buttons are compact
     (10 px labels) to fit four options in the column.
-25. Race starts are the roughest part of Phase 8: first-lap traffic can cost the AI-driven player
-    10-30 s and there is the odd recovery (see 13.8). The AI field is clean on lap 2 and beyond.
-26. Cars are not balanced: the Aurelia V10 usually wins, the Zephyr S is the slowest, and the
-    two-lap spread is 18-32 s. Qualifying AI times are simulated from the line estimate, not driven.
+25. Race starts are still the roughest part of the AI: after Phase 9 the pack is clean on Coast
+    and Urban (0 resets, 0 recoveries over three seeds each) and much cleaner on Alpine and Desert,
+    but the tight Forest first corner still causes a few incidents and 2-7 resets per two-lap race;
+    lap 1 of a pack costs followers 3-15 s on the stop-and-go circuits even without contact. The
+    pole car (R. Vega) is usually clear of it, so he wins most test races. The AI field is clean on
+    lap 2 and beyond.
+26. Car balance after Phase 9: best solo Coast laps are within 1.13 s (2.1 %): Hikari 53.02, Zephyr
+    53.14, Aurelia 53.71, Vanguard 53.73, Kestrel 53.94, Sovereign 54.15 s. The Zephyr S was the
+    slowest before the phase and is now second on Coast, so the "Aurelia wins too often, Zephyr
+    slowest" problem is gone in solo pace, but the cars are still not identical in character
+    (Zephyr is still the light FWD car, Vanguard the heavy V8). Qualifying AI times are simulated
+    from the line estimate, not driven.
 27. Audio is synthesised: the per-car voices differ measurably (dominant order, centroid, high
     energy share) but no listening test was possible, and only the player car has engine audio
     (AI cars are silent apart from the shared ambience / impacts).
+28. Gamepad support was tested with synthetic standard-mapping pads in the browser harness (axes,
+    triggers, buttons, dead zone, sensitivity, device switching, rumble commands), not with a
+    physical controller, so the feel of the rumble and the trigger travel is unverified. Rumble
+    needs the browser's vibration actuator (`playEffect`); pads without it report
+    `supported: false` and get no rumble. Keyboard rebinding is not implemented.
+29. Rumble strength and the other input / camera settings are saved in the garage state; the
+    Settings screen in the main menu and the garage setup are two separate screens that write the
+    same store.
+30. The settings screen is a long two-column list; on a narrow window (below about 900 px) it
+    scrolls, so the Accessibility block can be below the fold.
+31. Minimap and HUD cost (measured in the browser harness, Coast free practice): minimap path
+    update 0.0028 ms per frame, outline layer rebuild 0.7 ms (only when the circuit changes),
+    HUD update 0.0027 ms per frame. The minimap is a 2D DOM canvas, so it adds no WebGL draw calls
+    or triangles (91 calls / 67.9 k triangles in the same scene with and without it).
+32. The Phase 9 loading screen is a short timed overlay (420 ms) over the existing scene build;
+    it does not preload or progress-track anything.
+33. The camera "post effects" vignette and the reduced-motion option only affect the chase camera
+    and HUD overlays; cockpit and hood views keep their normal look aside from FOV.
