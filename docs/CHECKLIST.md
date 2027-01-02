@@ -1,7 +1,66 @@
 # Velocity feature checklist
 
 Status values: **Done**, **Partial**, **Not started**.
-Last updated: Urban circuit and endless-mode scenery rebuilt to the coast standard (city blocks and street furniture, endless scenery and ambient life, endless mirrors, endless night sky/fog). See section 16.
+Last updated: Polish round: Aurelia wing mount and arch lips, Urban facades and near buildings, endless traffic/boats/cliffs, circuit rock/forest/desert fixes, cockpit mirror overlays and rain mask, staged endless chunk streaming. See section 17.
+
+## 17. Polish round: body, scenery, cockpit and chunk streaming
+
+Scope: visual and streaming polish only. Physics, engine audio, car proportions, cockpit layout,
+HUD layout and race logic are unchanged. Guarded by the Coast harness below.
+
+### Fixed
+
+| # | Item | Status | Where / result |
+| --- | --- | --- | --- |
+| 1 | Aurelia rear wing | Done | `src/vehicles/CarModel.ts`: old GT3 box endplates and foot plates removed; swept livery endplates (6-point profile, 0.022 m thick) and two slim 0.022 m swan-neck blades hook over the main plane from the deck; clean underside. `src/vehicles/bodyShell.ts`: an arch is cut only when all four corners are inside `archR - 0.004`, which removes the dark specks above the Aurelia wheel arch lips. Verified in `garage_aurelia_side/front34/rear34/lowfront.png`. |
+| 2 | Urban near buildings | Done | `src/fx/UrbanScenery.ts`: the old placement check rejected every city block (all candidates were inside their own street radius), so no near buildings were placed and only dark skyline slabs showed. Own-street samples are now skipped; city blocks stand on both sides of the start straight with 6.4 m x 3.2 m facade tiles (two bays x one floor), recessed window reveals, sills, a floor band and shadow groove on every floor, interior silhouettes, 62 % lit-window mask, geometry ledges on every floor, and day/night emissive windows. Verified in `urban_chase.png` and `urban_orbit.png` at 22 m/s. |
+| 3 | Endless traffic silhouette | Done | `src/tracks/EndlessRoad.ts`: the stacked-box traffic (24 tris) is replaced by one ~200-tri merged low-poly car per instance: tinted body (vertex colour per instance), darker lower body, dark glazing band, roof slab, four 7-segment cylinder wheels, headlight and taillight boxes. Verified in `endless_highway_chase.png` and `endless_scenic_chase.png`. |
+| 4 | Mountain endless cliffs | Done | `src/tracks/EndlessRoad.ts`: cliff rocks use a noise-displaced `IcosahedronGeometry(1.2, 1)` (~80 tris) with rock map and bump map; `peakRockMat` and `rockMat` use `makeRockTexture(87)` and bump. Terrain faces use layered strata, noise colour and slope rock weight in `Track.ts` (`ALPINE_SPLAT_GLSL`). Verified in `endless_mountain_chase.png`. |
+| 5 | Scenic opening coast | Done | `src/tracks/endlessModes.ts`: `pushInitial` straight sets `coast = true` and the first three Scenic features are forced coastal. Sea level raised from -10 m to -4.5 m so water and boats stay in the chase view. Boats now spawn on the seaward sample near 0.78 and 0.4 of the chunk, closer to shore (barrier + 31..52 m), and the boat model has a white hull, blue cabin, mast and two crossed sails (the old single sail lay edge-on to the camera). Verified in `endless_scenic_chase.png` from the first view. |
+| 6 | Circuit scenery | Done | `Track.ts`: detailed terrain (coast, alpine, forest, desert) gets a terrain apron through three outer rings plus a flat outer circle in the same material, removing the tone edge between terrain tiles. Alpine peak stone colours are blue-grey with strong sin-based strata and snow only on the top; terrain shader lowers the rock slope threshold, adds broad/fine strata bands and limits snow to gentler tops. Forest palette moved to six deep blue-green/olive crown tints (`vegetation.ts` too). Desert sand splat has stronger crest/trough ripples and broad dune ridges. Verified in `alpine_chase/orbit.png`, `forest_chase.png`, `desert_chase/orbit.png`. |
+| 7 | Cockpit overlay | Done | Kestrel/GT3 dash accent band darkened (accent x 0.5, roughness 0.66) and reduced to `(2*dashHalf-0.24) x 0.007 x 0.012`. `Mirrors.ts` + `DriveSession.ts`: door-mirror overlays are 0.128 x 0.074 m with a 0.008 m frame, placed on the real mirror glass anchors from the body config, facing the driver eye. `CarModel.ts` door mirrors sit 0.84 m ahead of the eye so the housing is inside the 66 deg cockpit view. `WindscreenFx.ts` adds a dash-zone mask (screen x 0.26..0.74, y 0.10..0.55) that removes drops over the telltales and digits. Verified in `cockpit_kestrel_idle/drive.png` and `cockpit_rain.png`. |
+| 8 | Endless chunk streaming | Done | `EndlessRoad.ts`: synchronous `buildChunk` replaced by `startChunk` / `advanceChunk` with 8 stages (colliders, road/barriers, terrain, tunnel/overpass, scenery base, extras A, extras B, ambient). `update` advances one stage at a time nearest-first inside the budget, cancels a pending chunk outside the live range, and caps every call (including startup/recovery fills) at 9 ms + one stage. Highway extras split into part 0 (sound barrier + gantry) and part 1 (service area + parallel carriageway + hills). Measured below. |
+
+### Endless streaming probe (after, clean run)
+
+Stepping 2.5 m per frame for 1800 frames (4.5 km) per mode, `update(s, 6, 4)`; the opening
+prefill was settled first. Per-frame chunk work = `lastBuildMs` on frames with work.
+
+| Mode | Frames with work | Median | p95 | Max frame | Max stage | Max chunk total | Live chunks | Built / unloaded |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Highway | 53 | 2.5 ms | 4.5 ms | 5.4 ms | 5.4 ms (road/barriers) | 15.1 ms | 10 | 53 / 43 |
+| Mountain | 80 | 3.3 ms | 4.4 ms | 6.3 ms | 3.4 ms (terrain) | 7.1 ms | 10 | 83 / 73 |
+| Scenic | 55 | 2.4 ms | 5.2 ms | 6.5 ms | 6.1 ms (colliders) | 10.0 ms | 9 | 59 / 50 |
+
+Old (turn 25) numbers for comparison: median / p95 / max 5.8 / 17.5 / 23.2 ms Highway,
+1.8 / 8.3 / 16.2 ms Mountain, 3.3 / 10.2 / 20.4 ms Scenic. Every frame slice is now under
+6.6 ms and every full chunk spread over frames is under 16.7 ms in this run. The startup prefill
+update takes at most 9.5 / 10.0 / 9.8 ms. The numbers move by 1-3 ms between runs on the shared
+software-rendered VM; one run with other renders competing showed a 19.6 ms single stage, so a
+real-GPU check is still worth doing. Geometry/texture counts stay flat across the 4.5 km run.
+
+### Harness and checks
+
+| Check | Result |
+| --- | --- |
+| Solo Coast expert, seed 777, 2 laps (AI driver) | Aurelia 50.517, Kestrel 50.592, Hikari 50.600, Vanguard 50.708, Zephyr 50.542, Sovereign 50.667, AMG 50.667, McLaren 50.458 s; all 0 resets, 0 off-track (identical to `docs/PHYSICS.md`) |
+| Coast 2-lap race, player Sovereign GT | winner R. VEGA (Aurelia, 110.817 s), player P5 (YOU, 114.342 s), 6 finishers, 0 DNF, spread 4.325 s |
+| `npm run typecheck` / `npm run build` | pass |
+| Shots | re-read for every circuit main view, all three endless modes (chase/cockpit/hood), night urban/scenic, `cockpit_rain`, `cockpit_kestrel_idle/drive`, Aurelia garage views |
+
+### Still weak / needs eyes
+
+- Right door mirror: the overlay and housing are both anchored at the real glass position, but
+  from the left-hand driver eye the right housing sits outside the 66 deg vertical cockpit view
+  (about 60 deg to the right against ~49 deg half horizontal FOV). Only the left mirror reads on
+  screen. Showing both would need a wider cockpit FOV or fender-mounted mirrors.
+- Buildings are still simple boxes with tiled facade textures; the near blocks now read well at
+  speed, but shopfront signs/glass are only visible from the lower chase views.
+- Urban draw calls and triangles stay high from turn 25 (about 180 calls / 530 k tris at High).
+- One noisy probe run showed a 19.6 ms stage while another render shared the VM; clean run max
+  was 6.5 ms per frame. Check on a real GPU.
+- Alpine near mountain face is much better with strata and rock, but the very top is still a
+  broad shape; distant peak meshes only show where the grandstand/trees leave a gap.
 
 ## 16. Urban and endless-mode scenery to the coast standard
 
@@ -63,12 +122,15 @@ The outliers above 16.7 ms can hitch one frame at a chunk boundary.
 
 ### Still weak / needs eyes
 
-- City blocks are low-poly boxes with textured windows; up close from the cockpit the near
-  facades on the left of the start straight read as dark slabs.
-- Distant endless traffic is two stacked boxes per car (24 triangles). It reads as traffic at
-  distance and in the far lane, but at the right edge of the Highway chase shot it looks blocky.
-- Mountain cliff faces are large flat-shaded slabs; the rock face on the right of the Mountain
-  chase shot is pale and flat up close.
+- ~~City blocks are low-poly boxes with textured windows; up close from the cockpit the near
+  facades on the left of the start straight read as dark slabs.~~ Fixed in section 17 (near
+  blocks were not being placed; facade tiles, floor bands, window depth and lit windows added).
+- ~~Distant endless traffic is two stacked boxes per car (24 triangles). It reads as traffic at
+  distance and in the far lane, but at the right edge of the Highway chase shot it looks blocky.~~
+  Fixed in section 17 (low-poly car silhouette with cabin, glazing and wheels).
+- ~~Mountain cliff faces are large flat-shaded slabs; the rock face on the right of the Mountain
+  chase shot is pale and flat up close.~~ Fixed in section 17 (rock map/bump, displaced rock
+  geometry, layered strata on terrain and peaks).
 - Urban frame cost is the big one: roughly +100 draw calls and +460 k triangles over the old
   Urban at High (7× the triangles). It is a city, and the low preset is 283 k tris, but it is
   not free.

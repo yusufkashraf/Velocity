@@ -383,7 +383,8 @@ export function makeForestTreeGeometries(): TreeGeometrySet {
     blobs.push(b);
   });
   const crown = merge(blobs);
-  tint(crown, new THREE.Color(0x27461f), new THREE.Color(0x557a2e), 29, 'y');
+  // Deeper forest greens with more tonal range (less lime-yellow than before)
+  tint(crown, new THREE.Color(0x1b3319), new THREE.Color(0x3e5c28), 29, 'y');
   return { trunk, crown };
 }
 

@@ -173,6 +173,7 @@ export class Track {
   private swayMeshCount = 0;
   /** Terrain splatting / baked erosion detail (Medium and up) */
   private terrainGeo: THREE.BufferGeometry | null = null;
+  private terrainMat: THREE.MeshStandardMaterial | null = null;
   private terrainPosOrig: Float32Array | null = null;
   private terrainPosEroded: Float32Array | null = null;
   private readonly terrainDetailU = { value: 0 };
@@ -1394,6 +1395,7 @@ export class Track {
     mesh.name = 'terrain';
     this.group.add(mesh);
     this.terrainGeo = geo;
+    this.terrainMat = mat;
     this.disposables.push(geo, mat);
   }
 
@@ -1883,8 +1885,16 @@ export class Track {
     this.addInstanced(tuftGeo, tuftMat, tufts, false);
   }
 
-  /** Wide ground disc under the terrain so its square edge blends into the haze from the orbit view. */
+  /**
+   * Wide ground around the terrain. Detailed themes get a sloped apron that carries the terrain
+   * material (same splat, colours and attributes) from the boundary heights down to the outer
+   * ground, so there is no tone edge or step where the terrain tile ends.
+   */
   private addGroundSkirt(color: number): void {
+    if (this.terrainMat && this.def.theme !== 'coast') {
+      this.addTerrainApron();
+      return;
+    }
     let minY = Infinity;
     for (let i = 0; i < this.terrainHeights.length; i++) minY = Math.min(minY, this.terrainHeights[i]);
     const cx = (this.bounds.minX + this.bounds.maxX) / 2;
@@ -1899,6 +1909,122 @@ export class Track {
     mesh.receiveShadow = false;
     this.group.add(mesh);
     this.disposables.push(geo, mat);
+  }
+
+  private addTerrainApron(): void {
+    const mat = this.terrainMat;
+    if (!mat) return;
+    const nx = this.tnx;
+    const nz = this.tnz;
+    const cell = this.terrainCell;
+    const x0 = this.tx0;
+    const z0 = this.tz0;
+    const heights = this.terrainHeights;
+    const pal = this.def.palette;
+    const cBase = new THREE.Color(pal.groundColor);
+    const cAccent = new THREE.Color(pal.groundAccent);
+    const cSnow = new THREE.Color(0xf2f6fb);
+    const tmp = new THREE.Color();
+    const loop: Array<[number, number]> = [];
+    for (let i = 0; i < nx; i++) loop.push([i, 0]);
+    for (let j = 1; j < nz; j++) loop.push([nx - 1, j]);
+    for (let i = nx - 2; i >= 0; i--) loop.push([i, nz - 1]);
+    for (let j = nz - 2; j >= 1; j--) loop.push([0, j]);
+    const M = loop.length;
+    const cx = x0 + (nx - 1) * cell * 0.5;
+    const cz = z0 + (nz - 1) * cell * 0.5;
+    let minY = Infinity;
+    for (let i = 0; i < heights.length; i++) minY = Math.min(minY, heights[i]);
+    const skirtY = minY - 1.5;
+    const F = [1, 1.32, 2.1, 6.5];
+    const R = F.length;
+    const vCount = M * R;
+    const pos = new Float32Array(vCount * 3);
+    const cols = new Float32Array(vCount * 3);
+    const sed = new Float32Array(vCount);
+    const slope = new Float32Array(vCount);
+    let p = 0;
+    let ci = 0;
+    for (let r = 0; r < R; r++) {
+      for (let m = 0; m < M; m++) {
+        const [ii, jj] = loop[m];
+        const bx = x0 + ii * cell;
+        const bz = z0 + jj * cell;
+        const bh = heights[jj * nx + ii];
+        let x = bx;
+        let z = bz;
+        let y = bh;
+        if (r > 0) {
+          const f = F[r];
+          x = cx + (bx - cx) * f;
+          z = cz + (bz - cz) * f;
+          y = r === R - 1 ? skirtY : skirtY + (bh - skirtY) * (r === 1 ? 0.68 : 0.24);
+        }
+        pos[p++] = x;
+        pos[p++] = y;
+        pos[p++] = z;
+        const noise = vnoise(x * 0.08, z * 0.08);
+        tmp.copy(cBase).lerp(cAccent, clamp01((noise - 0.35) * 1.6));
+        if (this.def.theme === 'alpine') {
+          const snow = clamp01((y - 24) / 14 + (noise - 0.5) * 0.5);
+          tmp.lerp(cSnow, snow);
+        }
+        cols[ci++] = tmp.r;
+        cols[ci++] = tmp.g;
+        cols[ci++] = tmp.b;
+        const vi = r * M + m;
+        sed[vi] = 0;
+        slope[vi] = r === 0 || r === R - 1 ? 0.45 : 0.28;
+      }
+    }
+    const indices: number[] = [];
+    for (let r = 0; r < R - 1; r++) {
+      for (let m = 0; m < M; m++) {
+        const a = r * M + m;
+        const b = r * M + ((m + 1) % M);
+        const c = a + M;
+        const d = b + M;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    geo.setAttribute('aSediment', new THREE.BufferAttribute(sed, 1));
+    geo.setAttribute('aSlope', new THREE.BufferAttribute(slope, 1));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    mesh.name = 'terrainApron';
+    this.group.add(mesh);
+    this.disposables.push(geo);
+
+    // Outer flat ground in the same material so the apron edge is invisible
+    const span = Math.max(this.bounds.maxX - this.bounds.minX, this.bounds.maxZ - this.bounds.minZ);
+    const cg = new THREE.CircleGeometry(span * 9, 40);
+    cg.rotateX(-Math.PI / 2);
+    const n = cg.getAttribute('position').count;
+    const cc = new Float32Array(n * 3);
+    const cs = new Float32Array(n);
+    const csl = new Float32Array(n);
+    tmp.copy(cBase).lerp(cAccent, 0.4);
+    for (let i = 0; i < n; i++) {
+      cc[i * 3] = tmp.r;
+      cc[i * 3 + 1] = tmp.g;
+      cc[i * 3 + 2] = tmp.b;
+      cs[i] = 0;
+      csl[i] = 0.45;
+    }
+    cg.setAttribute('color', new THREE.BufferAttribute(cc, 3));
+    cg.setAttribute('aSediment', new THREE.BufferAttribute(cs, 1));
+    cg.setAttribute('aSlope', new THREE.BufferAttribute(csl, 1));
+    const cm = new THREE.Mesh(cg, mat);
+    cm.position.set(cx, skirtY, cz);
+    cm.name = 'groundSkirt';
+    cm.receiveShadow = false;
+    this.group.add(cm);
+    this.disposables.push(cg);
   }
 
   /** Tall grass tufts near the road edge for the non-coast detailed themes (one instanced draw call). */
@@ -2004,19 +2130,25 @@ export class Track {
     {
       const pos = peakGeo.getAttribute('position') as THREE.BufferAttribute;
       const cols = new Float32Array(pos.count * 3);
-      const stone = new THREE.Color(0x4c5866);
-      const snow = new THREE.Color(0xf4f8fc);
+      const stone = new THREE.Color(0x6d7c8d);
+      const stoneDark = new THREE.Color(0x27313d);
+      const snow = new THREE.Color(0xeef4fb);
       const tmp = new THREE.Color();
       for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
         const n = vnoise(pos.getX(i) * 3.1 + 2.0, pos.getZ(i) * 3.1 + 7.0);
-        tmp.copy(stone).lerp(snow, clamp01((pos.getY(i) - 0.32 + (n - 0.5) * 0.28) * 3.2));
+        // Strong alternating rock strata (dark ledges and pale faces) with snow catching the top
+        const band = 0.5 + 0.5 * Math.sin(y * 19 + n * 7.5 + pos.getX(i) * 1.6);
+        tmp.copy(stoneDark).lerp(stone, band * band);
+        const snowK = clamp01((y - 0.42 + (n - 0.5) * 0.3) * 3.4);
+        tmp.lerp(snow, snowK);
         cols[i * 3] = tmp.r;
         cols[i * 3 + 1] = tmp.g;
         cols[i * 3 + 2] = tmp.b;
       }
       peakGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
     }
-    const peakMat = new THREE.MeshStandardMaterial({ map: rockTex, color: 0x8f99a6, vertexColors: true, roughness: 0.95, flatShading: true });
+    const peakMat = new THREE.MeshStandardMaterial({ map: rockTex, bumpMap: rockTex, bumpScale: 1.5, color: 0xb2bcc8, vertexColors: true, roughness: 0.95, flatShading: true });
     this.disposables.push(peakGeo, peakMat);
     const peaks: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
     const peakCount = 16;
@@ -2042,11 +2174,14 @@ export class Track {
     const pine = makePineGeometries();
     this.disposables.push(woodTex, rockTex, barkMat, crownMat, tree.trunk, tree.crown, oak.trunk, oak.crown, pine.trunk, pine.crown);
 
+    // Mixed, deeper greens: less yellow (lime) and more blue-green so the canopy is not uniform
     const greens = [
-      new THREE.Color().setRGB(0.68, 0.84, 0.64),
-      new THREE.Color().setRGB(0.78, 0.9, 0.72),
-      new THREE.Color().setRGB(0.88, 0.9, 0.68),
-      new THREE.Color().setRGB(0.62, 0.8, 0.66),
+      new THREE.Color().setRGB(0.3, 0.52, 0.34),
+      new THREE.Color().setRGB(0.4, 0.6, 0.4),
+      new THREE.Color().setRGB(0.52, 0.56, 0.34),
+      new THREE.Color().setRGB(0.26, 0.44, 0.38),
+      new THREE.Color().setRGB(0.44, 0.54, 0.32),
+      new THREE.Color().setRGB(0.34, 0.48, 0.3),
     ];
     const items = (pts: ScatterPoint[], sMin: number, sMax: number, hMin: number, hMax: number) =>
       pts.map((p) => {
@@ -2657,17 +2792,23 @@ if (uSplat > 0.001) {
   float mid = vFbm(wp * 0.07 + 5.3);
   float micro = vFbm(wp * 3.0 + 1.7);
   float slopeW = vSlope + (mid - 0.5) * 0.28;
-  // Rock faces on the steep valley sides (bands read as strata, snow only gathers on the tops)
-  float rockW = smoothstep(0.5, 0.94, slopeW);
-  float snowW = smoothstep(uSnowLine - 6.0, uSnowLine + 8.0, vWPos.y + (macro - 0.5) * 12.0 + (mid - 0.5) * 3.0);
-  snowW *= 1.0 - rockW * 0.82;
+  // Rock faces on the steep valley sides (layered strata, snow only gathers on gentler tops)
+  float rockW = smoothstep(0.10, 0.42, slopeW);
+  float snowSlope = 1.0 - smoothstep(0.12, 0.38, slopeW);
+  float snowW = smoothstep(uSnowLine - 5.0, uSnowLine + 12.0, vWPos.y + (macro - 0.5) * 12.0 + (mid - 0.5) * 3.0) * snowSlope;
+  snowW *= 1.0 - rockW * 0.92;
   // Small snow dusting patches on the forest floor near the road
   float lowSnow = smoothstep(0.7, 0.92, vFbm(wp * 0.04 + 9.4) + (mid - 0.5) * 0.25) * 0.5 * (1.0 - rockW);
   snowW = clamp(max(snowW, lowSnow), 0.0, 1.0);
   vec2 ruv = vec2((wp.x + wp.y) * 0.035 + macro * 0.26, vWPos.y * 0.07 + mid * 0.34);
-  vec3 rock = texture2D(uRock, ruv).rgb * vec3(0.58, 0.58, 0.58);
+  vec3 rock = texture2D(uRock, ruv).rgb * vec3(0.62, 0.62, 0.64);
   rock *= 0.64 + 0.62 * texture2D(uRock, ruv * 1.6 + 0.37).g;
   rock *= 0.72 + 0.46 * vFbm(wp * 0.5 + 3.3);
+  // Layered strata: broad dark ledges and pale faces warped by noise so the bands are not straight
+  float strata = 0.5 + 0.5 * sin(vWPos.y * 0.55 + (mid - 0.5) * 3.4 + macro * 5.0);
+  float strataFine = 0.5 + 0.5 * sin(vWPos.y * 1.7 + (macro - 0.5) * 4.0 + wp.x * 0.04);
+  rock *= 0.72 + 0.40 * strata + 0.14 * strataFine;
+  rock = mix(rock * vec3(0.78, 0.80, 0.86), rock * vec3(1.08, 1.02, 0.94), strata);
   vec3 grass = texture2D(uGrass, wp * 0.12).rgb * (0.55 + 0.55 * texture2D(uGrass, wp * 0.4 + 0.3).g);
   grass = mix(grass, texture2D(uMoss, wp * 0.1).rgb, 0.4) * vec3(0.72, 0.82, 0.68);
   vec3 dirt = texture2D(uDirt, wp * 0.15).rgb * (0.62 + 0.4 * texture2D(uDirt, wp * 0.55 + 0.2).g);
@@ -2716,8 +2857,14 @@ if (uSplat > 0.001) {
   // Wind ripples: warped uv stretched across the wind direction, broken into dune drifts
   vec2 ruv = vec2(wp.x * 0.14 + wp.y * 0.2, wp.y * 0.5 - wp.x * 0.12) + vec2(mid, macro) * 0.6;
   float ripple = sin((ruv.y * 2.2 + sin(ruv.x * 1.7) * 0.9) * 6.2831) * 0.5 + 0.5;
+  float crest = smoothstep(0.55, 0.95, ripple) * (0.55 + 0.45 * mid);
+  float trough = smoothstep(0.45, 0.05, ripple);
+  // Broad dune ridges sweep under the fine wind ripples
+  float dune = sin(wp.x * 0.085 - wp.y * 0.12 + macro * 2.4) * 0.5 + 0.5;
   vec3 sand = texture2D(uSand, wp * 0.22 + ruv * 0.04).rgb * vec3(0.94, 0.87, 0.77);
-  sand *= 0.84 + 0.26 * ripple * (0.5 + 0.5 * mid);
+  sand *= 0.78 + 0.22 * ripple + 0.16 * crest - 0.09 * trough;
+  sand *= 0.9 + 0.13 * dune;
+  sand = mix(sand, sand * vec3(1.07, 1.05, 0.98), crest * 0.5);
   sand *= 0.92 + 0.16 * micro;
   vec3 dry = texture2D(uDirt, wp * 0.15).rgb * vec3(1.25, 1.1, 0.86) * (0.7 + 0.45 * texture2D(uDirt, wp * 0.6 + 0.2).g);
   float dryW = smoothstep(0.46, 0.84, vFbm(wp * 0.032 + 8.1) + (mid - 0.5) * 0.4) * (1.0 - rockW);

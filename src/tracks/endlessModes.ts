@@ -289,7 +289,8 @@ export const ENDLESS_MODES: EndlessModeDef[] = [
     terrainSurface: 'grass',
     shoulderSurface: 'grass',
     bankMax: 0.03,
-    waterY: -10,
+    // Low coast: the sea sits 4.5 m below the road so water and boats stay in view from the chase camera.
+    waterY: -4.5,
   },
 ];
 
@@ -410,7 +411,10 @@ export class EndlessPlan {
     if (this.def.id === 'mountain') {
       this.add(this.mk('straight', 95, 0, 0.04));
     } else if (this.def.id === 'scenic') {
-      this.add(this.mk('straight', 150, 0, 0));
+      // The opening straight runs along the coast so the first view already shows sea and boats
+      const s = this.mk('straight', 150, 0, 0);
+      s.coast = true;
+      this.add(s);
     } else {
       this.add(this.mk('straight', 210, 0, 0.004));
     }
@@ -501,11 +505,11 @@ export class EndlessPlan {
       const ang = (18 + rng() * 47) * DEG;
       const s = this.mk('curve', R * ang, dir / R, this.grade(0.028, -5, 6));
       s.ramp = clamp(s.len * 0.3, 10, 20);
-      s.coast = rng() < 0.32;
+      s.coast = this.next <= 3 || rng() < 0.32;
       this.queue.push(s);
     } else {
       const s = this.mk('straight', 90 + rng() * 150, 0, this.grade(0.028, -5, 6));
-      s.coast = rng() < 0.26;
+      s.coast = this.next <= 3 || rng() < 0.26;
       s.sign = rng() < 0.3;
       this.queue.push(s);
     }

@@ -1,5 +1,44 @@
 # Velocity — Release notes (GT3 cockpits, live gauges, bodies, aero, wheels, liveries)
 
+## Polish round: wing, scenery, cockpit and chunk streaming (turn 26)
+
+Scope: visual and streaming polish only. Physics, engine audio, car proportions, cockpit layout,
+HUD layout and race logic are untouched. See `docs/CHECKLIST.md` section 17.
+
+- **Aurelia rear wing**: old box endplates and foot plates removed; swept livery endplates and
+  two slim swan-neck blades hook over the main plane from the deck with a clean underside. The
+  wheel-arch cut now keeps a triangle only when all four corners are inside the arch, which
+  removes the dark specks above the Aurelia arch lips.
+- **Urban circuit**: near city blocks were never placed (the placement check rejected every
+  candidate against its own street), so only flat skyline slabs showed. The check now skips the
+  building's own street; blocks stand on both sides of the start straight with 6.4 m x 3.2 m
+  facade tiles, recessed windows, sills, floor bands and grooves on every floor, ledges, interior
+  silhouettes and a 62 % lit-window mask; windows glow at dusk.
+- **Endless Highway/Mountain/Scenic**: traffic is now a ~200-tri low-poly car (tinted body,
+  dark glazing, roof, four wheels, lamps); cliff rocks are displaced icosahedrons with rock map
+  and bump; Scenic opens on a coast (first three features coastal), sea level is 4.5 m below the
+  road and sailboats sit near the shore with a white hull, blue cabin, mast and two crossed sails.
+  Highway gantry/service-area work is split across two stages.
+- **Circuit scenery**: terrain apron blends detailed terrain into the outer ground with no tone
+  seam; Alpine peaks and terrain faces show layered strata with snow only on gentler tops; forest
+  crowns use six deep blue-green/olive tints; desert sand shows wind ripples and dune ridges.
+- **Cockpit**: Kestrel/GT3 dash red accent band darkened and reduced; door-mirror overlays are
+  anchored on the real mirror glass and face the driver (mirrors moved 0.84 m ahead of the eye so
+  the left housing is inside the view); rain drops are masked away from the dashboard
+  telltale/digit zone so they stay crisp in heavy rain.
+- **Endless streaming**: synchronous chunk build replaced by an 8-stage job advanced one stage per
+  frame inside the budget (nearest chunk first), with a 9 ms hard cap even on startup/recovery
+  fills. Streaming 4.5 km per mode, per-frame chunk work median / p95 / max: Highway 2.5 / 4.5 /
+  5.4 ms, Mountain 3.3 / 4.4 / 6.3 ms, Scenic 2.4 / 5.2 / 6.5 ms. Max stage 5.4 / 3.4 / 6.1 ms;
+  max full chunk spread over frames 15.1 / 7.1 / 10.0 ms (old max 23.2 / 16.2 / 20.4 ms).
+- **Verification**: `npm run typecheck`, `npm run build`; Coast AI harness unchanged (50.458–
+  50.708 s best, 0 resets, 0 off-track); Coast 2-lap race winner R. VEGA, player P5, 0 DNF,
+  spread 4.325 s; circuit, endless, night and cockpit shots re-read.
+- **Weak spots**: the right door mirror housing falls outside the 66 deg cockpit view from the
+  left-hand driver eye, so only the left mirror reads on screen; Urban draw calls/triangles stay
+  high from turn 25; one noisy probe run on the shared VM showed a 19.6 ms stage (clean run max
+  6.5 ms per frame), so a real-GPU check is still worthwhile.
+
 ## Urban and endless-mode scenery to the coast standard (turn 25)
 
 Scope: scenery only. Physics, engine audio, car bodies, cockpit interiors, HUD layout and race

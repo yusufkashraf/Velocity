@@ -768,27 +768,55 @@ export class CarModel {
       const main = aerofoil(span, chord, thick, -0.16, wy, wz);
       const flap = aerofoil(span * 0.97, 0.12, 0.04, 0.08, wy + 0.1, wz + 0.11);
       registerPartGeo('spoiler', carbon, [main, flap], true);
-      const plates: THREE.BufferGeometry[] = [];
+      // Extrude a z-y profile (points in [z, y]) across a thin x thickness, centred on x0.
+      const zyExtrude = (pts: Array<[number, number]>, thick: number, x0: number, mat: THREE.Material, parts: THREE.BufferGeometry[]) => {
+        const sh = new THREE.Shape();
+        sh.moveTo(-pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) sh.lineTo(-pts[i][0], pts[i][1]);
+        sh.closePath();
+        const ex = new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: false, steps: 1, curveSegments: 1 });
+        ex.rotateY(Math.PI / 2);
+        ex.translate(x0 - thick * 0.5, 0, 0);
+        const ng = ex.toNonIndexed();
+        ex.dispose();
+        const seq = new Uint32Array(ng.getAttribute('position').count);
+        for (let i = 0; i < seq.length; i++) seq[i] = i;
+        ng.setIndex(new THREE.BufferAttribute(seq, 1));
+        ng.deleteAttribute('uv');
+        ng.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(ng.getAttribute('position').count * 2), 2));
+        parts.push(ng);
+        void mat;
+      };
+      // Swept end plates: slim vertical plates, deeper at the rear, angled top edge (not boxes)
+      const plateGeos: THREE.BufferGeometry[] = [];
       for (const sx of [-1, 1]) {
-        plates.push(boxFrame(0.026, 0.22, 0.34, sx * (span * 0.5 + 0.01), wy + 0.02, wz + 0.03, 0.04));
+        const px = sx * (span * 0.5 + 0.008);
+        zyExtrude([
+          [wz - 0.2, wy - 0.075],
+          [wz + 0.15, wy - 0.115],
+          [wz + 0.2, wy + 0.03],
+          [wz + 0.14, wy + 0.21],
+          [wz - 0.08, wy + 0.165],
+          [wz - 0.21, wy + 0.05],
+        ], 0.022, px, livTrimMat, plateGeos);
       }
-      registerPartGeo('spoiler', livTrimMat, plates, true);
-      // Curved swan-neck pylons (flat blades in the z-y plane, 3 cm thick)
+      registerPartGeo('spoiler', livTrimMat, plateGeos, true);
+      // Slim twin swan-neck blades (2.2 cm thick), flush into the deck and hooking over the
+      // top of the main plane; no foot plate and nothing hanging under the wing.
       const pylonGeos: THREE.BufferGeometry[] = [];
       for (const sx of [-1, 1]) {
         const x0 = sx * vWidth * 0.25;
         const ctrl = [
-          new THREE.Vector3(rearZ - 0.92, deckY - 0.025, 0),
-          new THREE.Vector3(rearZ - 0.72, deckY + 0.05, 0),
-          new THREE.Vector3(rearZ - 0.46, wy - 0.06, 0),
-          new THREE.Vector3(wz - 0.04, wy + 0.05, 0),
-          new THREE.Vector3(wz - 0.02, wy + 0.105, 0),
-          new THREE.Vector3(wz - 0.12, wy + 0.088, 0),
+          new THREE.Vector3(rearZ - 0.86, deckY - 0.06, 0),
+          new THREE.Vector3(rearZ - 0.72, deckY + 0.02, 0),
+          new THREE.Vector3(rearZ - 0.48, wy - 0.035, 0),
+          new THREE.Vector3(wz - 0.16, wy + 0.062, 0),
+          new THREE.Vector3(wz - 0.03, wy + 0.075, 0),
+          new THREE.Vector3(wz + 0.04, wy + 0.052, 0),
         ];
         const curve = new THREE.CatmullRomCurve3(ctrl, false, 'catmullrom', 0.4);
-        const pts = curve.getPoints(18);
-        const half = 0.032;
-        const sh = new THREE.Shape();
+        const pts = curve.getPoints(24);
+        const half = 0.011;
         const outer: Array<[number, number]> = [];
         const inner: Array<[number, number]> = [];
         for (let i = 0; i < pts.length; i++) {
@@ -803,24 +831,9 @@ export class CarModel {
           outer.push([p.x + nz * half, p.y + ny * half]);
           inner.push([p.x - nz * half, p.y - ny * half]);
         }
-        // Shape X = -z so rotateY(+PI/2) maps it back to +z
-        sh.moveTo(-outer[0][0], outer[0][1]);
-        for (let i = 1; i < outer.length; i++) sh.lineTo(-outer[i][0], outer[i][1]);
-        for (let i = inner.length - 1; i >= 0; i--) sh.lineTo(-inner[i][0], inner[i][1]);
-        sh.closePath();
-        const ex = new THREE.ExtrudeGeometry(sh, { depth: 0.03, bevelEnabled: false, steps: 1, curveSegments: 2 });
-        ex.rotateY(Math.PI / 2);
-        ex.translate(x0 - 0.015, 0, 0);
-        const ng = ex.toNonIndexed();
-        ex.dispose();
-        const seq = new Uint32Array(ng.getAttribute('position').count);
-        for (let i = 0; i < seq.length; i++) seq[i] = i;
-        ng.setIndex(new THREE.BufferAttribute(seq, 1));
-        ng.deleteAttribute('uv');
-        ng.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(ng.getAttribute('position').count * 2), 2));
-        pylonGeos.push(ng);
-        // Root plate flush on the rear deck
-        pylonGeos.push(boxFrame(0.09, 0.035, 0.2, x0, deckY + 0.008, rearZ - 0.84));
+        const outline: Array<[number, number]> = [...outer];
+        for (let i = inner.length - 1; i >= 0; i--) outline.push(inner[i]);
+        zyExtrude(outline, 0.022, x0, carbon, pylonGeos);
       }
       registerPartGeo('spoiler', carbon, pylonGeos, true);
     } else if (body.wing === 'lip') {
@@ -1193,7 +1206,9 @@ export class CarModel {
 
     // ---------- Mirrors (proper housing, stalk, reflective glass; detachable) ----------
     {
-      const mz = ws[0] + 0.28;
+      // Door mirrors sit ~0.84 m ahead of the driver's eye so they are inside the cockpit view
+      // (the previous z placed the housings just past the left/right screen edges).
+      const mz = body.cockpit.eye[2] - 0.935;
       const my = ws[1] + 0.075;
       for (const sx of [-1, 1] as const) {
         const id: PartId = sx < 0 ? 'mirrorL' : 'mirrorR';
@@ -1334,7 +1349,14 @@ export class CarModel {
       addBox(dashMat, 2 * dashHalf, 0.15, dashDepth, 0, dashTop - 0.02 - 0.075, dashMidZ);
       addBox(dashSoftMat, 2 * dashHalf, 0.022, dashDepth + 0.06, 0, dashTop - 0.011, dashMidZ + 0.015);
       for (const sx of [-1, 1]) addBox(interiorMat, 0.03, dashTop - floorY, dashDepth, sx * (dashHalf - 0.015), (dashTop + floorY) * 0.5, dashMidZ);
-      addBox(livTrimMat, 2 * dashHalf - 0.24, 0.012, 0.014, 0, dashTop - 0.052, dashBackZ + 0.008);
+      // slim dash accent strip: subdued livery tone on GT3 cars so it does not dominate the dash
+      const bandMat = gt3
+        ? sharedMat('dashBand:' + cfg.visuals.accent, () => {
+            const c = new THREE.Color(cfg.visuals.accent).multiplyScalar(0.5);
+            return new THREE.MeshStandardMaterial({ color: c, metalness: 0.15, roughness: 0.66, side: THREE.DoubleSide });
+          })
+        : livTrimMat;
+      addBox(bandMat, 2 * dashHalf - 0.24, 0.007, 0.012, 0, dashTop - 0.052, dashBackZ + 0.008);
       addBox(dashMat, 0.62, Math.max(0.1, dashTop - 0.15 - (floorY + 0.22)), 0.04, eyeX + 0.02, (dashTop - 0.15 + floorY + 0.22) * 0.5, dashBackZ - 0.07);
       // passenger footrest plate and fire extinguisher bottle within reach
       addBox(darkTrim, 0.36, 0.02, 0.46, 0.44, floorY + 0.34, dashFrontZ + 0.34, 0.6);

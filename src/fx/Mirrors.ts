@@ -67,9 +67,9 @@ export class Mirrors {
     // glass pass, so the live image is never veiled by the glass tint.
     this.frameMat = new THREE.MeshBasicMaterial({ color: 0x0b0d10, toneMapped: false, depthTest: false, depthWrite: false, fog: false, transparent: true });
     const plane = new THREE.PlaneGeometry(1, 1);
-    const mk = (w: number, h: number, rect: [number, number, number, number]) => {
+    const mk = (w: number, h: number, rect: [number, number, number, number], framePad = 0.012) => {
       const f = new THREE.Mesh(plane, this.frameMat);
-      f.scale.set(w + 0.018, h + 0.016, 1);
+      f.scale.set(w + framePad, h + framePad * 0.8, 1);
       f.renderOrder = 30;
       f.frustumCulled = false;
       f.visible = false;
@@ -99,10 +99,10 @@ export class Mirrors {
     const r = mk(0.26, 0.07, [0.04, 0, 0.92, 1]);
     this.rear = r.g;
     this.rearFrame = r.f;
-    const l = mk(0.16, 0.1, [0.005, 0.175, 0.26, 0.65]);
+    const l = mk(0.128, 0.074, [0.005, 0.175, 0.26, 0.65], 0.008);
     this.left = l.g;
     this.leftFrame = l.f;
-    const rr = mk(0.16, 0.1, [0.735, 0.175, 0.26, 0.65]);
+    const rr = mk(0.128, 0.074, [0.735, 0.175, 0.26, 0.65], 0.008);
     this.right = rr.g;
     this.rightFrame = rr.f;
     this.disposables.push(plane, this.frameMat, ...this.mats);
@@ -178,6 +178,7 @@ export class Mirrors {
     width: number,
     hidden: { before(): void; after(): void },
     roofRear: readonly [number, number] = [0.3, 1.2],
+    doorAnchors?: ReadonlyArray<{ x: number; y: number; z: number }>,
   ): void {
     const q: MirrorQuality = mode === 'off' ? 'off' : this.quality === 'off' ? 'off' : this.quality;
     this.lastRendered = false;
@@ -195,17 +196,21 @@ export class Mirrors {
     this.rear.position.set(eye[0], eye[1] + 0.105 - cog, eye[2] - 0.5);
     this.rearFrame.position.copy(this.rear.position);
     this.rearFrame.position.z -= 0.001;
+    // Door mirror overlays sit on the actual mirror glass in the housing (local body coords,
+    // ground-referenced y), facing the driver's eye. If no anchors are given, fall back to the
+    // old side positions so the mirror still draws.
     const sideX = width * 0.5 + 0.02;
-    this.left.position.set(-sideX, eye[1] - 0.02 - cog, eye[2] - 0.6);
-    this.leftFrame.position.copy(this.left.position);
-    this.leftFrame.position.z -= 0.001;
-    this.left.rotation.set(0, 0.55, 0);
-    this.leftFrame.rotation.set(0, 0.55, 0);
-    this.right.position.set(sideX, eye[1] - 0.02 - cog, eye[2] - 0.6);
-    this.rightFrame.position.copy(this.right.position);
-    this.rightFrame.position.z -= 0.001;
-    this.right.rotation.set(0, -0.55, 0);
-    this.rightFrame.rotation.set(0, -0.55, 0);
+    const anchors = doorAnchors && doorAnchors.length === 2
+      ? doorAnchors
+      : [{ x: -sideX, y: eye[1] - 0.02, z: eye[2] - 0.6 }, { x: sideX, y: eye[1] - 0.02, z: eye[2] - 0.6 }];
+    for (const [mesh, frame, a] of [[this.left, this.leftFrame, anchors[0]], [this.right, this.rightFrame, anchors[1]]] as const) {
+      mesh.position.set(a.x, a.y - cog, a.z);
+      frame.position.copy(mesh.position);
+      frame.position.z -= 0.001;
+      const yaw = Math.atan2(eye[0] - a.x, eye[2] - a.z);
+      mesh.rotation.set(0, yaw, 0);
+      frame.rotation.set(0, yaw, 0);
+    }
 
     // Low quality refreshes every second frame; the last image stays on the mirrors in between
     this.frame++;

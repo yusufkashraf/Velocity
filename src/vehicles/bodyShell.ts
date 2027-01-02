@@ -259,16 +259,26 @@ export function buildBodyShell(shape: CarShape): BodyShellPack {
       const band = bandOf(k);
       const same = bandOf(k1) === band;
       if (band >= 2 && band <= 8) {
-        const ym = same
-          ? (rings[i][k][1] + rings[i + 1][k][1] + rings[i][k1][1] + rings[i + 1][k1][1]) * 0.25
-          : (rings[i][k][1] + rings[i + 1][k][1]) * 0.5;
-        let hit = false;
-        for (const wz of wheels) {
-          const dz = zmid - wz;
-          const dy = ym - R;
-          if (dz * dz + dy * dy < (archR - 0.01) * (archR - 0.01)) { hit = true; break; }
+        // Cut an arch triangle only when all four corners are inside the arch circle. A midpoint
+        // test could drop a triangle whose corners reach outside the lip, leaving small dark
+        // gaps through to the wheel well beside the arch lip.
+        const corners: Array<[number, number, number]> = [
+          [rings[i][k][2], rings[i][k][1], ringZ[i]],
+          [rings[i][k1][2], rings[i][k1][1], ringZ[i]],
+          [rings[i + 1][k][2], rings[i + 1][k][1], ringZ[i + 1]],
+          [rings[i + 1][k1][2], rings[i + 1][k1][1], ringZ[i + 1]],
+        ];
+        let allIn = true;
+        for (const [, cy, cz] of corners) {
+          let inside = false;
+          for (const wz of wheels) {
+            const dz = cz - wz;
+            const dy = cy - R;
+            if (dz * dz + dy * dy < (archR - 0.004) * (archR - 0.004)) { inside = true; break; }
+          }
+          if (!inside) { allIn = false; break; }
         }
-        if (hit) continue;
+        if (allIn) continue;
       } else {
         const my = same
           ? (rings[i][k][1] + rings[i + 1][k][1] + rings[i][k1][1] + rings[i + 1][k1][1]) * 0.25

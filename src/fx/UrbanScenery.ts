@@ -63,62 +63,107 @@ interface Item {
   x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number; color?: THREE.Color;
 }
 
-/** Tile = 2 bays x 1 floor; UVs of every box side are scaled so one tile = 6.4 m x 3.2 m. */
+/** Tile = 2 bays (3.2 m each) x 1 floor (3.2 m); box sides are scaled to 6.4 m x 3.2 m. */
 function makeFacade(seed: number, wall: string, wall2: string, winDay: string, lit: string[]): FacadeSet {
   const W = 256;
   const H = 128;
   const r = rng32(seed);
   const litMask: boolean[] = [];
-  for (let i = 0; i < 8; i++) litMask.push(r() < 0.42);
+  for (let i = 0; i < 4; i++) litMask.push(r() < 0.62);
+  // One floor band across the bottom of the tile: a dark shadow groove and a pale stone sill.
+  const drawBands = (ctx: CanvasRenderingContext2D) => {
+    ctx.fillStyle = wall2;
+    ctx.fillRect(0, 0, W, 10);
+    ctx.fillStyle = 'rgba(20,22,28,0.62)';
+    ctx.fillRect(0, 10, W, 5);
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(0, 15, W, 3);
+    ctx.fillStyle = wall2;
+    ctx.fillRect(0, H - 8, W, 8);
+    ctx.fillStyle = 'rgba(18,20,26,0.55)';
+    ctx.fillRect(0, H - 12, W, 4);
+  };
+  const windows = (ctx: CanvasRenderingContext2D, on: boolean, emit: boolean) => {
+    for (let i = 0; i < 2; i++) {
+      const x = i * (W / 2) + 22;
+      const y = 20;
+      const ww = W / 2 - 44;
+      const wh = H - 46;
+      // Recessed reveal: dark outer frame, inner shadow, then the glass or warm lit room
+      if (!emit) {
+        ctx.fillStyle = '#171b22';
+        ctx.fillRect(x - 7, y - 7, ww + 14, wh + 14);
+        ctx.fillStyle = '#262d38';
+        ctx.fillRect(x - 4, y - 4, ww + 8, wh + 8);
+        ctx.fillStyle = winDay;
+        ctx.fillRect(x, y, ww, wh);
+        ctx.fillStyle = 'rgba(8,10,14,0.8)';
+        ctx.fillRect(x, y, ww, 5);
+        ctx.fillRect(x, y, 5, wh);
+        // soft sky reflection in the upper pane
+        ctx.fillStyle = 'rgba(170,200,225,0.18)';
+        ctx.fillRect(x + 5, y + 5, ww - 10, wh * 0.3);
+      } else {
+        ctx.fillStyle = lit[Math.floor(r() * lit.length)];
+        ctx.fillRect(x, y, ww, wh);
+        // interior depth: brighter top (ceiling light) and dark furniture silhouettes at the sill
+        const g = ctx.createLinearGradient(0, y, 0, y + wh);
+        g.addColorStop(0, 'rgba(255,255,255,0.18)');
+        g.addColorStop(0.6, 'rgba(0,0,0,0)');
+        g.addColorStop(1, 'rgba(40,24,10,0.34)');
+        ctx.fillStyle = g;
+        ctx.fillRect(x, y, ww, wh);
+        ctx.fillStyle = 'rgba(30,22,16,0.55)';
+        ctx.fillRect(x + 12, y + wh - 18, 16, 18);
+        ctx.fillRect(x + ww - 34, y + wh - 14, 14, 14);
+      }
+      // Mullions
+      ctx.fillStyle = emit ? 'rgba(8,8,10,0.85)' : '#2b313b';
+      ctx.fillRect(x + ww / 2 - 1.5, y, 3, wh);
+      ctx.fillRect(x, y + wh * 0.46, ww, 3);
+      // Pale sill under the window
+      ctx.fillStyle = on ? 'rgba(220,216,204,0.85)' : 'rgba(180,178,170,0.7)';
+      ctx.fillRect(x - 9, y + wh + 7, ww + 18, 4);
+    }
+  };
   const map = canvasTex(W, H, (ctx) => {
     ctx.fillStyle = wall;
     ctx.fillRect(0, 0, W, H);
-    // subtle panel seams
+    // subtle vertical panel joints and weathering
     ctx.fillStyle = wall2;
-    for (let i = 0; i < 30; i++) ctx.fillRect(r() * W, 0, 1 + r() * 2, H);
-    ctx.fillRect(0, H - 4, W, 4);
-    for (let j = 0; j < 2; j++) {
-      for (let i = 0; i < 4; i++) {
-        const x = i * (W / 4) + 10;
-        const y = j * (H / 2) + 9;
-        const ww = W / 4 - 20;
-        const wh = H / 2 - 18;
-        ctx.fillStyle = '#1b2029';
-        ctx.fillRect(x - 3, y - 3, ww + 6, wh + 6);
-        ctx.fillStyle = winDay;
-        ctx.fillRect(x, y, ww, wh);
-        // mullions
-        ctx.fillStyle = '#2b313b';
-        ctx.fillRect(x + ww / 2 - 1, y, 2, wh);
-        ctx.fillRect(x, y + wh * 0.45, ww, 2);
-      }
+    for (let i = 0; i < 26; i++) ctx.fillRect(r() * W, 0, 1 + r() * 2, H);
+    for (let i = 0; i < 18; i++) {
+      ctx.fillStyle = `rgba(0,0,0,${0.04 + r() * 0.06})`;
+      ctx.fillRect(r() * W, 16, 2 + r() * 8, H);
     }
+    windows(ctx, false, false);
+    drawBands(ctx);
   });
-  let idx = 0;
   const emissive = canvasTex(W, H, (ctx) => {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
-    for (let j = 0; j < 2; j++) {
-      for (let i = 0; i < 4; i++) {
-        const on = litMask[(idx++) % litMask.length];
-        if (!on) continue;
-        const x = i * (W / 4) + 10;
-        const y = j * (H / 2) + 9;
-        const ww = W / 4 - 20;
-        const wh = H / 2 - 18;
-        ctx.fillStyle = lit[Math.floor(r() * lit.length)];
-        ctx.fillRect(x, y, ww, wh);
-        ctx.fillStyle = '#000';
-        ctx.fillRect(x + ww / 2 - 1, y, 2, wh);
-        ctx.fillRect(x, y + wh * 0.45, ww, 2);
-      }
+    // lit windows drawn in two bays, using the same lit mask
+    for (let i = 0; i < 2; i++) {
+      if (!litMask[i]) continue;
+      const x = i * (W / 2) + 22;
+      const y = 20;
+      const ww = W / 2 - 44;
+      const wh = H - 46;
+      ctx.fillStyle = lit[Math.floor(r() * lit.length)];
+      ctx.fillRect(x, y, ww, wh);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(x + ww / 2 - 1.5, y, 3, wh);
+      ctx.fillRect(x, y + wh * 0.46, ww, 3);
+      // softer dark lower band (furniture shadow)
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fillRect(x, y + wh - 16, ww, 16);
     }
   });
   const mat = new THREE.MeshStandardMaterial({
     map,
     emissiveMap: emissive,
     emissive: 0xffffff,
-    emissiveIntensity: 0.35,
+    emissiveIntensity: 0.55,
     roughness: 0.82,
     metalness: 0.04,
   });
@@ -197,9 +242,14 @@ function makeWordSign(text: string, bg: string, fg: string, accent?: string): TH
 function facadeBox(w: number, h: number, d: number, x: number, y: number, z: number, yaw: number): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(w, h, d);
   const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+  // BoxGeometry face order: +x, -x, +y, -y, +z, -z. Side faces tile 6.4 m wide and 3.2 m per
+  // floor (the old code left the x faces unscaled in v, stretching them into dark slabs).
   for (let f = 0; f < 6; f++) {
-    const uScale = f < 2 ? d / 6.4 : f < 4 ? 1 : w / 6.4;
-    const vScale = f < 4 ? 1 : h / 3.2;
+    let uScale: number;
+    let vScale: number;
+    if (f < 2) { uScale = d / 6.4; vScale = h / 3.2; }
+    else if (f < 4) { uScale = w / 6.4; vScale = d / 3.2; }
+    else { uScale = w / 6.4; vScale = h / 3.2; }
     for (let k = 0; k < 4; k++) {
       const i = f * 4 + k;
       uv.setXY(i, uv.getX(i) * uScale, uv.getY(i) * vScale);
@@ -380,9 +430,16 @@ export class UrbanScenery {
     }
     const signParts: THREE.BufferGeometry[][] = signTexts.map(() => []);
 
-    const roadClear = (x: number, z: number, need: number): boolean => {
+    // A building sits 11 m+ from its own street, so the old check (all round samples inside
+    // `need`) rejected every candidate and no near buildings were ever placed. Skip the samples
+    // of the building's own street and only reject when another part of the circuit comes close.
+    const roadClear = (x: number, z: number, need: number, sArc: number, halfLen: number): boolean => {
+      const skip = halfLen + bo + t.halfWidth + 8;
       for (let j = 0; j < N; j += 2) {
         const q = t.samples[j];
+        let dArc = Math.abs(q.dist - sArc);
+        if (dArc > sLen / 2) dArc = sLen - dArc;
+        if (dArc < skip) continue;
         const dx = q.x - x;
         const dz = q.z - z;
         if (dx * dx + dz * dz < need * need) return false;
@@ -407,7 +464,7 @@ export class UrbanScenery {
         const z = sm.z + sm.rz * lat;
         const yaw = Math.atan2(-sm.tz, sm.tx);
         const need = bo + 11.0 + Math.hypot(w, d) * 0.5;
-        if (!roadClear(x, z, need)) continue;
+        if (!roadClear(x, z, need, s, w * 0.5)) continue;
         let clash = false;
         for (const p of placed) if (Math.hypot(p.x - x, p.z - z) < p.r + Math.hypot(w, d) * 0.42) { clash = true; break; }
         if (clash) continue;
@@ -450,9 +507,9 @@ export class UrbanScenery {
         sg2.rotateY(yaw + (faceZ > 0 ? 0 : Math.PI));
         sg2.translate(sgx, ground + 4.05, sgz);
         signParts[sIdx].push(sg2);
-        // ledges / floor bands
-        for (let f = 2; f < floors; f += 2) {
-          concreteParts.push(boxAt(w + 0.36, 0.2, d + 0.36, x, ground + baseH + f * 3.2, z, yaw));
+        // ledges / floor bands on every floor so the storeys read from the chase camera
+        for (let f = 1; f < floors; f++) {
+          concreteParts.push(boxAt(w + 0.34, 0.16, d + 0.34, x, ground + baseH + f * 3.2, z, yaw));
         }
         // cornice / roof slab
         const top = ground + baseH + h;
@@ -981,7 +1038,7 @@ export class UrbanScenery {
   /** 0..1 night: windows, shop interiors, lamps, light pools, neon and traffic lights. */
   setNight(level: number): void {
     const k = Math.max(0, Math.min(1, level));
-    for (const f of this.facades) f.mat.emissiveIntensity = 0.14 + 1.45 * k;
+    for (const f of this.facades) f.mat.emissiveIntensity = 0.72 + 1.05 * k;
     this.shopMat.emissiveIntensity = 0.32 + 1.55 * k;
     this.lampBulb.color.setHex(0x6f6a5c).lerp(_lampOn, k);
     this.lampPool.opacity = 0.2 * k;

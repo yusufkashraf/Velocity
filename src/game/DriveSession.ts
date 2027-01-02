@@ -2181,7 +2181,17 @@ export class DriveSession {
             this.mirrorTrisAfter = info.render.triangles - t0;
           },
         };
-        this.mirrors.render(this.renderer, mirrorMode, this.carPos, this.carQuat, this.cfg.body.cockpit.eye, this.cfg.cogHeight, this.cfg.width, hiddenState, this.cfg.body.cabin.roofRear);
+        const bc = this.cfg.body;
+        const vw = bc.visualWidth ?? this.cfg.width;
+        const mY = bc.cabin.windshieldBase[1] + 0.075;
+        const mZ = bc.cockpit.eye[2] - 0.935 + 0.095;
+        const mt = Math.max(0, Math.min(1, (mY - bc.taperStart) / Math.max(0.01, bc.taperTop - bc.taperStart)));
+        const mX = (vw * 0.5 - 0.02) * (1 - bc.taperAmount * mt * mt) + 0.105 - 0.006;
+        const doorAnchors = [
+          { x: -mX, y: mY, z: mZ },
+          { x: mX, y: mY, z: mZ },
+        ];
+        this.mirrors.render(this.renderer, mirrorMode, this.carPos, this.carQuat, bc.cockpit.eye, this.cfg.cogHeight, this.cfg.width, hiddenState, bc.cabin.roofRear, doorAnchors);
         if (this.mirrors.renderedThisFrame) {
           perf.mirrorCalls = this.mirrorCallsAfter;
           perf.mirrorTris = this.mirrorTrisAfter;

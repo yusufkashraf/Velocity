@@ -517,6 +517,20 @@ if (want('endless') || only?.some((o) => ENDLESS.includes(o))) {
       return g.mode === 'drive' && !g.busy && !!g.drive.road;
     }, null, { timeout: 60000 });
     await page.waitForTimeout(600);
+    // Chunk work is split into small stages across frames now; finish the opening chunks here so
+    // the headless shot does not catch a half-built road while software rendering runs slowly.
+    await page.evaluate(() => {
+      const g = window.__velocity;
+      const road = g.drive.road;
+      if (!road) return;
+      for (let i = 0; i < 400; i++) {
+        const before = road.stats().chunksBuilt;
+        road.update(road.startS, 6, 4);
+        if (road.stats().chunksBuilt >= road.def.aheadChunks + road.def.behindChunks && road.stats().lastBuildMs === 0) break;
+        void before;
+      }
+    });
+    await page.waitForTimeout(200);
     for (const [m, name] of cockpitOnly ? [[2, 'cockpit']] : [[0, 'chase'], [2, 'cockpit'], [3, 'hood']]) {
       await renderFrame(m, m === 2 ? 8 : 14);
       await shot(`endless_${mode}_${name}`);

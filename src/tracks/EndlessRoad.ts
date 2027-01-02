@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makeAsphaltTexture } from '../fx/Textures';
+import { makeRockTexture } from '../fx/procTextures';
 import RAPIER from '@dimforge/rapier3d';
 import { SURFACES, type SurfaceDef } from '../engine/Surface';
 import {
@@ -47,6 +48,17 @@ interface Chunk {
   instanced: THREE.InstancedMesh[];
   meshes: THREE.Mesh[];
   ambient?: ChunkAmbient;
+}
+
+/** One chunk being built across frames, one stage per slice. */
+interface ChunkJob {
+  chunk: Chunk;
+  i0: number;
+  i1: number;
+  stage: number;
+  sceneRng: () => number;
+  ambRng: () => number;
+  totalMs: number;
 }
 
 function mulberry32(seed: number): () => number {
@@ -129,9 +141,17 @@ export class EndlessRoad {
   /** Stats for tests and the debug API */
   chunksBuilt = 0;
   chunksUnloaded = 0;
+  /** Time spent on chunk building in the last update() call that built anything (ms) */
   lastBuildMs = 0;
+  /** Largest single-frame chunk-building slice (ms, frame budget target 16.7 ms) */
   maxBuildMs = 0;
+  /** Largest single build stage (ms) */
+  maxStageMs = 0;
+  /** Largest total build time for one complete chunk across its stages (ms) */
+  maxChunkMs = 0;
+  lastChunkMs = 0;
   lastUpdateMs = 0;
+  private pending: ChunkJob | null = null;
 
   private readonly disposables: Array<{ dispose(): void }> = [];
   private readonly world: RAPIER.World;
@@ -250,6 +270,7 @@ export class EndlessRoad {
 
     // ---- Textures ----
     const asphaltTex = makeAsphaltTexture();
+    const rockTex = makeRockTexture(87);
     const dashTex = makeTexture(32, 128, (ctx, w, h) => {
       ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = hex(pal.lineColor);
@@ -331,10 +352,17 @@ export class EndlessRoad {
     this.poleMat = new THREE.MeshStandardMaterial({ color: 0x4a4f56, roughness: 0.6, metalness: 0.45 });
     this.bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
     this.bushMat = new THREE.MeshStandardMaterial({ color: 0x6f8a3e, roughness: 1, flatShading: true });
-    this.rockMat = new THREE.MeshStandardMaterial({ color: id === 'mountain' ? 0x8a9098 : 0x9a8a6a, roughness: 1, flatShading: true });
+    this.rockMat = new THREE.MeshStandardMaterial({
+      map: rockTex,
+      bumpMap: rockTex,
+      bumpScale: 0.9,
+      color: id === 'mountain' ? 0x93979a : 0x9a8a6a,
+      roughness: 1,
+      flatShading: true,
+    });
     this.trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 0.95 });
     this.crownMat = new THREE.MeshStandardMaterial({ color: id === 'mountain' ? 0x24483a : 0x3d6a2c, roughness: 0.92, flatShading: true });
-    this.peakRockMat = new THREE.MeshStandardMaterial({ color: 0x6c7a86, roughness: 1, flatShading: true });
+    this.peakRockMat = new THREE.MeshStandardMaterial({ map: rockTex, bumpMap: rockTex, bumpScale: 0.8, color: 0x7d8892, roughness: 1, flatShading: true });
     this.peakSnowMat = new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.9, flatShading: true });
     this.barnMat = new THREE.MeshStandardMaterial({ color: 0xa8442c, roughness: 0.9 });
     this.barnRoofMat = new THREE.MeshStandardMaterial({ color: 0x4a3a30, roughness: 0.9 });
@@ -349,6 +377,7 @@ export class EndlessRoad {
 
     this.disposables.push(
       asphaltTex,
+      rockTex,
       dashTex,
       shoulderTex,
       barrierTex,
@@ -387,7 +416,22 @@ export class EndlessRoad {
     this.armGeo.translate(0, 9.55, 0);
     this.bulbGeo = new THREE.BoxGeometry(0.72, 0.12, 0.3);
     this.bushGeo = new THREE.IcosahedronGeometry(1.4, 0);
-    this.rockGeo = new THREE.DodecahedronGeometry(1.2, 0);
+    {
+      // Irregular boulder with enough faces for a faceted rock silhouette; the strata texture and
+      // bump map give the faces their rock read at low cost (about 80 triangles).
+      const rg = new THREE.IcosahedronGeometry(1.2, 1);
+      const rp = rg.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < rp.count; i++) {
+        const x = rp.getX(i);
+        const y = rp.getY(i);
+        const z = rp.getZ(i);
+        const n = vnoise(x * 2.2 + 3.7, z * 2.2 + y * 1.6 + 1.3);
+        const k = 0.8 + n * 0.42;
+        rp.setXYZ(i, x * k, y * k * 0.86, z * k);
+      }
+      rg.computeVertexNormals();
+      this.rockGeo = rg;
+    }
     this.pineTrunkGeo = new THREE.CylinderGeometry(0.12, 0.22, 1.6, 5);
     this.pineTrunkGeo.translate(0, 0.8, 0);
     this.pineCrownGeo = new THREE.ConeGeometry(1.7, 5.2, 6);
@@ -467,7 +511,7 @@ export class EndlessRoad {
     this.houseRoofMat = new THREE.MeshStandardMaterial({ color: 0x8a3a2c, roughness: 0.9 });
     this.birdMat = new THREE.MeshBasicMaterial({ color: 0x262b30, side: THREE.DoubleSide, fog: true });
     this.boatMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
-    this.trafficMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.2 });
+    this.trafficMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.6, metalness: 0.2 });
     this.marshalMat = new THREE.MeshStandardMaterial({ color: 0xe0ddd4, roughness: 0.85 });
     this.unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
     {
@@ -478,37 +522,96 @@ export class EndlessRoad {
       ], 3));
       bg.computeVertexNormals();
       this.birdGeo = bg;
-      // small sailing boat: hull + sail (merged, vertex colours)
-      const hull = new THREE.BoxGeometry(1.8, 0.7, 5.2);
-      hull.translate(0, 0.35, 0);
-      const sail = new THREE.BufferGeometry();
-      sail.setAttribute('position', new THREE.Float32BufferAttribute([0, 0.8, -1.8, 0, 6.6, 0.2, 0, 0.8, 1.9], 3));
-      sail.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 0.5, 1, 1, 0], 2));
-      sail.computeVertexNormals();
-      const hullCol = new Float32Array(hull.getAttribute('position').count * 3);
-      for (let i = 0; i < hullCol.length; i += 3) { hullCol[i] = 0.92; hullCol[i + 1] = 0.91; hullCol[i + 2] = 0.88; }
-      hull.setAttribute('color', new THREE.BufferAttribute(hullCol, 3));
-      const sailCol = new Float32Array(9);
-      for (let i = 0; i < 9; i += 3) { sailCol[i] = 0.97; sailCol[i + 1] = 0.96; sailCol[i + 2] = 0.93; }
-      sail.setAttribute('color', new THREE.BufferAttribute(sailCol, 3));
-      const hullNI = hull.toNonIndexed();
-      this.boatGeo = mergeGeometries([hullNI, sail], false) ?? hullNI;
-      hullNI.dispose();
-      hull.dispose();
-      sail.dispose();
-      // Low-poly distant car (body + cabin, about 24 triangles): reads as a car at far-lane distance
-      // without paying for a full civilian body mesh on every chunk
-      const tb = new THREE.BoxGeometry(1.75, 0.62, 4.1);
-      tb.translate(0, 0.52, 0);
-      const tc = new THREE.BoxGeometry(1.5, 0.52, 2.0);
-      tc.translate(0, 1.08, -0.1);
-      const tbn = tb.toNonIndexed();
-      const tcn = tc.toNonIndexed();
-      this.trafficGeo = mergeGeometries([tbn, tcn], false) ?? tbn;
-      tb.dispose();
-      tc.dispose();
-      tbn.dispose();
-      tcn.dispose();
+      // Small sailing boat: white hull, blue cabin, mast and two crossed sails so it reads
+      // as a boat from the chase view (the old single sail lay edge-on to the camera).
+      const paint = (g: THREE.BufferGeometry, r: number, gr: number, b: number): THREE.BufferGeometry => {
+        const ng = g.index ? g.toNonIndexed() : g;
+        if (ng !== g) g.dispose();
+        const n = ng.getAttribute('position').count;
+        const col = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) { col[i * 3] = r; col[i * 3 + 1] = gr; col[i * 3 + 2] = b; }
+        ng.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        if (!ng.getAttribute('uv')) ng.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+        return ng;
+      };
+      const boatParts: THREE.BufferGeometry[] = [];
+      const hull = new THREE.BoxGeometry(1.9, 0.75, 5.4);
+      hull.translate(0, 0.38, 0);
+      boatParts.push(paint(hull, 0.94, 0.93, 0.9));
+      const cabin = new THREE.BoxGeometry(1.15, 0.6, 1.9);
+      cabin.translate(0, 1.05, -0.45);
+      boatParts.push(paint(cabin, 0.24, 0.36, 0.54));
+      const mast = new THREE.BoxGeometry(0.1, 6.2, 0.1);
+      mast.translate(0, 3.75, 0.15);
+      boatParts.push(paint(mast, 0.72, 0.68, 0.6));
+      // Sail A: broad triangle facing along the boat (visible from the chase camera); Bow A
+      const sailA = new THREE.BufferGeometry();
+      sailA.setAttribute('position', new THREE.Float32BufferAttribute([
+        0, 1.1, -1.5, -2.0, 1.1, 1.0, 0, 6.5, 0.15,
+        0, 1.1, -1.5, 0, 6.5, 0.15, -2.0, 1.1, 1.0,
+      ], 3));
+      sailA.computeVertexNormals();
+      boatParts.push(paint(sailA, 0.98, 0.97, 0.94));
+      // Sail B: crossed triangle along the mast, visible from the side
+      const sailB = new THREE.BufferGeometry();
+      sailB.setAttribute('position', new THREE.Float32BufferAttribute([
+        0, 1.1, -1.6, 0, 1.1, 2.2, 0, 6.2, 0.25,
+        0, 1.1, -1.6, 0, 6.2, 0.25, 0, 1.1, 2.2,
+      ], 3));
+      sailB.computeVertexNormals();
+      boatParts.push(paint(sailB, 0.96, 0.95, 0.92));
+      this.boatGeo = mergeGeometries(boatParts, false) ?? boatParts[0];
+      if (this.boatGeo !== boatParts[0]) for (const g of boatParts) g.dispose();
+      // Low-poly distant car (about 200 triangles): tinted body, dark glazing band, roof slab,
+      // four wheels and small lamps. The body parts are white so the instance colour tints them;
+      // glazing and wheels are dark vertex colours.
+      {
+        const paintGeo = (g: THREE.BufferGeometry, r: number, gr: number, b: number): THREE.BufferGeometry => {
+          const ng = g.index ? g.toNonIndexed() : g;
+          if (ng !== g) g.dispose();
+          const n = ng.getAttribute('position').count;
+          const cols = new Float32Array(n * 3);
+          for (let i = 0; i < n; i++) {
+            cols[i * 3] = r;
+            cols[i * 3 + 1] = gr;
+            cols[i * 3 + 2] = b;
+          }
+          ng.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+          if (!ng.getAttribute('uv')) ng.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+          return ng;
+        };
+        const parts: THREE.BufferGeometry[] = [];
+        const body = new THREE.BoxGeometry(1.78, 0.5, 4.15);
+        body.translate(0, 0.58, 0);
+        parts.push(paintGeo(body, 1, 1, 1));
+        const lower = new THREE.BoxGeometry(1.82, 0.16, 4.22);
+        lower.translate(0, 0.3, 0);
+        parts.push(paintGeo(lower, 0.62, 0.62, 0.64));
+        const glassBand = new THREE.BoxGeometry(1.58, 0.36, 2.25);
+        glassBand.translate(0, 1.02, -0.12);
+        parts.push(paintGeo(glassBand, 0.1, 0.14, 0.19));
+        const roof = new THREE.BoxGeometry(1.44, 0.07, 1.62);
+        roof.translate(0, 1.235, -0.18);
+        parts.push(paintGeo(roof, 1, 1, 1));
+        for (const sx of [-0.82, 0.82]) {
+          for (const wz of [-1.32, 1.32]) {
+            const wg = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 7);
+            wg.rotateZ(Math.PI / 2);
+            wg.translate(sx, 0.32, wz);
+            parts.push(paintGeo(wg, 0.035, 0.035, 0.04));
+          }
+        }
+        for (const sx of [-0.55, 0.55]) {
+          const hl = new THREE.BoxGeometry(0.32, 0.12, 0.04);
+          hl.translate(sx, 0.66, -2.08);
+          parts.push(paintGeo(hl, 0.95, 0.93, 0.8));
+          const tl = new THREE.BoxGeometry(0.34, 0.12, 0.04);
+          tl.translate(sx, 0.68, 2.08);
+          parts.push(paintGeo(tl, 0.72, 0.07, 0.06));
+        }
+        this.trafficGeo = mergeGeometries(parts, false) ?? parts[0];
+        for (const p of parts) if (p !== this.trafficGeo) p.dispose();
+      }
     }
     this.disposables.push(
       houseTex, serviceTex, this.serviceSignMat, this.soundMat, this.serviceMat, this.houseWallMat,
@@ -716,22 +819,41 @@ export class EndlessRoad {
     const maxK = Math.floor((carS + this.def.aheadChunks * chunkLen) / chunkLen);
     this.ensureSamples((maxK + 1) * C);
 
-    let built = 0;
     const from = Math.max(0, Math.floor(carS / chunkLen));
-    const ensure = (k: number): boolean => {
-      if (k < 0 || this.chunks.has(k)) return true;
-      if (built >= maxBuild) return false;
-      if (built > 0 && performance.now() - t0 > budgetMs) return false;
-      const b0 = performance.now();
-      this.buildChunk(k);
-      const ms = performance.now() - b0;
-      this.lastBuildMs = ms;
-      if (ms > this.maxBuildMs) this.maxBuildMs = ms;
-      built++;
-      return true;
+    // Cancel an unfinished chunk that has fallen outside the live range
+    if (this.pending && (this.pending.chunk.k < minK || this.pending.chunk.k > maxK)) {
+      this.unloadChunk(this.pending.chunk);
+      this.pending = null;
+    }
+    const nextMissing = (): number => {
+      for (let k = from; k <= maxK; k++) if (!this.chunks.has(k)) return k;
+      for (let k = from - 1; k >= minK; k--) if (!this.chunks.has(k)) return k;
+      return -1;
     };
-    for (let k = from; k <= maxK; k++) if (!ensure(k)) break;
-    for (let k = from - 1; k >= minK; k--) if (!ensure(k)) break;
+
+    // Build one stage at a time. A stage is a small piece of a chunk (colliders, road, terrain,
+    // scenery, extras, ambient), so no frame spends more than a few milliseconds on streaming.
+    // `hardCapMs` also limits synchronous fills (mode start, recovery) so one frame never takes
+    // more than about 10 ms + one small stage.
+    const hardCapMs = Math.min(budgetMs, 9);
+    let built = 0;
+    let didWork = false;
+    let workMs = 0;
+    let guard = 0;
+    while (built < maxBuild && guard++ < 128) {
+      if (!this.pending) {
+        if (didWork && performance.now() - t0 > hardCapMs) break;
+        const k = nextMissing();
+        if (k < 0) break;
+        this.pending = this.startChunk(k);
+      }
+      if (didWork && performance.now() - t0 > hardCapMs) break;
+      workMs += this.advanceChunk(this.pending);
+      didWork = true;
+      if (!this.pending) built++;
+    }
+    this.lastBuildMs = didWork ? workMs : 0;
+    if (workMs > this.maxBuildMs) this.maxBuildMs = workMs;
 
     if (this.chunks.has(from)) {
       for (const [k, ch] of [...this.chunks]) {
@@ -761,7 +883,7 @@ export class EndlessRoad {
     this.chunksUnloaded++;
   }
 
-  private buildChunk(k: number): void {
+  private startChunk(k: number): ChunkJob {
     const C = this.def.chunkSamples;
     const i0 = k * C;
     const i1 = (k + 1) * C;
@@ -770,14 +892,67 @@ export class EndlessRoad {
     const chunk: Chunk = { k, group, body: this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()), colliders: [], geometries: [], instanced: [], meshes: [] };
     this.chunks.set(k, chunk);
     this.group.add(group);
+    const seedBase = this.def.id === 'highway' ? 0x51a7 : this.def.id === 'mountain' ? 0x3b0c : 0x5ce1;
+    return {
+      chunk,
+      i0,
+      i1,
+      stage: 0,
+      sceneRng: mulberry32(seedBase + k * 7919),
+      ambRng: mulberry32(0x9e37 + k * 4409),
+      totalMs: 0,
+    };
+  }
 
-    this.buildRoadAndBarriers(chunk, i0, i1);
-    this.buildTerrain(chunk, i0, i1);
-    this.buildTunnelAndOverpass(chunk, i0, i1);
-    this.buildScenery(chunk, i0, i1);
-    this.buildChunkAmbient(chunk, i0, i1, mulberry32(0x9e37 + k * 4409));
-    this.buildColliders(chunk, i0, i1);
-    this.chunksBuilt++;
+  /** Advance the pending chunk by exactly one stage and return the time that stage took. */
+  private readonly stageMaxMs = new Array<number>(8).fill(0);
+  private maxStageIdx = -1;
+
+  private advanceChunk(job: ChunkJob): number {
+    const { chunk, i0, i1 } = job;
+    const stageIdx = job.stage;
+    const t0 = performance.now();
+    switch (job.stage) {
+      case 0:
+        this.buildColliders(chunk, i0, i1);
+        break;
+      case 1:
+        this.buildRoadAndBarriers(chunk, i0, i1);
+        break;
+      case 2:
+        this.buildTerrain(chunk, i0, i1);
+        break;
+      case 3:
+        this.buildTunnelAndOverpass(chunk, i0, i1);
+        break;
+      case 4:
+        this.buildSceneryBase(chunk, i0, i1, job.sceneRng);
+        break;
+      case 5:
+        this.buildSceneryStageA(chunk, i0, i1, job.sceneRng);
+        break;
+      case 6:
+        this.buildSceneryStageB(chunk, i0, i1, job.sceneRng);
+        break;
+      case 7:
+        this.buildChunkAmbient(chunk, i0, i1, job.ambRng);
+        break;
+    }
+    job.stage++;
+    const ms = performance.now() - t0;
+    job.totalMs += ms;
+    if (ms > this.stageMaxMs[stageIdx]) this.stageMaxMs[stageIdx] = ms;
+    if (ms > this.maxStageMs) {
+      this.maxStageMs = ms;
+      this.maxStageIdx = stageIdx;
+    }
+    if (job.stage >= 8) {
+      this.pending = null;
+      this.chunksBuilt++;
+      this.lastChunkMs = job.totalMs;
+      if (job.totalMs > this.maxChunkMs) this.maxChunkMs = job.totalMs;
+    }
+    return ms;
   }
 
   // =============================================================================================
@@ -1195,9 +1370,7 @@ export class EndlessRoad {
   // Scenery
   // =============================================================================================
 
-  private buildScenery(chunk: Chunk, i0: number, i1: number): void {
-    const seedBase = this.def.id === 'highway' ? 0x51a7 : this.def.id === 'mountain' ? 0x3b0c : 0x5ce1;
-    const rng = mulberry32(seedBase + chunk.k * 7919);
+  private buildSceneryBase(chunk: Chunk, i0: number, i1: number, rng: () => number): void {
     const id = this.def.id;
     const s0 = this.samples[i0].s;
     const s1 = this.samples[i1].s;
@@ -1243,7 +1416,6 @@ export class EndlessRoad {
       }
       this.addInstanced(chunk, this.bushGeo, this.bushMat, bushes);
       this.addInstanced(chunk, this.rockGeo, this.rockMat, rocks);
-      this.buildHighwayExtras(chunk, i0, i1, rng);
       return;
     }
 
@@ -1314,7 +1486,6 @@ export class EndlessRoad {
         this.addInstanced(chunk, this.peakGeo, this.peakRockMat, bases);
         this.addInstanced(chunk, this.peakGeo, this.peakSnowMat, caps);
       }
-      this.buildMountainExtras(chunk, i0, i1, rng);
       return;
     }
 
@@ -1401,7 +1572,18 @@ export class EndlessRoad {
       }
       this.addInstanced(chunk, this.hillGeo, this.hillMat, hills);
     }
-    this.buildScenicExtras(chunk, i0, i1, rng);
+  }
+
+  /** Scenery extras, first slice (highway sound barrier + gantry, mountain cliffs, scenic extras). */
+  private buildSceneryStageA(chunk: Chunk, i0: number, i1: number, rng: () => number): void {
+    if (this.def.id === 'highway') this.buildHighwayExtras(chunk, i0, i1, rng, 0);
+    else if (this.def.id === 'mountain') this.buildMountainExtras(chunk, i0, i1, rng);
+    else this.buildScenicExtras(chunk, i0, i1, rng);
+  }
+
+  /** Scenery extras, second slice (highway service area, parallel carriageway, horizon hills). */
+  private buildSceneryStageB(chunk: Chunk, i0: number, i1: number, rng: () => number): void {
+    if (this.def.id === 'highway') this.buildHighwayExtras(chunk, i0, i1, rng, 1);
   }
 
   // =============================================================================================
@@ -1471,7 +1653,7 @@ export class EndlessRoad {
     return g;
   }
 
-  private buildHighwayExtras(chunk: Chunk, i0: number, i1: number, rng: () => number): void {
+  private buildHighwayExtras(chunk: Chunk, i0: number, i1: number, rng: () => number, part: 0 | 1 = 0): void {
     const bo = this.barrierOffset;
     const bt = this.barrierThickness;
     const hasTunnel = this.samples[i0].tunnel || this.samples[i1].tunnel;
@@ -1516,6 +1698,8 @@ export class EndlessRoad {
         chunk.meshes.push(sign);
       }
     }
+
+    if (part === 0) return;
 
     // ---- Service areas (apron, building, fuel canopy and a totem sign) every seventh chunk ----
     if (chunk.k % 7 === 3) {
@@ -1819,10 +2003,16 @@ export class EndlessRoad {
       }
       if (maxCoast > 0.3) {
         const waterY = this.def.waterY;
-        const sc = this.samples[iCoast];
+        const cands: number[] = [];
+        for (let i = i0; i <= i1; i++) if (this.samples[i].coastK > 0.5) cands.push(i);
+        const picks = cands.length
+          ? [cands[Math.min(cands.length - 1, Math.round((cands.length - 1) * 0.78))], cands[Math.round((cands.length - 1) * 0.4)]]
+          : [iCoast, iCoast];
         const items: Array<{ x: number; z: number; yaw: number; phase: number; speed: number; tx: number; tz: number }> = [];
         for (let k = 0; k < 2; k++) {
-          const lat = this.barrierOffset + 55 + k * 38 + rng() * 24;
+          const sc = this.samples[picks[k]];
+          // Close enough to the shore to stay in the chase view, well out on the water
+          const lat = this.barrierOffset + 31 + k * 13 + rng() * 8;
           const y = this.terrainY(sc, lat);
           if (y > waterY - 0.6) continue;
           items.push({
@@ -2092,6 +2282,11 @@ export class EndlessRoad {
       chunksUnloaded: this.chunksUnloaded,
       lastBuildMs: this.lastBuildMs,
       maxBuildMs: this.maxBuildMs,
+      maxStageMs: this.maxStageMs,
+      maxStageIdx: this.maxStageIdx,
+      stageMaxMs: this.stageMaxMs.map((v) => +v.toFixed(2)),
+      maxChunkMs: this.maxChunkMs,
+      lastChunkMs: this.lastChunkMs,
       lastUpdateMs: this.lastUpdateMs,
       chunkLenM: this.def.chunkSamples * this.spacing,
       aheadM: this.def.aheadChunks * this.def.chunkSamples * this.spacing,

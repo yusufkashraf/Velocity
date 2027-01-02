@@ -19,6 +19,11 @@ export const GLASS_GLSL = /* glsl */ `
     float band = smoothstep(0.16, 0.0, abs(vUv.x - wipeX)) * smoothstep(1.02, 0.78, vUv.y);
     float clearing = band * step(0.002, uWipe) * step(uWipe, 0.998);
     float mask = clamp(d * 1.35, 0.0, 1.0) * uWet * (1.0 - clearing);
+    // Keep the instrument cluster, digits and telltale row clear: drops are on the glass above
+    // the dash, so fade the overlay almost completely over the dashboard centre.
+    float dashZone = smoothstep(0.26, 0.34, vUv.x) * (1.0 - smoothstep(0.66, 0.74, vUv.x))
+      * smoothstep(0.10, 0.17, vUv.y) * (1.0 - smoothstep(0.47, 0.55, vUv.y));
+    mask *= 1.0 - dashZone * 0.97;
     dOff = vec2((dx - d) * 0.055 / max(0.4, uGlassAspect), (dy - d) * 0.07) * mask;
     return mask;
   }
