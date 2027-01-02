@@ -356,9 +356,27 @@ kbd {
   margin-bottom: 12px;
 }
 
+.rpm-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 58.8%;
+  width: 14.7%;
+  box-sizing: border-box;
+  border-left: 1px solid rgba(61, 255, 122, 0.75);
+  border-right: 1px solid rgba(61, 255, 122, 0.75);
+  background: rgba(61, 255, 122, 0.16);
+  transition: background 0.12s linear, box-shadow 0.12s linear;
+}
+.rpm-band.launch {
+  background: rgba(61, 255, 122, 0.34);
+  box-shadow: 0 0 12px rgba(61, 255, 122, 0.6);
+}
+
 .rpm-fill {
   position: absolute;
   inset: 0 auto 0 0;
+  mix-blend-mode: screen;
   width: 0%;
   border-radius: 6px;
   background: linear-gradient(90deg, #d8ff3c 0%, #d8ff3c 55%, #ffb020 78%, #ff3b30 94%);

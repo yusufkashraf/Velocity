@@ -328,6 +328,10 @@ export class RaceDirector {
   penaltyFlashTime = 0;
   /** Seconds of countdown elapsed */
   countdown = 0;
+  /** Engine speed the player held when the lights went out (rpm) */
+  launchRpm: number | null = null;
+  /** Target grid revving speed for each AI car (rpm) */
+  private readonly aiRevTargets: number[] = [];
   private goAt: number;
   private readonly rng: () => number;
   private readonly scene: THREE.Object3D;
@@ -377,6 +381,8 @@ export class RaceDirector {
         racer.carName = opts.playerCfg.name;
         const pose = placeOnGrid(opts.track, opts.playerCfg.cogHeight, i, opts.grid.length);
         this.playerCar.resetPose({ x: pose.x, y: pose.y, z: pose.z } as never, { x: 0, y: Math.sin(pose.yaw / 2), z: 0, w: Math.cos(pose.yaw / 2) } as never);
+        // Grid formation: in first gear with the clutch open so the player can rev the engine
+        this.playerCar.drivetrain.prepareStart(opts.playerCfg);
         racer.idx = pose.idx;
         racer.lateral = pose.lateral;
         racer.prevIdx = pose.idx;
@@ -390,6 +396,10 @@ export class RaceDirector {
         if (!this.models) model.bodyGroup.visible = false;
         const pose = placeOnGrid(opts.track, cfg.cogHeight, i, opts.grid.length);
         car.resetPose({ x: pose.x, y: pose.y, z: pose.z } as never, { x: 0, y: Math.sin(pose.yaw / 2), z: 0, w: Math.cos(pose.yaw / 2) } as never);
+        car.drivetrain.prepareStart(cfg);
+        // AI grid revs: 64-74 % of redline (spread across the grid, no RNG draw so the
+        // existing AI seeds and race randomness stay exactly the same)
+        this.aiRevTargets.push(cfg.engine.redlineRpm * (0.64 + ((i * 37) % 11) / 100));
         const driver = new AiDriver(opts.track, cfg, this.line, {
           difficulty: diff,
           skill: AI_SKILLS[slot.id] ?? 1,
@@ -440,6 +450,9 @@ export class RaceDirector {
         this.lightsOn = 0;
         this.goFlash = 1.6;
         this.raceTime = 0;
+        // Remember the revs the player held at the drop; the launch clutch uses them
+        this.launchRpm = this.playerCar.drivetrain.rpm;
+        this.playerCar.drivetrain.beginLaunch();
         for (const r of this.racers) {
           r.lapStart = 0;
           r.samplePos = r.idx;
@@ -447,7 +460,10 @@ export class RaceDirector {
           r.lapLine = 0;
           r.hasStarted = true;
         }
-        for (const o of this.opponents) o.driver.beginLaunch(o.racer.index * 0.3);
+        for (const o of this.opponents) {
+          o.car.drivetrain.beginLaunch();
+          o.driver.beginLaunch(o.racer.index * 0.3);
+        }
       }
     }
 
@@ -483,7 +499,11 @@ export class RaceDirector {
       if (this.state === 'finished') {
         input = { throttle: 0, brake: 0.4, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, toggleAuto: false };
       } else if (this.state === 'countdown') {
-        input = { throttle: 0, brake: 0, steer: 0, handbrake: true, shiftUp: false, shiftDown: false, toggleAuto: false };
+        // AI rev on the grid: hold a target near the best launch band with small blips
+        const target = this.aiRevTargets[k] * (1 + 0.025 * Math.sin(this.countdown * 3.1 + k * 1.7));
+        const rpm = o.car.drivetrain.rpm;
+        const revThrottle = clamp01((target - rpm) / 450);
+        input = { throttle: revThrottle, brake: 0, steer: 0, handbrake: true, shiftUp: false, shiftDown: false, toggleAuto: false };
       } else if (o.racer.finished) {
         // Cool-down: keep circulating at a good pace with no traffic logic so the car does not
         // stop on the racing line and block the cars still finishing
@@ -832,4 +852,8 @@ export class RaceDirector {
 
 function carCfgFor(id: string): CarConfig {
   return getCarConfig(id);
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
 }

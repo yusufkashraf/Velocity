@@ -10,6 +10,7 @@ import { Track } from '../tracks/Track';
 import { getCircuitDef } from '../tracks/circuits';
 import { buildRacingLine, lineSummary, type LineOptions, type RacingLine } from '../systems/RacingLine';
 import { AiDriver, DIFFICULTY_ORDER, difficultyDef, type DifficultyId } from '../systems/AiDriver';
+import { SURFACES } from '../engine/Surface';
 
 const DT = 1 / 120;
 
@@ -370,7 +371,9 @@ export function runRace(circuitId: string, playerCarId: string, laps: number, op
   const trace: Array<{ t: number; pos: number[]; kmh: number[]; idx: number[]; sp: number[]; ll: number[]; lat: number[]; dbg?: any; dbgAi?: any }> = [];
   let nextTrace = 0;
   while (!director.finished && simT < maxTime) {
-    const pInput = director.state === 'countdown' ? { throttle: 0, brake: 0, steer: 0, handbrake: true, shiftUp: false, shiftDown: false, toggleAuto: false }
+    // On the grid the player revs to the launch band (70 % of redline) on the throttle and holds it.
+    const gridThrottle = playerCar.drivetrain.rpm < cfg.engine.redlineRpm * 0.70 ? 1 : 0;
+    const pInput = director.state === 'countdown' ? { throttle: gridThrottle, brake: 0, steer: 0, handbrake: true, shiftUp: false, shiftDown: false, toggleAuto: false }
       : playerDriver.control(playerCar, DT, director.neighborsOf(director.player), grip);
     if (director.state === 'racing' && playerDriver.needsReset) {
       const idx = playerDriver.idx;
@@ -493,3 +496,234 @@ export function testQualifyingAndPoints(playerCarId = 'sovereign'): { order: str
 }
 
 export { POINTS, type RaceModeId };
+
+// ================================================================================================
+// Grid revving and launch tests (free-rev inertia, limiter bounce, launch at held revs)
+// ================================================================================================
+
+export interface RevTestResult {
+  carId: string;
+  redlineRpm: number;
+  riseToRedlineMs: number;
+  limiterToggles: number;
+  limiterMinRpm: number;
+  limiterMaxRpm: number;
+  limiterShare: number;
+  settleAfterLiftMs: number;
+  maxRpm: number;
+}
+
+/** Hold full throttle at the redline with the clutch open, then lift: measures free-rev inertia and bounce. */
+export function revTest(carId: string): RevTestResult {
+  const cfg = getCarConfig(carId);
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = DT;
+  const gb = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
+  world.createCollider(RAPIER.ColliderDesc.cuboid(3000, 0.5, 3000), gb);
+  const car = new Car(cfg, world);
+  car.setSetup({ ...defaultSetup(cfg), transmission: 'auto' });
+  car.resetPose(new THREE.Vector3(0, cfg.cogHeight, 0), new THREE.Quaternion());
+  car.drivetrain.prepareStart(cfg);
+  const surf = () => SURFACES.asphalt;
+  const inp = { throttle: 0, brake: 0, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, toggleAuto: false };
+  // settle suspension at idle on the handbrake
+  inp.throttle = 0;
+  for (let i = 0; i < 90; i++) {
+    car.step(DT, inp, world, surf);
+    world.step();
+  }
+  const redline = cfg.engine.redlineRpm;
+  let t = 0;
+  let riseToRedline = -1;
+  let maxRpm = 0;
+  inp.throttle = 1;
+  // rev up to the limiter
+  for (let i = 0; i < 480 && riseToRedline < 0; i++) {
+    car.step(DT, inp, world, surf);
+    world.step();
+    t += DT;
+    maxRpm = Math.max(maxRpm, car.drivetrain.rpm);
+    if (car.drivetrain.rpm >= redline) riseToRedline = t;
+  }
+  // hold full throttle at the limiter and record the bounce
+  let toggles = 0;
+  let wasLim = car.drivetrain.limiter;
+  let limSteps = 0;
+  let limMin = Infinity;
+  let limMax = 0;
+  const holdSteps = 240; // 2 s
+  for (let i = 0; i < holdSteps; i++) {
+    car.step(DT, inp, world, surf);
+    world.step();
+    const rpm = car.drivetrain.rpm;
+    if (car.drivetrain.limiter) limSteps++;
+    if (car.drivetrain.limiter !== wasLim) {
+      toggles++;
+      wasLim = car.drivetrain.limiter;
+    }
+    limMin = Math.min(limMin, rpm);
+    limMax = Math.max(limMax, rpm);
+    maxRpm = Math.max(maxRpm, rpm);
+  }
+  // lift off and time the settle back near idle
+  inp.throttle = 0;
+  let settle = -1;
+  for (let i = 0; i < 480; i++) {
+    car.step(DT, inp, world, surf);
+    world.step();
+    t += DT;
+    if (car.drivetrain.rpm <= cfg.engine.idleRpm + 150) {
+      settle = (i + 1) * DT;
+      break;
+    }
+  }
+  const out: RevTestResult = {
+    carId: cfg.id,
+    redlineRpm: redline,
+    riseToRedlineMs: +(riseToRedline < 0 ? -1 : riseToRedline * 1000).toFixed(0),
+    limiterToggles: toggles,
+    limiterMinRpm: Math.round(limMin === Infinity ? 0 : limMin),
+    limiterMaxRpm: Math.round(limMax),
+    limiterShare: +(limSteps / holdSteps).toFixed(2),
+    settleAfterLiftMs: +(settle < 0 ? -1 : settle * 1000).toFixed(0),
+    maxRpm: Math.round(maxRpm),
+  };
+  car.dispose(world);
+  world.free();
+  return out;
+}
+
+export interface LaunchResult {
+  carId: string;
+  tc: boolean;
+  targetFrac: number;
+  targetRpm: number;
+  launchRpm: number;
+  limiterAtLaunch: boolean;
+  t100: number | null;
+  t100m: number | null;
+  t60: number | null;
+  maxDrivenSlip: number;
+  spinTimeS: number;
+  tcTimeS: number;
+  launchSlipS: number;
+  topKmhAt3s: number;
+  gearAt035: number;
+  rpmAt035: number;
+  gearAt06: number;
+  kmhAt06: number;
+  shiftTo2: number | null;
+}
+
+/**
+ * Flat-ground launch test: hold the clutch open and rev to `revFrac * redline`, close the clutch at
+ * t = 0 and hold full throttle straight ahead. Measures 0-100 km/h, 0-100 m and driven-wheel spin.
+ */
+export function launchTest(carId: string, revFrac: number, tc: boolean, opts: { holdLimiter?: boolean } = {}): LaunchResult {
+  const cfg = getCarConfig(carId);
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = DT;
+  const gb = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
+  world.createCollider(RAPIER.ColliderDesc.cuboid(3000, 0.5, 3000), gb);
+  const car = new Car(cfg, world);
+  car.setSetup({ ...defaultSetup(cfg), tc, transmission: 'auto' });
+  car.resetPose(new THREE.Vector3(0, cfg.cogHeight, 0), new THREE.Quaternion());
+  car.drivetrain.prepareStart(cfg);
+  const surf = () => SURFACES.asphalt;
+  const inp = { throttle: 0, brake: 0, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, toggleAuto: false };
+  inp.throttle = 0;
+  for (let i = 0; i < 90; i++) {
+    car.step(DT, inp, world, surf);
+    world.step();
+  }
+  const redline = cfg.engine.redlineRpm;
+  const targetRpm = revFrac * redline;
+  // Rev on the grid with the clutch open and the handbrake on
+  inp.throttle = 1;
+  inp.handbrake = true;
+  let guard = 0;
+  while (car.drivetrain.rpm < targetRpm && guard++ < 720) {
+    car.step(DT, inp, world, surf);
+    world.step();
+  }
+  if (opts.holdLimiter) {
+    for (let i = 0; i < 36; i++) {
+      car.step(DT, inp, world, surf);
+      world.step();
+    }
+  }
+  const launchRpm = car.drivetrain.rpm;
+  const limiterAtLaunch = car.drivetrain.limiter;
+  const start = car.body.translation();
+  const startX = start.x;
+  const startZ = start.z;
+  inp.handbrake = false;
+  inp.throttle = 1;
+  car.drivetrain.beginLaunch();
+  let t = 0;
+  let t100: number | null = null;
+  let t60: number | null = null;
+  let t100m: number | null = null;
+  let maxSlip = 0;
+  let spinSteps = 0;
+  let tcSteps = 0;
+  let launchSlipSteps = 0;
+  let topAt3 = 0;
+  let gearAt035 = 1;
+  let rpmAt035 = 0;
+  let gearAt06 = 1;
+  let kmhAt06 = 0;
+  let shiftTo2: number | null = null;
+  for (let i = 0; i < 1080; i++) {
+    car.step(DT, inp, world, surf);
+    world.step();
+    t += DT;
+    if (t >= 0.35 && rpmAt035 === 0) {
+      gearAt035 = car.drivetrain.gear;
+      rpmAt035 = Math.round(car.drivetrain.rpm);
+    }
+    if (t >= 0.6 && kmhAt06 === 0) {
+      gearAt06 = car.drivetrain.gear;
+      kmhAt06 = +(car.speedAbs * 3.6).toFixed(1);
+    }
+    if (shiftTo2 === null && car.drivetrain.gear >= 2) shiftTo2 = +t.toFixed(2);
+    const kmh = car.speedAbs * 3.6;
+    if (t60 === null && kmh >= 60) t60 = t;
+    if (t100 === null && kmh >= 100) t100 = t;
+    const p = car.body.translation();
+    const dist = Math.hypot(p.x - startX, p.z - startZ);
+    if (t100m === null && dist >= 100) t100m = t;
+    if (car.drivetrain.launchSlip) launchSlipSteps++;
+    if (car.tcActive) tcSteps++;
+    let spin = 0;
+    for (const w of car.wheels) if (w.isDriven && w.contact) spin = Math.max(spin, Math.abs(w.slipRatio));
+    maxSlip = Math.max(maxSlip, spin);
+    if (spin > 0.2) spinSteps++;
+    if (Math.abs(t - 3) < DT * 0.5) topAt3 = kmh;
+    if (t100 !== null && t100m !== null && t > 3.2) break;
+  }
+  const out: LaunchResult = {
+    carId: cfg.id,
+    tc,
+    targetFrac: revFrac,
+    targetRpm: Math.round(targetRpm),
+    launchRpm: Math.round(launchRpm),
+    limiterAtLaunch,
+    t100: t100 === null ? null : +t100.toFixed(3),
+    t100m: t100m === null ? null : +t100m.toFixed(3),
+    t60: t60 === null ? null : +t60.toFixed(3),
+    maxDrivenSlip: +maxSlip.toFixed(2),
+    spinTimeS: +(spinSteps * DT).toFixed(2),
+    tcTimeS: +(tcSteps * DT).toFixed(2),
+    launchSlipS: +(launchSlipSteps * DT).toFixed(2),
+    topKmhAt3s: +topAt3.toFixed(1),
+    gearAt035,
+    rpmAt035,
+    gearAt06,
+    kmhAt06,
+    shiftTo2,
+  };
+  car.dispose(world);
+  world.free();
+  return out;
+}

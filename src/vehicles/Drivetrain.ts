@@ -2,6 +2,24 @@ import type { CarConfig, TorquePoint } from './CarConfig';
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
+/** Crank + flywheel rotational inertia (kg·m²). Gives free revving real rise and fall time. */
+const ENGINE_INERTIA = 0.22;
+/** Launch clutch coupling while the pedal comes up: torque = K * slip (N·m, rad/s). */
+const CLUTCH_GAIN = 0.67;
+/** Time the driver takes to release the launch clutch pedal (s); after this the clutch locks. */
+const CLUTCH_ENGAGE_TIME = 0.40;
+/** Launch clutch torque capacity as a multiple of engine peak torque. */
+const CLUTCH_CAPACITY = 1.25;
+/** Rev limiter fuel-cut dwell (s): gives a visible and audible bounce at the redline. */
+const LIMITER_CUT_TIME = 0.055;
+
+/** Peak torque of the engine curve (N·m). */
+function peakTorque(curve: TorquePoint[]): number {
+  let m = 0;
+  for (const p of curve) if (p.torque > m) m = p.torque;
+  return Math.max(1, m);
+}
+
 /** Linearly interpolate the engine torque curve (N·m at crank) for an engine speed in rpm. */
 function sampleTorque(curve: TorquePoint[], rpm: number): number {
   if (rpm <= curve[0].rpm) return curve[0].torque;
@@ -57,6 +75,16 @@ export class Drivetrain {
   private reverseTimer = 0;
   /** Turbo boost pressure state (0..1, smoothed; 1 = full boost for the current rpm/throttle) */
   private boost = 0;
+  /** True before the start: gear engaged, clutch open, engine free to rev on the throttle. */
+  clutchOpen = false;
+  /** True while the launch clutch slips after the lights go out. */
+  launchSlip = false;
+  private launchTime = 0;
+  /** Engine speed (rad/s) held when the lights went out, which sets the launch clutch torque. */
+  private launchOmega = 0;
+  private limiterTimer = 0;
+  /** Short first-gear hold after the lights go out so wheelspin cannot trigger an early upshift. */
+  private launchHold = 0;
 
   reset(cfg: CarConfig): void {
     this.gear = 1;
@@ -67,7 +95,34 @@ export class Drivetrain {
     this.engineTorque = 0;
     this.reverseTimer = 0;
     this.boost = 0;
+    this.clutchOpen = false;
+    this.launchSlip = false;
+    this.launchTime = 0;
+    this.launchHold = 0;
+    this.limiterTimer = 0;
     this.wheelTorque[0] = this.wheelTorque[1] = this.wheelTorque[2] = this.wheelTorque[3] = 0;
+  }
+
+  /** Put the car in rolling-start formation: stationary in first gear with the clutch open. */
+  prepareStart(cfg: CarConfig): void {
+    this.reset(cfg);
+    this.gear = 1;
+    this.clutchOpen = true;
+  }
+
+  /** Lights out: close the clutch. It slips until engine and gearbox speeds match, then locks. */
+  beginLaunch(): void {
+    if (!this.clutchOpen && !this.launchSlip) return;
+    this.clutchOpen = false;
+    this.launchSlip = true;
+    this.launchTime = 0;
+    this.launchHold = 1.5;
+    this.launchOmega = (this.rpm * 2 * Math.PI) / 60;
+  }
+
+  /** True for the short launch window after lights out (launch wheelspin traction falloff). */
+  get launchWindow(): boolean {
+    return this.launchHold > 0;
   }
 
   gearRatio(cfg: CarConfig): number {
@@ -87,8 +142,10 @@ export class Drivetrain {
       this.reverseTimer = 0;
     }
 
-    // ---- Reverse gear selection (automatic mode only) ----
-    if (this.auto && this.shiftTimer <= 0) {
+    // ---- Reverse gear selection (automatic mode only; off while the clutch is open / launching) ----
+    if (this.clutchOpen || this.launchSlip) {
+      this.reverseTimer = 0;
+    } else if (this.auto && this.shiftTimer <= 0) {
       if (this.gear === 1 && ctrl.rawBrake > 0.5 && ctrl.speed <= 0.4) {
         this.reverseTimer += dt;
         if (this.reverseTimer > 0.4) {
@@ -121,15 +178,22 @@ export class Drivetrain {
     else drivenOmega = ((omegas[0] + omegas[1]) * 0.5 * dt_.awdFrontBias + (omegas[2] + omegas[3]) * 0.5 * (1 - dt_.awdFrontBias));
 
     const ratio = this.gearRatio(cfg) * dt_.finalDrive;
-    const rpmRaw = (drivenOmega * ratio * 60) / (2 * Math.PI);
-    this.rpm = clamp(Math.max(rpmRaw, eng.idleRpm), eng.idleRpm, eng.redlineRpm + 250);
+    // With the clutch open (grid revving) or slipping (launch) the engine speed comes from its
+    // own inertia below, not from the driven wheels. Once locked it follows the wheels as before.
+    if (!this.clutchOpen && !this.launchSlip) {
+      const rpmRaw = (drivenOmega * ratio * 60) / (2 * Math.PI);
+      this.rpm = clamp(Math.max(rpmRaw, eng.idleRpm), eng.idleRpm, eng.redlineRpm + 250);
+    }
 
-    // ---- Shift logic ----
-    if (this.shiftTimer > 0) {
+    // ---- Shift logic (no shifts while the clutch is open or the launch clutch slips) ----
+    if (this.launchHold > 0) this.launchHold -= dt;
+    if (this.clutchOpen || this.launchSlip) {
+      // held in first gear for the launch
+    } else if (this.shiftTimer > 0) {
       this.shiftTimer -= dt;
     } else if (this.gear >= 1) {
       if (this.auto) {
-        if (this.throttle > 0.1 && this.rpm > eng.upshiftRpm && this.gear < dt_.gears.length) {
+        if (this.launchHold <= 0 && this.throttle > 0.1 && this.rpm > eng.upshiftRpm && this.gear < dt_.gears.length) {
           this.gear++;
           this.shiftTimer = eng.shiftDelay;
         } else if (this.gear > 1 && this.rpm < eng.downshiftRpm) {
@@ -158,9 +222,13 @@ export class Drivetrain {
     this.limiter = false;
     if (this.shiftTimer > 0) {
       engineTorque = 0;
-    } else if (this.rpm >= eng.redlineRpm) {
-      engineTorque = -friction;
+    } else if (this.limiterTimer > 0 || this.rpm >= eng.redlineRpm) {
+      // Fuel cut with a short dwell: rpm falls, then rises again when fuel returns, so the
+      // limiter bounces visibly on the tacho and audibly in the engine note.
+      if (this.limiterTimer <= 0) this.limiterTimer = LIMITER_CUT_TIME;
+      this.limiterTimer -= dt;
       this.limiter = true;
+      engineTorque = -friction;
     } else {
       // Turbo boost build: the curve is the full-boost steady-state torque. Boost rises toward
       // the throttle/rpm target with a time constant (no anti-lag: it must build after a lift or
@@ -186,7 +254,47 @@ export class Drivetrain {
     }
     this.engineTorque = engineTorque;
 
-    const totalWheelTorque = engineTorque * ratio * dt_.efficiency;
+    // ---- Clutch open (pre-start): free-revving engine on its own inertia ----
+    if (this.clutchOpen) {
+      const omegaE = (this.rpm * 2 * Math.PI) / 60;
+      const omegaNext = omegaE + (engineTorque / ENGINE_INERTIA) * dt;
+      this.rpm = clamp((omegaNext * 60) / (2 * Math.PI), eng.idleRpm, eng.redlineRpm + 250);
+      this.wheelTorque[0] = this.wheelTorque[1] = this.wheelTorque[2] = this.wheelTorque[3] = 0;
+      return;
+    }
+
+    // ---- Launch clutch (slipping): transfers torque between the engine inertia and the wheels ----
+    let driveTorque = engineTorque;
+    let clutchKick = 0;
+    if (this.launchSlip) {
+      this.launchTime += dt;
+      const omegaE = (this.rpm * 2 * Math.PI) / 60;
+      const omegaIn = drivenOmega * ratio;
+      // Partially released launch clutch: the torque it feeds to the gearbox grows with the
+      // speed difference between the held launch revs and the gearbox input, so low launch
+      // revs bog, the torque band hooks up, and high revs break traction. Traction control
+      // cuts engine torque, which limits the torque going through the slipping clutch.
+      const slip = this.launchOmega - omegaIn;
+      const peak = peakTorque(eng.torqueCurve);
+      const tm = ctrl.torqueMul ?? 1;
+      // A fuel cut at the limiter also drops the torque going through the slipping clutch, so
+      // holding the limiter as the lights go out is punished rather than rewarded.
+      const avail = this.limiter ? 0 : 1;
+      const cap = peak * CLUTCH_CAPACITY * tm * avail;
+      const raw = CLUTCH_GAIN * slip * tm * avail;
+      const clutchT = slip >= 0 ? Math.max(0, Math.min(cap, raw)) : Math.min(0, Math.max(-cap, raw));
+      // Re-solve engine speed with the clutch torque load
+      const omegaNext = omegaE + ((engineTorque - clutchT) / ENGINE_INERTIA) * dt;
+      this.rpm = clamp((omegaNext * 60) / (2 * Math.PI), eng.idleRpm, eng.redlineRpm + 250);
+      driveTorque = clutchT;
+      if (this.launchTime >= CLUTCH_ENGAGE_TIME) {
+        this.launchSlip = false;
+        const rpmRaw = (drivenOmega * ratio * 60) / (2 * Math.PI);
+        this.rpm = clamp(Math.max(rpmRaw, eng.idleRpm), eng.idleRpm, eng.redlineRpm + 250);
+      }
+    }
+
+    const totalWheelTorque = driveTorque * ratio * dt_.efficiency + clutchKick;
 
     // ---- Differential split ----
     this.wheelTorque[0] = this.wheelTorque[1] = this.wheelTorque[2] = this.wheelTorque[3] = 0;

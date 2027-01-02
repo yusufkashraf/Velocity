@@ -664,7 +664,9 @@ export class Car {
     for (let i = 0; i < 4; i++) {
       const w = wheels[i];
       let drive = this.drivetrain.wheelTorque[i];
-      if (w.isDriven && this.setup.tc && pedalThrottle > 0.05) {
+      // During launch clutch slip, traction control acts through the engine torque cut inside the
+      // drivetrain: a slipping clutch does not let the wheel cap remove flywheel torque directly.
+      if (w.isDriven && this.setup.tc && pedalThrottle > 0.05 && !this.drivetrain.launchSlip) {
         const cap = tcCap[i];
         if (drive > cap) {
           drive = cap;
@@ -710,6 +712,12 @@ export class Car {
       if (w.contact && w.fz > 0) {
         // Final tyre force at the solved wheel speed
         w.fx = this.tyreFx(w, omega);
+        // Launch wheelspin scrub: a driven tyre spinning far past its peak during the launch window
+        // (excess revs dumped through the clutch) loses longitudinal grip, so wheelspin costs time.
+        if (this.drivetrain.launchWindow && w.isDriven) {
+          const spin = (omega * w.radius - w.vLong) / w.denom;
+          if (spin > 2.0) w.fx *= Math.max(0.72, 1 - 0.18 * (spin - 2.0));
+        }
         _imp.set(w.wfX * w.fx + w.wrX * w.fy, w.wfY * w.fx + w.wrY * w.fy, w.wfZ * w.fx + w.wrZ * w.fy).multiplyScalar(dt);
         body.applyImpulseAtPoint(_imp, w.contactPoint, true);
       } else {

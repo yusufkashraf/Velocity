@@ -2748,3 +2748,64 @@ docs. Exterior bodies, aero, wheels, liveries, handling, physics, scenery and au
 - Seat and harness remain behind the camera in cockpit shots.
 - `--cockpit-only` circuit/endless runs re-render only the `_cockpit.png` files of those groups;
   their chase/close/hood/orbit/civilian files are unchanged from turn 20.
+
+## 18. Pre-start revving, launch band and analogue dial visibility (turn 27)
+
+### What changed
+- `src/vehicles/Drivetrain.ts`: clutch states `clutchOpen` (grid free-rev), `launchSlip` (0.40 s
+  slipping launch clutch) and locked normal driving; free-rev engine inertia
+  (`ENGINE_INERTIA = 0.22`), limiter fuel-cut dwell (`LIMITER_CUT_TIME = 0.055 s`), launch clutch
+  coupling `CLUTCH_GAIN = 0.67`, capacity 1.25 x peak torque, limiter cut drops launch torque; 1.5 s
+  first-gear launch hold; `launchWindow` flag for launch wheelspin scrub.
+- `src/vehicles/Car.ts`: launch wheelspin falloff after the wheel solve (driven slip > 2.0, up to
+  28 % loss) so wheelspin costs time; TC wheel cap bypassed only while the clutch slips (TC engine
+  torque cut still acts and scales clutch torque). Tyre model, aero, suspension and Coast racing
+  behaviour are otherwise unchanged.
+- `src/systems/RaceSession.ts`: prepares player and AI on the grid, AI rev controllers target a
+  deterministic 64–74 % of redline, records `launchRpm`, begins the launch for player and AI at
+  lights out; all modes with a countdown use it.
+- `src/ui/Hud.ts`, `index.html`, `src/style.css`, `src/vehicles/CarModel.ts`: green 60–75 % launch
+  band on the HUD rpm bar (highlighted while the lights are on), analogue tach face green arc and
+  `LAUNCH 60-75%` caption, digital rpm bar green band.
+- `src/vehicles/CarModel.ts` (Job 2): analogue dial assembly moved forward to
+  `dialZ = dashBackZ + 0.082`; tach r 0.068 at `dispY + 0.020`, speed r 0.055 at `dispY + 0.016`;
+  pod width 0.50 m, top `dispY + 0.112`, bottom `dispY - 0.082`; labels moved inward (radius 124)
+  and captions to y 300/338/398; shift strip at `dialZ - 0.02`.
+- `src/dev/raceTests.ts`: added `revTest` and `launchTest`; `runRace` player revs to 70 % redline
+  during the countdown.
+- `scripts/shots.mjs`: `--fast` skips the autopilot drive loop in cockpit renders; new `grid` view
+  renders three cars on the Coast grid at ~3.2 s of the countdown; binnacle close-up camera raised
+  to see over the steering wheel rim.
+
+### Launch numbers (flat ground, full throttle, auto, 120 Hz, seconds)
+| Car | TC | 25 % redline 0–100 / 0–100 m | Best band 0–100 / 0–100 m | 90 % redline 0–100 / 0–100 m | Limiter held 0–100 / 0–100 m |
+| --- | --- | --- | --- | --- | --- |
+| Kestrel | on | 3.183 / 4.925 | **2.875 / 4.625** (65 %) | 2.933 / 4.683 | 2.950 / 4.700 |
+| Kestrel | off | 3.600 / 5.208 | **2.958 / 4.667** (75 %) | 3.142 / 4.833 | 3.567 / 5.175 |
+| Aurelia | on | 3.458 / 5.125 | **3.067 / 4.742** (75 %) | 3.133 / 4.800 | 3.217 / 4.883 |
+| Aurelia | off | 3.600 / 5.200 | **3.058 / 4.733** (75 %) | 3.200 / 4.800 | 3.483 / 5.083 |
+
+Free-rev / limiter checks: Aurelia rise to redline 417 ms, limiter 8185–8665 rpm, 54 toggles in
+2 s, limiter share 0.79, settle after lift 2192 ms; Kestrel 517 ms, 8970–9394 rpm, 55 toggles,
+0.79, settle 2875 ms. TC on reduces spin and loss on a wheelspin launch (90 %): Kestrel 2.933 s /
+0.23 s spin versus 3.142 s / 1.33 s; Aurelia 3.133 s / 0.28 s versus 3.200 s / 1.38 s.
+
+### Harness results
+| Check | Result |
+| --- | --- |
+| `npm run typecheck` | pass |
+| `npm run build` | pass |
+| Coast solo Expert, 2 laps, seed 777, all eight cars | best 50.458–50.708 s (unchanged), 0 resets, 0 off-track |
+| Coast 2-lap race, Sovereign player, Normal | winner R. VEGA, player P5, 0 DNF, 0 resets, spread 4.217 s |
+| Launch tests (`launchTest` / `revTest`) | see table above |
+| Cockpit shots all eight cars + grid-before-start (sovereign, kestrel, aurelia) | re-rendered, read: analogue idle and binnacle shots show full sweep, 0 and 0, REDLINE nnnn, RACE and LAUNCH 60-75%; digital clusters show the new rpm-bar launch band |
+| Grid shots at ~3.2 s countdown | 4 red lights, GET READY, cars stationary; Sovereign player 4769 rpm (68 %), AI 4904–6097 rpm; Kestrel player 6322 rpm (68 %), AI 4617–5552 rpm; HUD band class `rpm-band launch` |
+
+### Still wrong / weak
+- TC-on best-band margin over 90 % redline on the Kestrel is ~0.06 s (0–100 km/h), smaller than
+  the TC-off margin; best point inside the band moves with car and TC (about 65–75 %).
+- Launch clutch coupling is a tuned viscous-style map (`CLUTCH_GAIN`), calibrated for the 60–75 %
+  band, not a full clutch-plate thermal/engagement simulation.
+- Analogue dials: the 0 km/h label now sits slightly beside the 0 tick (0.24 rad) so the resting
+  needle does not cover it; the tach and speed needles still pass over other numbers during the
+  sweep, as on a real dial. Digital clusters keep their old layout.

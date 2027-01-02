@@ -25,6 +25,8 @@ const viewsArg = args.find((a) => a.startsWith('--views=')) ?? '';
 const views = viewsArg ? viewsArg.split('=')[1].split(',').filter(Boolean) : ['garage', 'ortho', 'chase', 'cockpit'];
 // With --cockpit-only the circuit and endless blocks render only the cockpit view shot.
 const cockpitOnly = args.includes('--cockpit-only');
+// --fast skips the autopilot drive loop for cockpit renders (idle + binnacle only).
+const fast = args.includes('--fast');
 const want = (name) => !only || only.some((o) => name === o || name.startsWith(o));
 
 if (!args.includes('--no-build')) {
@@ -91,14 +93,14 @@ page.on('pageerror', (e) => console.log('[page exception]', String(e).slice(0, 4
 
 await page.goto(url, { waitUntil: 'load', timeout: 120000 });
 await page.waitForFunction(() => !!window.__velocity && !document.getElementById('loading')?.classList.contains('hidden') === false, null, { timeout: 120000 });
-await page.evaluate(() => {
+await page.evaluate((preset) => {
   const g = window.__velocity;
-  g.setGraphics('high');
+  g.setGraphics(preset);
   g.setWeather('clear');
   g.setTimeOfDay(10.5);
   document.getElementById('garage')?.classList.add('hidden');
   document.getElementById('hud')?.classList.add('hud-hidden');
-});
+}, fast ? 'low' : 'high');
 await page.waitForTimeout(500);
 
 const shot = async (name) => {
@@ -200,11 +202,11 @@ if (views.includes('cockpit') && (want('garage') || want('cockpit') || only?.som
   let extraDone = false;
   for (const id of pick) {
     console.log('cockpit', id);
-    await page.evaluate((id) => {
+    await page.evaluate(({ id, preset }) => {
       const g = window.__velocity;
       g.selectCar(id);
-      g.profileScene({ circuit: 'coast', preset: 'high', cars: 1, frames: 1, warmup: 1, weather: 'clear', time: 10.5, camera: 2 });
-    }, id);
+      g.profileScene({ circuit: 'coast', preset, cars: 1, frames: 1, warmup: 1, weather: 'clear', time: 10.5, camera: 2 });
+    }, { id, preset: fast ? 'low' : 'high' });
     await page.waitForTimeout(200);
     const idle = await page.evaluate(() => {
       const g = window.__velocity;
@@ -235,6 +237,7 @@ if (views.includes('cockpit') && (want('garage') || want('cockpit') || only?.som
     console.log('  idle dash     ', JSON.stringify(idle.dash));
     await page.waitForTimeout(120);
     await shot(`cockpit_${id}_idle`);
+    if (!fast) {
     const drive = await page.evaluate(() => {
       const g = window.__velocity;
       const d = g.drive;
@@ -310,6 +313,7 @@ if (views.includes('cockpit') && (want('garage') || want('cockpit') || only?.som
     console.log('  drive dash     ', JSON.stringify(drive.dash));
     await page.waitForTimeout(120);
     await shot(`cockpit_${id}_drive`);
+    }
     // close-up of the instrument binnacle with the HUD hidden
     await page.evaluate(() => {
       const g = window.__velocity;
@@ -323,9 +327,9 @@ if (views.includes('cockpit') && (want('garage') || want('cockpit') || only?.som
       const q = d.carQuat;
       const base = new V(g.drive.carPos.x, g.drive.carPos.y, g.drive.carPos.z);
       const toWorld = (lx, ly, lz) => new V(lx, ly - cog, lz).applyQuaternion(q).add(base);
-      // 0.34 m in front of the eye, above the wheel rim, aimed at the instrument cluster
+      // Close to the eye but high enough to see over the steering wheel rim, aimed at the cluster
       const dispY = d.model.cockpitState().dispY;
-      cam.position.copy(toWorld(eye[0] + 0.03, dispY + 0.095, eye[2] - 0.16));
+      cam.position.copy(toWorld(eye[0] + 0.03, dispY + 0.20, eye[2] - 0.14));
       cam.up.set(0, 1, 0).applyQuaternion(q);
       cam.lookAt(toWorld(eye[0] + 0.03, dispY - 0.005, eye[2] - 0.66));
       cam.fov = 46;
@@ -341,8 +345,8 @@ if (views.includes('cockpit') && (want('garage') || want('cockpit') || only?.som
       cam.up.set(0, 1, 0);
     });
     // Once per run, on the first car picked: warning telltales (TC OFF, ABS OFF, PIT LIMIT,
-    // ENGINE, HANDBRAKE) and one night and one rain cockpit shot.
-    if (!extraDone) {
+    // ENGINE, HANDBRAKE) and one night and one rain cockpit shot. Skipped with --fast.
+    if (!extraDone && !fast) {
       extraDone = true;
       const tell = await page.evaluate(() => {
         const g = window.__velocity;
@@ -405,6 +409,58 @@ if (views.includes('cockpit') && (want('garage') || want('cockpit') || only?.som
         await shot(`cockpit_${name}`);
       }
     }
+  }
+}
+
+// ---------------------------------------------------------------- grid before the start shots
+// A few cars on the Coast grid during the countdown: AI cars rev, the player holds a launch
+// rev, the start lights are on and the HUD tacho shows the green launch band.
+if (views.includes('grid')) {
+  const GRID_CARS = ['sovereign', 'kestrel', 'aurelia'];
+  const gp = only ? GRID_CARS.filter((c) => only.includes(c)) : GRID_CARS;
+  for (const id of gp) {
+    console.log('grid', id);
+    const info = await page.evaluate(({ id, preset }) => {
+      const g = window.__velocity;
+      const hud = document.getElementById('hud');
+      if (hud) { hud.style.display = ''; hud.classList.remove('hud-hidden'); }
+      g.selectCar(id);
+      g.profileScene({ circuit: 'coast', preset, cars: 1, frames: 1, warmup: 1, weather: 'clear', time: 10.5, camera: 0 });
+      const d = g.drive;
+      d.startRace({ mode: 'single', laps: 5, difficulty: 'normal', seed: 4242 });
+      const pilot = {
+        control(car) {
+          const red = d.cfg.engine.redlineRpm;
+          const rpm = car.drivetrain.rpm;
+          return {
+            throttle: rpm < red * 0.68 ? 1 : 0,
+            brake: 0,
+            steer: 0,
+            handbrake: true,
+            shiftUp: false,
+            shiftDown: false,
+            toggleAuto: false,
+          };
+        },
+      };
+      // Step ~3.2 s of the countdown: lights on, clutch open, player revving in the launch band.
+      for (let i = 0; i < 384; i++) d.benchAutoStep(pilot);
+      d.cameraMode = 0;
+      for (let i = 0; i < 6; i++) g.render(0.5, 1 / 60);
+      const t = g.getTelemetry();
+      const rt = d.raceTelemetry();
+      const aiRpm = d.race ? d.race.opponents.map((o) => Math.round(o.car.drivetrain.rpm)) : [];
+      const band = document.getElementById('rpm-band');
+      return {
+        hud: { rpm: Math.round(t.rpm), gear: t.gear, speed: +t.speedKmh.toFixed(1), redline: d.cfg.engine.redlineRpm },
+        race: rt ? { state: rt.state, lightsOn: rt.lightsOn } : null,
+        aiRpm,
+        bandClass: band ? band.className : null,
+      };
+    }, { id, preset: fast ? 'low' : 'high' });
+    console.log('  grid info', JSON.stringify(info));
+    await page.waitForTimeout(150);
+    await shot(`grid_start_${id}`);
   }
 }
 

@@ -1148,6 +1148,7 @@ export class DriveSession {
       difficulty: r.difficulty,
       lightsOn: r.lightsOn,
       goFlash: r.goFlash,
+      launchRpm: r.launchRpm,
       penaltyFlash: r.penaltyFlash,
       penaltyFlashTime: r.penaltyFlashTime,
       raceTime: r.raceTime,

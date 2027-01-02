@@ -1,5 +1,40 @@
 # Velocity — Release notes (GT3 cockpits, live gauges, bodies, aero, wheels, liveries)
 
+## Pre-start revving, launch band and analogue dial visibility (turn 27)
+
+Scope: launch behaviour and analogue dial geometry. Engine audio, car bodies, scenery and HUD
+layout are untouched. See `docs/CHECKLIST.md` section 18 and `docs/PHYSICS.md`.
+
+- **Grid revving**: before the start the car is in first gear with the clutch open and the engine
+  free-revs on its own inertia; a blip rises quickly and settles back, the existing engine audio
+  (note, overrun crackle, limiter pop) follows the real rpm, throttle and limiter state. AI cars
+  rev on the grid to a deterministic 64–74 % of redline. Race and qualifying (all modes with a
+  countdown) use this; endless modes with no grid are unchanged.
+- **Rev limiter**: fuel cut now has a short dwell, so holding full throttle at the redline gives
+  an audible and visible tacho bounce (Aurelia 8185–8665 rpm, Kestrel 8970–9394 rpm, ~13 Hz).
+  Holding the limiter on the grid gives no launch clutch torque, so it is punished.
+- **Launch**: the clutch slips for 0.40 s and its torque grows with the revs held at lights out.
+  Too few revs bog; the 60–75 % band gives the best drive; above the band the rear wheels spin
+  and time is lost. TC still cuts engine torque and reduces spin and time loss. No hidden boost:
+  only the engine torque curve, clutch coupling and the existing tyre/TC model act. First gear is
+  held briefly so launch wheelspin cannot cause an early upshift.
+- **On-screen rev display**: green 60–75 % launch band on the HUD rpm bar (highlighted during the
+  countdown), green arc and `LAUNCH 60-75%` caption on the analogue tacho face, and a green band
+  on the digital rpm bar.
+- **Analogue dials (Kestrel, Vanguard, Sovereign)**: the dial faces and pod were moved and
+  reshaped so the full sweep, the lowest number and the REDLINE label are clear of the dash pad
+  edge and pod lip at the standard cockpit camera; face labels moved inward. Digital clusters are
+  unchanged in layout (only the rpm-bar launch band is added).
+- **Verification**: `npm run typecheck`, `npm run build`; launch table for Kestrel and Aurelia
+  (best band wins 0–100 km/h and 0–100 m with TC on and off; limiter held is slower than best
+  band); Coast AI harness unchanged (50.458–50.708 s best, 0 resets, 0 off-track); Coast 2-lap
+  race winner R. VEGA, player P5, 0 DNF, spread 4.217 s; cockpit shots for all eight cars and
+  three grid-before-start shots re-rendered and read.
+- **Weak spots**: the TC-on margin between the best band and 90 % redline on the Kestrel is only
+  about 0.06 s (0–100 km/h), smaller than the TC-off margin; the absolute best rev inside the
+  band moves slightly with car and TC (about 65–75 %), so the band is a guide, not one exact
+  number; the fuel-cut limiter bounce is slightly faster on the tacho than a real GT3 limiter.
+
 ## Polish round: wing, scenery, cockpit and chunk streaming (turn 26)
 
 Scope: visual and streaming polish only. Physics, engine audio, car proportions, cockpit layout,

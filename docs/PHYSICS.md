@@ -127,3 +127,67 @@ After spread: **0.250 s** (was 3.209 s across the six cars recorded before). For
 4.33 s; seed sweep 1 / 777 / 4242 gives spreads 9.4 / 3.3 / 4.1 s with 0 DNF and 0 resets.
 Lap times do not depend on the graphics preset: the physics step is fixed at 120 Hz and has no
 rendering input.
+
+## Pre-start revving, rev limiter and launch
+
+- **Clutch states** (`src/vehicles/Drivetrain.ts`): `clutchOpen` on the grid (engine free-revs on
+  its own inertia, zero wheel torque), `launchSlip` after lights out (clutch slips and drives the
+  wheels), then the original locked drivetrain for normal driving and the rest of the race.
+- **Free revving**: engine torque minus friction integrates over `ENGINE_INERTIA = 0.22 kg·m²`.
+  Throttle ramps up at 8/s and falls at 14/s, so a blip rises quickly and settles back to idle.
+  Measured rise to redline and settle after lift: Aurelia 417 / 2192 ms, Kestrel 517 / 2875 ms.
+- **Rev limiter**: fuel cuts for a `LIMITER_CUT_TIME = 0.055 s` dwell. Rpm falls, then rises
+  again when fuel returns, so the tacho bounces visibly and `EngineAudio` gets the real limiter
+  state. Measured hold at full throttle (2 s): Aurelia 8185–8665 rpm, Kestrel 8970–9394 rpm,
+  54–55 limiter toggles, limiter on 79 % of the time. The same limiter state drives the audio pop.
+- **Launch clutch**: `beginLaunch()` captures the held revs (`launchOmega`). For
+  `CLUTCH_ENGAGE_TIME = 0.40 s` the clutch torque is
+  `min(cap, CLUTCH_GAIN * (launchOmega − omegaIn)) * tcMul * limiterAvail`, with
+  `CLUTCH_GAIN = 0.67 N·m per rad/s` and `cap = 1.25 × peak engine torque`. Torque therefore grows
+  with the held revs: too few revs bog, 60–75 % of redline loads the tyre near its grip limit,
+  and above the band the driven wheels spin. A limiter fuel cut sets `limiterAvail = 0`, so
+  holding the limiter as the lights go out gives no launch torque. At 0.40 s the clutch locks and
+  normal locked drivetrain behaviour resumes. No torque is added: only the engine torque curve,
+  clutch coupling and the existing tyre/TC model act. A 1.5 s first-gear hold stops wheelspin
+  from causing an early upshift, and during the launch window driven wheelspin past slip 2.0 gets
+  an extra longitudinal scrub (up to 28 % loss) so wheelspin costs time.
+- **Traction control**: during clutch slip the per-wheel TC torque cap is bypassed (a slipping
+  clutch cannot have its flywheel torque removed by a wheel brake), but TC still cuts engine
+  torque; that cut also scales the clutch torque. TC on therefore reduces spin time and time loss
+  during a wheelspin launch. After the clutch locks, normal TC and ESC are unchanged.
+- **Race modes** (`src/systems/RaceSession.ts`): `RaceDirector` prepares the player and all AI in
+  the constructor (`prepareStart`), AI rev controllers target a deterministic 64–74 % of redline
+  (no extra RNG draw, so AI seeds are unchanged), `launchRpm` is recorded, and `beginLaunch()`
+  runs for the player and all AI at lights out. Race and qualifying (all modes with a countdown)
+  use this; endless modes with no grid keep the old behaviour.
+- **Display**: the HUD rpm bar has a green launch band at 60–75 % of redline (highlighted with
+  `.launch` during the countdown), the analogue tach face has a green 60–75 % arc and the caption
+  `LAUNCH 60-75%`, and the digital rpm bar draws the same green band.
+- **Analogue dial geometry** (`src/vehicles/CarModel.ts`): analogue dial faces now sit at the
+  front of the binnacle pod (`dialZ = dashBackZ + 0.082`), clear of the dash top pad edge and the
+  pod lower lip. Tach radius 0.068 at `dispY + 0.020`, speed radius 0.055 at `dispY + 0.016`;
+  pod width 0.50 m, top `dispY + 0.112`, bottom `dispY − 0.082`; shift strip at `dialZ − 0.02`.
+  Face labels moved inward (number radius 124/512) and captions sit at y 300 and 338/398 so the
+  full sweep, the lowest number and the REDLINE/LAUNCH label stay inside the visible face. The
+  speed dial `0` label sits 0.24 rad beside its tick so the resting needle does not cover it.
+
+### Launch measurements
+
+Flat ground, full throttle straight ahead, automatic gearbox, fixed 120 Hz (`launchTest` in
+`src/dev/raceTests.ts`). 0–100 km/h and 0–100 m times in seconds. Too few = 25 % redline,
+above = 90 %, limiter = full throttle held at the limiter before the launch. Best band is the
+best point inside 60–75 % redline (65 % Kestrel TC on, 75 % the others).
+
+| Car | TC | 25 % redline 0–100 / 0–100 m | Best band 0–100 / 0–100 m | 90 % redline 0–100 / 0–100 m | Limiter held 0–100 / 0–100 m |
+| --- | --- | --- | --- | --- | --- |
+| Kestrel | on | 3.183 / 4.925 | **2.875 / 4.625** (65 %) | 2.933 / 4.683 | 2.950 / 4.700 |
+| Kestrel | off | 3.600 / 5.208 | **2.958 / 4.667** (75 %) | 3.142 / 4.833 | 3.567 / 5.175 |
+| Aurelia | on | 3.458 / 5.125 | **3.067 / 4.742** (75 %) | 3.133 / 4.800 | 3.217 / 4.883 |
+| Aurelia | off | 3.600 / 5.200 | **3.058 / 4.733** (75 %) | 3.200 / 4.800 | 3.483 / 5.083 |
+
+TC effect on a wheelspin launch (90 % redline): Kestrel 2.933 s / 0.23 s spin with TC on versus
+3.142 s / 1.33 s with TC off (saves 0.209 s); Aurelia 3.133 s / 0.28 s versus 3.200 s / 1.38 s
+(saves 0.067 s). A clean best-band launch is nearly the same with TC on or off, because it has
+little wheelspin to control. Coast solo laps (Expert, 2 laps, seed 777, identical driver model)
+are unchanged: 50.458–50.708 s best, 0 resets, 0 off-track. Coast 2-lap race (Sovereign player,
+Normal): winner R. VEGA, player P5, 0 DNF, 0 resets, spread 4.217 s.

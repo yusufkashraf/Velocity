@@ -103,6 +103,8 @@ export class Hud {
   private speedEl = document.getElementById('speed-value')!;
   private gearEl = document.getElementById('gear-value')!;
   private rpmFill = document.getElementById('rpm-fill')!;
+  private rpmBand = document.getElementById('rpm-band')!;
+  private lastLaunchBand = false;
   private lapPanel = document.getElementById('lap-panel')!;
   private endlessPanel = document.getElementById('endless-panel')!;
   private lapCount = document.getElementById('lap-count')!;
@@ -210,6 +212,12 @@ export class Hud {
       this.lastRpmPct = rounded;
     }
     this.rpmFill.style.filter = t.limiter ? 'brightness(1.35)' : 'none';
+    // Launch rev band: highlighted while the race waits for the lights to go out
+    const launchBand = !!race && race.state === 'countdown';
+    if (launchBand !== this.lastLaunchBand) {
+      this.rpmBand.classList.toggle('launch', launchBand);
+      this.lastLaunchBand = launchBand;
+    }
 
     const endActive = !!endless;
     const raceActive = !!race;

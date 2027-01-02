@@ -1366,14 +1366,22 @@ export class CarModel {
       addTube(darkTrim, [0.44, floorY + 0.085, eyeZ - 0.44], [0.36, floorY + 0.2, eyeZ - 0.56], 0.012, 6);
 
       // ---- instrument binnacle pod ----
-      const podW = displayKind === 'analogue' ? 0.48 : 0.4;
-      const podTop = dispY + 0.07;
-      const podBot = dispY - 0.084;
+      // Analogue dials sit at the front face of the pod, clear of the dash top pad edge and of
+      // the pod lower lip, so the full sweep, the lowest number and the label stay visible from
+      // the driver eye. Digital clusters keep their original recessed layout.
+      const podW = displayKind === 'analogue' ? 0.50 : 0.4;
+      const podTop = displayKind === 'analogue' ? dispY + 0.112 : dispY + 0.07;
+      const podBot = displayKind === 'analogue' ? dispY - 0.082 : dispY - 0.084;
       const podH = podTop - podBot;
+      const dialZ = displayKind === 'analogue' ? dashBackZ + 0.082 : faceZ;
+      const podFrontEdge = dialZ - 0.004;
+      const podBackEdge = faceZ - 0.12;
+      const podDepth = Math.max(0.12, podFrontEdge - podBackEdge);
+      const podMidZ = (podFrontEdge + podBackEdge) * 0.5;
       addBox(darkTrim, podW, podH, 0.02, eyeX, (podTop + podBot) * 0.5, dashBackZ - 0.038);
-      addBox(dashSoftMat, podW + 0.02, 0.022, dashDepth * 0.55, eyeX, podTop, podFrontZ + dashDepth * 0.275 + 0.005);
-      for (const sx of [-1, 1]) addBox(dashSoftMat, 0.024, podH, 0.13, eyeX + sx * (podW * 0.5 + 0.004), dispY - 0.003, faceZ - 0.055);
-      addBox(dashMat, podW + 0.02, 0.018, 0.13, eyeX, podBot, faceZ - 0.055);
+      addBox(dashSoftMat, podW + 0.02, 0.022, Math.max(0.1, podFrontEdge - podFrontZ), eyeX, podTop, (podFrontZ + podFrontEdge) * 0.5);
+      for (const sx of [-1, 1]) addBox(dashSoftMat, 0.024, podH, podDepth, eyeX + sx * (podW * 0.5 + 0.004), dispY - 0.003, podMidZ);
+      addBox(dashMat, podW + 0.02, 0.018, podDepth, eyeX, podBot, podMidZ);
 
       // instrument faces: twin analogue dials or one digital race display
       this.gaugePivots = [];
@@ -1395,6 +1403,25 @@ export class CarModel {
           const minor = kind === 'tach' ? 250 : 20;
           const total = Math.round(max / minor);
           const redFrac = kind === 'tach' ? cfg.engine.redlineRpm / max : 1;
+          // Launch rev band (60-75 % of redline) marked on the tach face in the same style
+          if (kind === 'tach') {
+            const red = cfg.engine.redlineRpm;
+            const a0 = Math.PI * 0.75 + Math.PI * 1.5 * ((red * 0.6) / max);
+            const a1 = Math.PI * 0.75 + Math.PI * 1.5 * ((red * 0.75) / max);
+            x.strokeStyle = 'rgba(61, 255, 122, 0.45)';
+            x.lineWidth = 16;
+            x.beginPath();
+            x.arc(256, 256, 178, a0, a1);
+            x.stroke();
+            x.strokeStyle = '#4dff8a';
+            x.lineWidth = 5;
+            for (const a of [a0, a1]) {
+              x.beginPath();
+              x.moveTo(256 + Math.cos(a) * 166, 256 + Math.sin(a) * 166);
+              x.lineTo(256 + Math.cos(a) * 190, 256 + Math.sin(a) * 190);
+              x.stroke();
+            }
+          }
           x.textAlign = 'center';
           x.textBaseline = 'middle';
           for (let i = 0; i <= total; i++) {
@@ -1405,55 +1432,63 @@ export class CarModel {
             const isRed = kind === 'tach' && f >= redFrac - 1e-6;
             x.strokeStyle = isRed ? '#ff4136' : isMajor ? '#eef3f8' : '#8b98a6';
             x.lineWidth = isMajor ? 12 : 5;
-            const r0 = isMajor ? 188 : 208;
+            const r0 = isMajor ? 190 : 212;
             x.beginPath();
             x.moveTo(256 + Math.cos(a) * r0, 256 + Math.sin(a) * r0);
-            x.lineTo(256 + Math.cos(a) * 232, 256 + Math.sin(a) * 232);
+            x.lineTo(256 + Math.cos(a) * 236, 256 + Math.sin(a) * 236);
             x.stroke();
             if (isMajor) {
               x.fillStyle = isRed ? '#ff5a4d' : '#f1f6fa';
-              x.font = `700 ${kind === 'tach' ? 70 : 62}px ${FONT}`;
-              x.fillText(String(Math.round(v / (kind === 'tach' ? 1000 : 1))), 256 + Math.cos(a) * 142, 256 + Math.sin(a) * 142);
+              x.font = `700 ${kind === 'tach' ? 64 : 58}px ${FONT}`;
+              // The speed needle rests exactly on the 0 tick at idle, so the 0 label sits just
+              // beside the tick (still on the face, clear of the needle and the rim).
+              const la = kind === 'speed' && v === 0 ? a + 0.24 : a;
+              x.fillText(String(Math.round(v / (kind === 'tach' ? 1000 : 1))), 256 + Math.cos(la) * 124, 256 + Math.sin(la) * 124);
             }
           }
           x.fillStyle = '#c3ced9';
-          x.font = `700 40px ${FONT}`;
-          x.fillText(kind === 'tach' ? 'RPM x1000' : 'KM/H', 256, 312);
+          x.font = `700 36px ${FONT}`;
+          x.fillText(kind === 'tach' ? 'RPM x1000' : 'KM/H', 256, 300);
           x.fillStyle = '#ff5a4d';
-          x.font = `700 30px ${FONT}`;
-          x.fillText(kind === 'tach' ? `REDLINE ${cfg.engine.redlineRpm}` : 'RACE', 256, 354);
+          x.font = `700 28px ${FONT}`;
+          x.fillText(kind === 'tach' ? `REDLINE ${cfg.engine.redlineRpm}` : 'RACE', 256, 338);
+          if (kind === 'tach') {
+            x.fillStyle = '#5dff93';
+            x.font = `700 22px ${FONT}`;
+            x.fillText('LAUNCH 60-75%', 256, 398);
+          }
           const t = makeTex(c);
           D.push(t);
           return new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
         };
         const dials: Array<{ kind: 'tach' | 'speed'; x: number; y: number; r: number; source: 'rpm' | 'speed' }> = [
-          { kind: 'tach', x: eyeX - 0.088, y: dispY + 0.012, r: 0.072, source: 'rpm' },
-          { kind: 'speed', x: eyeX + 0.092, y: dispY + 0.008, r: 0.058, source: 'speed' },
+          { kind: 'tach', x: eyeX - 0.092, y: dispY + 0.020, r: 0.068, source: 'rpm' },
+          { kind: 'speed', x: eyeX + 0.094, y: dispY + 0.016, r: 0.055, source: 'speed' },
         ];
         for (const d of dials) {
           const back = new THREE.CylinderGeometry(d.r + 0.004, d.r + 0.004, 0.014, 32);
           back.rotateX(Math.PI / 2);
           D.push(back);
           const bm = new THREE.Mesh(back, dialMat);
-          bm.position.set(d.x, d.y - cog, faceZ);
+          bm.position.set(d.x, d.y - cog, dialZ);
           this.bodyGroup.add(bm);
           const faceMat = makeDialFace(d.kind);
           const fg = new THREE.CircleGeometry(d.r, 40);
           D.push(fg);
           const fm = new THREE.Mesh(fg, faceMat);
-          fm.position.set(d.x, d.y - cog, faceZ + 0.0082);
+          fm.position.set(d.x, d.y - cog, dialZ + 0.0082);
           this.bodyGroup.add(fm);
           const rg = new THREE.TorusGeometry(d.r + 0.004, 0.0045, 8, 40);
           D.push(rg);
           const rm = new THREE.Mesh(rg, chromeMat);
-          rm.position.set(d.x, d.y - cog, faceZ + 0.009);
+          rm.position.set(d.x, d.y - cog, dialZ + 0.009);
           this.bodyGroup.add(rm);
           const nl = d.r - 0.014;
           const ng = new THREE.BoxGeometry(0.0065, nl, 0.004);
           ng.translate(0, nl * 0.5 - 0.008, 0);
           D.push(ng);
           const pivot = new THREE.Group();
-          pivot.position.set(d.x, d.y - cog, faceZ + 0.0125);
+          pivot.position.set(d.x, d.y - cog, dialZ + 0.0125);
           pivot.rotation.z = 2.356;
           const nm = new THREE.Mesh(ng, needleMat);
           pivot.add(nm);
@@ -1468,7 +1503,7 @@ export class CarModel {
         this.gearTex = makeTex(gc);
         D.push(this.gearTex);
         const gm = new THREE.MeshBasicMaterial({ map: this.gearTex, toneMapped: false });
-        addPlate(gm, 0.042, 0.032, eyeX + 0.006, dispY + 0.02, faceZ + 0.01);
+        addPlate(gm, 0.042, 0.032, eyeX + 0.006, dispY + 0.020, dialZ + 0.008);
       } else {
         const dc = makeCanvas(512, 256);
         this.digitalCtx = dc.getContext('2d');
@@ -1488,7 +1523,7 @@ export class CarModel {
         this.shiftTex = makeTex(sc);
         D.push(this.shiftTex);
         const sm = new THREE.MeshBasicMaterial({ map: this.shiftTex, toneMapped: false });
-        addPlate(sm, 0.3, 0.028, eyeX, dispY - 0.09, faceZ + 0.012);
+        addPlate(sm, 0.3, 0.028, eyeX, dispY - 0.092, dialZ - 0.02);
       }
 
       // ---- centre stack: telltales, switch panel, data screen, vents ----
@@ -2293,6 +2328,14 @@ export class CarModel {
       const over = s.rpm >= redline;
       x.fillStyle = flash ? '#ff5340' : over ? '#ff4a3a' : '#e9eff5';
       x.fillRect(136, 112, 364 * frac, 22);
+      // Launch rev band (60-75 % of redline) on the rpm bar
+      const b0 = 136 + 364 * ((redline * 0.6) / scaleMax);
+      const b1 = 136 + 364 * ((redline * 0.75) / scaleMax);
+      x.fillStyle = 'rgba(61, 255, 122, 0.2)';
+      x.fillRect(b0, 108, b1 - b0, 30);
+      x.strokeStyle = '#4dff8a';
+      x.lineWidth = 2;
+      x.strokeRect(b0, 108, b1 - b0, 30);
       const rx = 136 + 364 * (redline / scaleMax);
       x.fillStyle = '#ff4030';
       x.fillRect(rx - 2, 106, 4, 34);
