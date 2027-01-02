@@ -1,7 +1,18 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makeAsphaltTexture } from '../fx/Textures';
-import { makeRockTexture } from '../fx/procTextures';
+import { makeConcretePanelTexture, makeGroundDetailTexture, makeRockTexture } from '../fx/procTextures';
+import {
+  makeBarkMaterial,
+  makeBushGeometry,
+  makeConiferMaterial,
+  makeFoliageMaterial,
+  makeForestTreeGeometries,
+  makeGrassTuftGeometry,
+  makeGrassTuftTexture,
+  makeAlpineSpruceGeometries,
+  cardDepthMaterial,
+} from './vegetation';
 import RAPIER from '@dimforge/rapier3d';
 import { SURFACES, type SurfaceDef } from '../engine/Surface';
 import {
@@ -13,6 +24,10 @@ import {
 } from './endlessModes';
 
 export type { EndlessSample };
+
+function seed2(n: number): number {
+  return Math.sin(n * 12.9898) * 43758.5453 % 1;
+}
 
 interface RibbonArrays {
   positions: number[];
@@ -174,6 +189,9 @@ export class EndlessRoad {
   private poleMat!: THREE.MeshStandardMaterial;
   private bulbMat!: THREE.MeshBasicMaterial;
   private bushMat!: THREE.MeshStandardMaterial;
+  private coniferMat!: THREE.MeshStandardMaterial;
+  private tuftMat!: THREE.MeshStandardMaterial;
+  private hillTex!: THREE.Texture;
   private rockMat!: THREE.MeshStandardMaterial;
   private trunkMat!: THREE.MeshStandardMaterial;
   private crownMat!: THREE.MeshStandardMaterial;
@@ -190,6 +208,7 @@ export class EndlessRoad {
   private armGeo!: THREE.BufferGeometry;
   private bulbGeo!: THREE.BufferGeometry;
   private bushGeo!: THREE.BufferGeometry;
+  private tuftGeo!: THREE.BufferGeometry;
   private rockGeo!: THREE.BufferGeometry;
   private pineTrunkGeo!: THREE.BufferGeometry;
   private pineCrownGeo!: THREE.BufferGeometry;
@@ -347,11 +366,21 @@ export class EndlessRoad {
     });
     this.shoulderMat = new THREE.MeshStandardMaterial({ map: shoulderTex, color: pal.runoffColor, roughness: 0.95 });
     this.barrierMat = new THREE.MeshStandardMaterial({ map: barrierTex, roughness: 0.75, metalness: id === 'mountain' ? 0.35 : 0.05, side: THREE.DoubleSide });
-    this.terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1.0, metalness: 0.0 });
-    this.concreteMat = new THREE.MeshStandardMaterial({ color: id === 'mountain' ? 0x7d8488 : 0x9a9a94, roughness: 0.92, side: THREE.DoubleSide });
+    const detailTex = makeGroundDetailTexture(id === 'mountain' ? 137 : 131);
+    this.terrainMat = new THREE.MeshStandardMaterial({
+      map: detailTex,
+      bumpMap: detailTex,
+      bumpScale: 0.7,
+      vertexColors: true,
+      roughness: 1.0,
+      metalness: 0.0,
+    });
+    const panelTex = makeConcretePanelTexture(id === 'mountain' ? 41 : 37);
+    this.concreteMat = new THREE.MeshStandardMaterial({ map: panelTex, bumpMap: panelTex, bumpScale: 0.5, color: id === 'mountain' ? 0x8d9498 : 0xaaaaa4, roughness: 0.92, side: THREE.DoubleSide });
     this.poleMat = new THREE.MeshStandardMaterial({ color: 0x4a4f56, roughness: 0.6, metalness: 0.45 });
     this.bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
-    this.bushMat = new THREE.MeshStandardMaterial({ color: 0x6f8a3e, roughness: 1, flatShading: true });
+    this.bushMat = makeFoliageMaterial('leaf', 0xd4d8b8);
+    this.coniferMat = makeConiferMaterial(id === 'mountain' ? 0xbfd2c4 : 0xc6d6be);
     this.rockMat = new THREE.MeshStandardMaterial({
       map: rockTex,
       bumpMap: rockTex,
@@ -360,13 +389,21 @@ export class EndlessRoad {
       roughness: 1,
       flatShading: true,
     });
-    this.trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 0.95 });
-    this.crownMat = new THREE.MeshStandardMaterial({ color: id === 'mountain' ? 0x24483a : 0x3d6a2c, roughness: 0.92, flatShading: true });
+    this.trunkMat = makeBarkMaterial(87);
+    this.crownMat = makeFoliageMaterial('leaf');
     this.peakRockMat = new THREE.MeshStandardMaterial({ map: rockTex, bumpMap: rockTex, bumpScale: 0.8, color: 0x7d8892, roughness: 1, flatShading: true });
     this.peakSnowMat = new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.9, flatShading: true });
     this.barnMat = new THREE.MeshStandardMaterial({ color: 0xa8442c, roughness: 0.9 });
     this.barnRoofMat = new THREE.MeshStandardMaterial({ color: 0x4a3a30, roughness: 0.9 });
-    this.hillMat = new THREE.MeshStandardMaterial({ color: 0x56804a, roughness: 1, flatShading: true });
+    const hillTex = detailTex.clone();
+    hillTex.repeat.set(26, 26);
+    hillTex.needsUpdate = true;
+    this.hillTex = hillTex;
+    this.hillMat = new THREE.MeshStandardMaterial({ map: hillTex, bumpMap: hillTex, bumpScale: 0.4, color: 0x6f9a5c, roughness: 1 });
+    // Roadside grass clumps: alpha-tested crossed cards
+    const tuftTex = makeGrassTuftTexture();
+    this.tuftMat = new THREE.MeshStandardMaterial({ map: tuftTex, alphaTest: 0.36, side: THREE.DoubleSide, roughness: 1.0, color: id === 'mountain' ? 0xc8d0b4 : 0xd4dfb8 });
+    this.tuftMat.name = 'sway';
     this.signPostMat = new THREE.MeshStandardMaterial({ color: 0x7a8088, roughness: 0.6, metalness: 0.4 });
     this.stripMat = new THREE.MeshBasicMaterial({ color: 0xfff2cc });
     this.signMats = signTextures.map((t) => new THREE.MeshStandardMaterial({ map: t, side: THREE.DoubleSide, roughness: 0.7 }));
@@ -377,6 +414,7 @@ export class EndlessRoad {
 
     this.disposables.push(
       asphaltTex,
+      detailTex,
       rockTex,
       dashTex,
       shoulderTex,
@@ -396,6 +434,7 @@ export class EndlessRoad {
       this.poleMat,
       this.bulbMat,
       this.bushMat,
+      this.coniferMat,
       this.rockMat,
       this.trunkMat,
       this.crownMat,
@@ -404,7 +443,9 @@ export class EndlessRoad {
       this.barnMat,
       this.barnRoofMat,
       this.hillMat,
+      this.tuftMat,
       this.signPostMat,
+      this.hillTex,
       this.stripMat,
       ...this.signMats,
     );
@@ -432,23 +473,71 @@ export class EndlessRoad {
       rg.computeVertexNormals();
       this.rockGeo = rg;
     }
-    this.pineTrunkGeo = new THREE.CylinderGeometry(0.12, 0.22, 1.6, 5);
-    this.pineTrunkGeo.translate(0, 0.8, 0);
-    this.pineCrownGeo = new THREE.ConeGeometry(1.7, 5.2, 6);
-    this.pineCrownGeo.translate(0, 3.4, 0);
-    this.peakGeo = new THREE.ConeGeometry(1, 1, 6);
-    this.peakGeo.translate(0, 0.5, 0);
-    this.treeTrunkGeo = new THREE.CylinderGeometry(0.18, 0.32, 3.4, 6);
-    this.treeTrunkGeo.translate(0, 1.7, 0);
-    this.treeCrownGeo = new THREE.IcosahedronGeometry(2.8, 0);
-    this.treeCrownGeo.translate(0, 5.6, 0);
+    {
+      const pine = makeAlpineSpruceGeometries();
+      this.pineTrunkGeo = pine.trunk;
+      this.pineCrownGeo = pine.crown;
+      const tree = makeForestTreeGeometries();
+      this.treeTrunkGeo = tree.trunk;
+      this.treeCrownGeo = tree.crown;
+    }
+    this.bushGeo = makeBushGeometry();
+    this.tuftGeo = makeGrassTuftGeometry();
+    // Smooth displaced mountain peak (rock and snow caps both use it at different scales)
+    {
+      const rings = 9;
+      const segs = 14;
+      const pos: number[] = [];
+      const uv: number[] = [];
+      const idx: number[] = [];
+      for (let r = 0; r <= rings; r++) {
+        const t = r / rings;
+        const y = t * t * (3 - 2 * t);
+        const rad = Math.pow(1 - t, 0.72);
+        for (let j = 0; j <= segs; j++) {
+          const a = (j / segs) * Math.PI * 2;
+          const n = vnoise(Math.cos(a) * 2.2 + seed2(r), Math.sin(a) * 2.2 + t * 4.1);
+          const rr = rad * (0.86 + n * 0.24);
+          pos.push(Math.cos(a) * rr, y, Math.sin(a) * rr);
+          uv.push((j / segs) * 4, t * 3);
+        }
+      }
+      for (let r = 0; r < rings; r++) {
+        for (let j = 0; j < segs; j++) {
+          const a = r * (segs + 1) + j;
+          const b = a + 1;
+          const c = a + segs + 1;
+          const d = c + 1;
+          idx.push(a, b, c, b, d, c);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      this.peakGeo = g;
+    }
+    // Rolling dome hill
+    {
+      const hg = new THREE.SphereGeometry(1, 18, 9, 0, Math.PI * 2, 0, Math.PI / 2);
+      const hp = hg.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < hp.count; i++) {
+        const x = hp.getX(i);
+        const y = hp.getY(i);
+        const z = hp.getZ(i);
+        const n = vnoise(x * 1.7 + 4.1, z * 1.7 + 2.3);
+        const k = 0.82 + n * 0.36 + (1 - y) * 0.12;
+        hp.setXYZ(i, x * k, Math.pow(y, 0.85), z * k);
+      }
+      hg.computeVertexNormals();
+      this.hillGeo = hg;
+    }
     this.barnBodyGeo = new THREE.BoxGeometry(1, 1, 1);
     this.barnBodyGeo.translate(0, 0.5, 0);
     this.barnRoofGeo = new THREE.ConeGeometry(0.82, 1, 4);
     this.barnRoofGeo.rotateY(Math.PI / 4);
     this.barnRoofGeo.translate(0, 0.5, 0);
-    this.hillGeo = new THREE.ConeGeometry(1, 1, 8);
-    this.hillGeo.translate(0, 0.5, 0);
     this.signGeo = new THREE.PlaneGeometry(5.2, 2.6);
     this.signPostGeo = new THREE.BoxGeometry(0.14, 3.4, 0.14);
     this.signPostGeo.translate(0, 1.7, 0);
@@ -458,6 +547,7 @@ export class EndlessRoad {
       this.armGeo,
       this.bulbGeo,
       this.bushGeo,
+      this.tuftGeo,
       this.rockGeo,
       this.pineTrunkGeo,
       this.pineCrownGeo,
@@ -498,7 +588,7 @@ export class EndlessRoad {
       ctx.fillText('FUEL · FOOD · REST', w / 2, h / 2 + 36);
     });
     this.serviceSignMat = new THREE.MeshBasicMaterial({ map: serviceTex, side: THREE.DoubleSide, fog: true });
-    this.soundMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.85, metalness: 0.1, side: THREE.DoubleSide });
+    this.soundMat = new THREE.MeshStandardMaterial({ map: houseTex, color: 0x9aa0a6, roughness: 0.85, metalness: 0.05, side: THREE.DoubleSide });
     this.serviceMat = new THREE.MeshStandardMaterial({ color: 0xb0b2b4, roughness: 0.92 });
     this.houseWallMat = new THREE.MeshStandardMaterial({
       map: houseTex,
@@ -1052,6 +1142,8 @@ export class EndlessRoad {
     });
     mesh.instanceMatrix.needsUpdate = true;
     if (hasColor && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    const dm = cardDepthMaterial(mat);
+    if (dm) mesh.customDepthMaterial = dm;
     mesh.castShadow = castShadow;
     chunk.group.add(mesh);
     chunk.instanced.push(mesh);
@@ -1316,6 +1408,7 @@ export class EndlessRoad {
     const nc = cols.length;
     const positions = new Float32Array(rows * nc * 3);
     const colors = new Float32Array(rows * nc * 3);
+    const uvs = new Float32Array(rows * nc * 2);
     const indices = new Uint32Array((rows - 1) * (nc - 1) * 6);
     const cBase = new THREE.Color(pal.groundColor);
     const cAccent = new THREE.Color(pal.groundAccent);
@@ -1323,6 +1416,7 @@ export class EndlessRoad {
     const tmp = new THREE.Color();
     let p = 0;
     let ci = 0;
+    let ui = 0;
     // Mountain: the uphill side is limited so the terrain ribbon never reaches across to the
     // neighbouring switchback leg (the wide valley side stays open)
     const uphillMax = -(this.barrierOffset + 0.6 + 30);
@@ -1341,6 +1435,8 @@ export class EndlessRoad {
         colors[ci++] = tmp.r;
         colors[ci++] = tmp.g;
         colors[ci++] = tmp.b;
+        uvs[ui++] = x / 5.5;
+        uvs[ui++] = z / 5.5;
       }
     }
     let t = 0;
@@ -1361,6 +1457,7 @@ export class EndlessRoad {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(new THREE.BufferAttribute(indices, 1));
     geo.computeVertexNormals();
     this.addMesh(chunk, geo, this.terrainMat, { receive: true });
@@ -1416,6 +1513,37 @@ export class EndlessRoad {
       }
       this.addInstanced(chunk, this.bushGeo, this.bushMat, bushes);
       this.addInstanced(chunk, this.rockGeo, this.rockMat, rocks);
+      // Roadside trees and grass clumps for depth along the motorway
+      const htrunks: InstanceItem[] = [];
+      const hcrowns: InstanceItem[] = [];
+      const hgreens = [new THREE.Color(0.85, 1, 0.8), new THREE.Color(0.72, 0.92, 0.72), new THREE.Color(0.95, 0.98, 0.74), new THREE.Color(0.7, 0.88, 0.86)];
+      for (let n = 0; n < 9; n++) {
+        const i = i0 + Math.floor(rng() * (i1 - i0));
+        const s = this.samples[i];
+        const side = n % 2 === 0 ? 1 : -1;
+        const lat = side * (this.barrierOffset + 11 + rng() * 46);
+        const x = s.x + s.rx * lat + (rng() - 0.5) * 4;
+        const z = s.z + s.rz * lat + (rng() - 0.5) * 4;
+        const y = this.terrainY(s, lat) - 0.15;
+        const sc = 0.7 + rng() * 0.65;
+        const col = hgreens[Math.floor(rng() * hgreens.length)];
+        htrunks.push({ x, y, z, yaw: rng() * 6, sx: sc, sy: sc * (0.85 + rng() * 0.35), sz: sc });
+        hcrowns.push({ x, y, z, yaw: rng() * 6, sx: sc, sy: sc * (0.85 + rng() * 0.35), sz: sc, color: col });
+      }
+      this.addInstanced(chunk, this.treeTrunkGeo, this.trunkMat, htrunks, true);
+      this.addInstanced(chunk, this.treeCrownGeo, this.crownMat, hcrowns, true);
+      const tufts: InstanceItem[] = [];
+      for (let n = 0; n < 46; n++) {
+        const i = i0 + Math.floor(rng() * (i1 - i0));
+        const s = this.samples[i];
+        const side = rng() < 0.5 ? 1 : -1;
+        const lat = side * (this.barrierOffset + 0.5 + rng() * 5.5);
+        const x = s.x + s.rx * lat;
+        const z = s.z + s.rz * lat;
+        const sc = 0.8 + rng() * 1.1;
+        tufts.push({ x, y: this.terrainY(s, lat) - 0.03, z, yaw: rng() * 3, sx: sc, sy: sc * (0.8 + rng() * 0.6), sz: sc });
+      }
+      this.addInstanced(chunk, this.tuftGeo, this.tuftMat, tufts);
       return;
     }
 
@@ -1436,7 +1564,7 @@ export class EndlessRoad {
         crowns.push({ x, y, z, yaw: rng() * 6, sx: 1, sy, sz: 1 });
       }
       this.addInstanced(chunk, this.pineTrunkGeo, this.trunkMat, trunks, true);
-      this.addInstanced(chunk, this.pineCrownGeo, this.crownMat, crowns, true);
+      this.addInstanced(chunk, this.pineCrownGeo, this.coniferMat, crowns, true);
 
       // Boulders
       const rocks: InstanceItem[] = [];
@@ -1450,6 +1578,18 @@ export class EndlessRoad {
         rocks.push({ x, y: this.terrainY(s, lat) + 0.3, z, yaw: rng() * 6, sx: 0.8 + rng() * 1.5, sy: 0.6 + rng() * 1.0, sz: 0.8 + rng() * 1.5 });
       }
       this.addInstanced(chunk, this.rockGeo, this.rockMat, rocks, true);
+      const mtufts: InstanceItem[] = [];
+      for (let n = 0; n < 34; n++) {
+        const i = i0 + Math.floor(rng() * (i1 - i0));
+        const s = this.samples[i];
+        const side = rng() < 0.6 ? -1 : 1;
+        const lat = side * (this.barrierOffset + 0.5 + rng() * 7);
+        const x = s.x + s.rx * lat;
+        const z = s.z + s.rz * lat;
+        const sc = 0.7 + rng() * 0.9;
+        mtufts.push({ x, y: this.terrainY(s, lat) - 0.03, z, yaw: rng() * 3, sx: sc, sy: sc * (0.7 + rng() * 0.5), sz: sc });
+      }
+      this.addInstanced(chunk, this.tuftGeo, this.tuftMat, mtufts);
 
       // Snow-capped peaks across the valley every few chunks
       if (chunk.k % 3 === 0) {
@@ -1481,7 +1621,7 @@ export class EndlessRoad {
           if (!ok) continue;
           const y = s.y - 72;
           bases.push({ x, y, z, yaw: rng() * 6, sx: w, sy: h, sz: w });
-          caps.push({ x, y: y + h * 0.68, z, yaw: rng() * 6, sx: w * 0.32, sy: h * 0.32 + 0.5, sz: w * 0.32 });
+          caps.push({ x, y: y + h * 0.78, z, yaw: rng() * 6, sx: w * 0.24, sy: h * 0.22 + 0.5, sz: w * 0.24 });
         }
         this.addInstanced(chunk, this.peakGeo, this.peakRockMat, bases);
         this.addInstanced(chunk, this.peakGeo, this.peakSnowMat, caps);
@@ -1523,6 +1663,20 @@ export class EndlessRoad {
       bushes.push({ x, y: y + 0.4, z, yaw: rng() * 6, sx: 0.8 + rng() * 1.3, sy: 0.5 + rng() * 0.7, sz: 0.8 + rng() * 1.3 });
     }
     this.addInstanced(chunk, this.bushGeo, this.bushMat, bushes);
+    const stufts: InstanceItem[] = [];
+    for (let n = 0; n < 40; n++) {
+      const i = i0 + Math.floor(rng() * (i1 - i0));
+      const s = this.samples[i];
+      const side = rng() < 0.5 ? 1 : -1;
+      const lat = side * (this.barrierOffset + 0.5 + rng() * 6);
+      const x = s.x + s.rx * lat;
+      const z = s.z + s.rz * lat;
+      const y = this.terrainY(s, lat);
+      if (y < waterY + 0.8) continue;
+      const sc = 0.8 + rng() * 1.0;
+      stufts.push({ x, y: y - 0.03, z, yaw: rng() * 3, sx: sc, sy: sc * (0.8 + rng() * 0.5), sz: sc });
+    }
+    this.addInstanced(chunk, this.tuftGeo, this.tuftMat, stufts);
 
     // Farmhouse every fourth chunk
     if (chunk.k % 4 === 1) {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makeBarkMaterial, makeBushGeometry, makeFoliageMaterial, makeOakGeometries } from '../tracks/vegetation';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CenterSample } from '../tracks/centerline';
 import { makeConcretePanelTexture, makeAsphaltGrainTexture } from './procTextures';
@@ -776,16 +777,16 @@ export class UrbanScenery {
     railGeo.dispose();
 
     // ------------------------------------------------------------------ street trees in planters on the pavement
-    const trunkGeo = new THREE.CylinderGeometry(0.09, 0.14, 2.4, 6);
-    trunkGeo.translate(0, 1.2, 0);
-    const crownGeo = new THREE.IcosahedronGeometry(1.55, 1);
-    crownGeo.translate(0, 3.4, 0);
-    const barkMat = new THREE.MeshStandardMaterial({ color: 0x5a4736, roughness: 0.95 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x2f5a2c, roughness: 0.92, flatShading: true });
+    // Street trees: branching trunk with alpha-tested leaf clusters; low shrubs in the planters
+    const oak = makeOakGeometries();
+    const trunkGeo = oak.trunk;
+    const crownGeo = oak.crown;
+    const barkMat = makeBarkMaterial(81);
+    const leafMat = makeFoliageMaterial('leaf', 0x9cb894);
     const planterGeo = new THREE.BoxGeometry(1.5, 0.45, 1.5);
     planterGeo.translate(0, 0.225, 0);
-    const shrubGeo = new THREE.IcosahedronGeometry(0.62, 1);
-    shrubGeo.translate(0, 0.8, 0);
+    const shrubGeo = makeBushGeometry();
+    shrubGeo.scale(0.75, 0.75, 0.75);
     this.disposables.push(barkMat, leafMat);
     const trunks: Item[][] = secItems();
     const crowns: Item[][] = secItems();
@@ -801,8 +802,8 @@ export class UrbanScenery {
       const y = sm.y + lat * sm.bank + 0.16;
       const sc = 0.85 + rng() * 0.35;
       const sec = secOf(d);
-      trunks[sec].push({ x, y: y + 0.35, z, yaw: rng() * 6, sx: sc, sy: sc, sz: sc });
-      crowns[sec].push({ x, y: y + 0.35, z, yaw: rng() * 6, sx: sc, sy: sc * (0.9 + rng() * 0.3), sz: sc });
+      trunks[sec].push({ x, y: y + 0.35, z, yaw: rng() * 6, sx: sc * 0.8, sy: sc * 0.72, sz: sc * 0.8 });
+      crowns[sec].push({ x, y: y + 0.35, z, yaw: rng() * 6, sx: sc * 0.8, sy: sc * 0.72, sz: sc * 0.8 });
       planters[sec].push({ x, y, z, yaw: Math.atan2(-sm.tz, sm.tx), sx: 1, sy: 1, sz: 1 });
       shrubs[sec].push({ x, y, z, yaw: rng() * 6, sx: 0.9, sy: 0.7, sz: 0.9 });
       this.counts.trees++;

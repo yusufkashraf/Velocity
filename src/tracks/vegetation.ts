@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { valueNoise2D } from '../fx/noise';
+import { makeBarkTexture, makeConiferBoughTexture, makeLeafClusterTexture, makeFrondTexture } from '../fx/procTextures';
 
 /**
- * Modelled vegetation for the scenery rebuild. Every species is a real tree: trunk, branches
- * and a leaf crown (blobs or frond cards), built procedurally and drawn instanced. Crown
- * materials are tagged `sway` so the track's wind shader moves them.
+ * Modelled vegetation for the scenery: every species is a real tree with a textured trunk,
+ * branching limbs and a crown built from alpha-tested foliage cards (clustered leaf planes or
+ * drooping conifer boughs). Cards use a shared texture, double-sided rendering and an alpha
+ * cut-out depth material so the shadows are leaf-shaped, not square. Crown materials are tagged
+ * `sway` so the track's wind shader moves them.
  */
 
 export interface TreeGeometrySet {
@@ -36,25 +39,6 @@ function blob(radius: number, detail: number, seed: number, squashY = 1): THREE.
   return g;
 }
 
-/** Colour every vertex of a geometry with a small tonal variation so flat-shaded crowns read as leaves. */
-function tint(g: THREE.BufferGeometry, base: THREE.Color, alt: THREE.Color, seed: number, axis: 'y' | 'xz' = 'y'): THREE.BufferGeometry {
-  const p = g.getAttribute('position') as THREE.BufferAttribute;
-  const cols = new Float32Array(p.count * 3);
-  const c = new THREE.Color();
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i);
-    const y = p.getY(i);
-    const z = p.getZ(i);
-    const t = valueNoise2D(axis === 'y' ? y * 1.3 + seed : x * 1.7 + z * 0.9 + seed, x * 0.7 + z * 0.7);
-    c.copy(base).lerp(alt, t);
-    cols[i * 3] = c.r;
-    cols[i * 3 + 1] = c.g;
-    cols[i * 3 + 2] = c.b;
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-  return g;
-}
-
 function branch(fromY: number, toX: number, toY: number, toZ: number, r0: number, r1: number, segs = 5): THREE.BufferGeometry {
   const a = new THREE.Vector3(0, fromY, 0);
   const b = new THREE.Vector3(toX, toY, toZ);
@@ -68,14 +52,132 @@ function branch(fromY: number, toX: number, toY: number, toZ: number, r0: number
 }
 
 // ---------------------------------------------------------------------------------------------
+// Foliage materials and card geometry helpers
+// ---------------------------------------------------------------------------------------------
+
+const texCache = new Map<string, THREE.Texture>();
+
+function cachedTex<T extends THREE.Texture>(key: string, make: () => T): T {
+  let t = texCache.get(key) as T | undefined;
+  if (!t) {
+    t = make();
+    texCache.set(key, t);
+  }
+  return t;
+}
+
+/** Shared foliage card material. `kind` selects the leaf-cluster or conifer-bough texture. */
+export function makeFoliageMaterial(kind: 'leaf' | 'conifer' = 'leaf', tint = 0xffffff): THREE.MeshStandardMaterial {
+  const map = kind === 'conifer' ? cachedTex('coniferBough', () => makeConiferBoughTexture(59)) : cachedTex('leafCluster', () => makeLeafClusterTexture(67));
+  const m = new THREE.MeshStandardMaterial({
+    map,
+    color: tint,
+    alphaTest: 0.42,
+    side: THREE.DoubleSide,
+    roughness: 0.86,
+    metalness: 0,
+  });
+  m.name = 'sway';
+  m.userData.cardDepth = true;
+  return m;
+}
+
+export function makeConiferMaterial(tint = 0xd8e6d8): THREE.MeshStandardMaterial {
+  return makeFoliageMaterial('conifer', tint);
+}
+
+/** Backwards-compatible leaf material used by broadleaf crowns and bushes. */
+export function makeLeafBlobMaterial(): THREE.MeshStandardMaterial {
+  return makeFoliageMaterial('leaf');
+}
+
+/** Alpha-cut-out depth material so card foliage casts leaf-shaped shadows. */
+export function cardDepthMaterial(mat: THREE.Material): THREE.MeshDepthMaterial | null {
+  if (!mat.userData.cardDepth) return null;
+  const std = mat as THREE.MeshStandardMaterial;
+  const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: std.map, alphaTest: std.alphaTest });
+  return d;
+}
+
+/**
+ * A cloud of foliage cards: for each cluster centre, place several quads with random yaw and
+ * tilt. `up` biases cards toward vertical (conifer tiers use a droop), `flat` biases them
+ * horizontal. Normals point mostly up/outward so the lighting stays soft and never flips.
+ */
+function cardCloud(
+  spots: Array<[number, number, number, number]>,
+  perSpot: number,
+  cardW: number,
+  cardH: number,
+  seed: number,
+  opts: { droop?: number; upright?: number; flatY?: number } = {},
+): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const nor: number[] = [];
+  const idx: number[] = [];
+  let s = seed >>> 0;
+  const rnd = (): number => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  let vi = 0;
+  for (const [cx, cy, cz, r] of spots) {
+    for (let k = 0; k < perSpot; k++) {
+      // Card centre inside the cluster volume (biased to the outer shell)
+      const a = rnd() * Math.PI * 2;
+      const elev = (rnd() - 0.5) * 1.5;
+      const rr = r * (0.35 + 0.65 * Math.sqrt(rnd()));
+      const px = cx + Math.cos(a) * Math.cos(elev) * rr;
+      const py = cy + Math.sin(elev) * rr * (opts.flatY ?? 0.85);
+      const pz = cz + Math.sin(a) * Math.cos(elev) * rr;
+      const w = cardW * (0.72 + rnd() * 0.56) * (0.65 + r * 0.35);
+      const h = cardH * (0.72 + rnd() * 0.56) * (0.65 + r * 0.35);
+      const yaw = rnd() * Math.PI * 2;
+      let tilt = (rnd() - 0.5) * 1.25;
+      if (opts.upright) tilt = tilt * (1 - opts.upright) + (rnd() - 0.5) * 0.35 * opts.upright;
+      if (opts.droop !== undefined) tilt = opts.droop + (rnd() - 0.5) * 0.45;
+      // Card basis: local x across, local y up the card
+      const cyw = Math.cos(yaw);
+      const syw = Math.sin(yaw);
+      const ct = Math.cos(tilt);
+      const st = Math.sin(tilt);
+      const ux = cyw, uy = 0, uz = syw; // across
+      const vx = -syw * st, vy = ct, vz = cyw * st; // up the card
+      // Normal: mostly up + outward from the tree centre, softened
+      const nx = Math.cos(a) * 0.55, ny = 1.0, nz = Math.sin(a) * 0.55;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      const corners: Array<[number, number, number, number]> = [
+        [-w / 2, -h / 2, 0, 1],
+        [w / 2, -h / 2, 1, 1],
+        [w / 2, h / 2, 1, 0],
+        [-w / 2, h / 2, 0, 0],
+      ];
+      for (const [lx, ly, u, v] of corners) {
+        pos.push(px + ux * lx + vx * ly, py + uy * lx + vy * ly, pz + uz * lx + vz * ly);
+        uv.push(u, v);
+        nor.push(nx / nl, ny / nl, nz / nl);
+      }
+      idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
+      vi += 4;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Palm: curved ringed trunk + arched frond crown
 // ---------------------------------------------------------------------------------------------
 
 export function makePalmGeometries(frondMat: THREE.Material, trunkMat: THREE.Material): TreeGeometrySet & { frondMat: THREE.Material; trunkMat: THREE.Material } {
-  // Trunk: quarter-circle-ish lean, 6.2 m tall
   const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.15, 3.2, 0), new THREE.Vector3(0.85, 6.0, 0));
   const trunk = new THREE.TubeGeometry(curve, 10, 0.2, 7, false);
-  // Taper: shrink radius toward the top
   const tp = trunk.getAttribute('position') as THREE.BufferAttribute;
   for (let i = 0; i < tp.count; i++) {
     const y = tp.getY(i);
@@ -86,7 +188,6 @@ export function makePalmGeometries(frondMat: THREE.Material, trunkMat: THREE.Mat
   }
   trunk.computeVertexNormals();
 
-  // Crown: 12 fronds, each an arched ribbon (strip of quads) with the frond texture
   const frondParts: THREE.BufferGeometry[] = [];
   const fronds = 12;
   for (let f = 0; f < fronds; f++) {
@@ -121,14 +222,14 @@ export function makePalmGeometries(frondMat: THREE.Material, trunkMat: THREE.Mat
     frondParts.push(g);
   }
   const crown = merge(frondParts);
-  // Normalise material use: one crown material, one trunk material
   trunkMat.name = 'palmTrunk';
   frondMat.name = 'sway';
+  void makeFrondTexture;
   return { trunk, crown, frondMat, trunkMat };
 }
 
 // ---------------------------------------------------------------------------------------------
-// Cypress: tall, narrow, dark evergreen
+// Cypress: tall narrow dark evergreen column of dense foliage cards
 // ---------------------------------------------------------------------------------------------
 
 export function makeCypressGeometries(): TreeGeometrySet {
@@ -139,22 +240,17 @@ export function makeCypressGeometries(): TreeGeometrySet {
       return g;
     })(),
   ]);
-  const blobs: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 6; i++) {
-    const t = i / 5;
-    const y = 1.2 + t * 5.4;
-    const r = 0.95 * (1 - t * 0.72) * (0.85 + valueNoise2D(i * 1.7, 3.1) * 0.35);
-    const b = blob(r, 1, 31 + i * 5, 1.55);
-    b.translate((valueNoise2D(i * 3.1, 1.2) - 0.5) * 0.28, y, (valueNoise2D(i * 2.3, 7.2) - 0.5) * 0.28);
-    blobs.push(b);
+  const spots: Array<[number, number, number, number]> = [];
+  for (let i = 0; i < 9; i++) {
+    const t = i / 8;
+    spots.push([0, 1.6 + t * 6.0, 0, 0.62 * (1 - t * 0.62) + 0.14]);
   }
-  const crown = merge(blobs);
-  tint(crown, new THREE.Color(0x27401f), new THREE.Color(0x3f5c2c), 5, 'y');
+  const crown = cardCloud(spots, 5, 1.5, 2.3, 131, { upright: 0.85, flatY: 0.8 });
   return { trunk, crown };
 }
 
 // ---------------------------------------------------------------------------------------------
-// Coastal pine: bare lower trunk, spreading branches, flat umbrella canopy
+// Coastal pine: bare lower trunk, spreading limbs, layered umbrella canopy
 // ---------------------------------------------------------------------------------------------
 
 export function makePineGeometries(): TreeGeometrySet {
@@ -162,32 +258,25 @@ export function makePineGeometries(): TreeGeometrySet {
   const t0 = new THREE.CylinderGeometry(0.14, 0.28, 6.4, 7);
   t0.translate(0, 3.2, 0);
   trunkParts.push(t0);
-  // Three main limbs near the top
   trunkParts.push(branch(4.5, 1.7, 6.4, 0.4, 0.1, 0.05, 5));
   trunkParts.push(branch(4.9, -1.5, 6.7, -0.8, 0.1, 0.05, 5));
   trunkParts.push(branch(5.3, 0.2, 7.1, 1.8, 0.09, 0.05, 5));
   trunkParts.push(branch(5.5, -0.4, 7.0, -1.6, 0.09, 0.05, 5));
   const trunk = merge(trunkParts);
-  const blobs: THREE.BufferGeometry[] = [];
   const spots: Array<[number, number, number, number]> = [
-    [0.1, 7.5, 0.0, 2.0],
-    [1.8, 7.0, 0.4, 1.45],
-    [-1.6, 7.2, -0.8, 1.5],
-    [0.3, 7.4, 1.9, 1.4],
-    [-0.4, 7.3, -1.7, 1.35],
+    [0.1, 7.4, 0.0, 1.75],
+    [1.8, 7.0, 0.4, 1.35],
+    [-1.6, 7.2, -0.8, 1.4],
+    [0.3, 7.3, 1.9, 1.3],
+    [-0.4, 7.2, -1.7, 1.25],
+    [0.9, 7.9, -0.5, 1.25],
   ];
-  spots.forEach(([x, y, z, r], i) => {
-    const b = blob(r, 1, 61 + i * 7, 0.48);
-    b.translate(x, y, z);
-    blobs.push(b);
-  });
-  const crown = merge(blobs);
-  tint(crown, new THREE.Color(0x2f4a2a), new THREE.Color(0x4a6a34), 9, 'y');
+  const crown = cardCloud(spots, 4, 2.3, 1.7, 151, { flatY: 0.45 });
   return { trunk, crown };
 }
 
 // ---------------------------------------------------------------------------------------------
-// Broadleaf oak: short thick trunk, spreading limbs, rounded multi-blob crown
+// Broadleaf oak: short thick trunk, spreading limbs, wide rounded leaf canopy
 // ---------------------------------------------------------------------------------------------
 
 export function makeOakGeometries(): TreeGeometrySet {
@@ -200,21 +289,15 @@ export function makeOakGeometries(): TreeGeometrySet {
   trunkParts.push(branch(2.5, 0.2, 4.4, 1.4, 0.17, 0.09, 5));
   trunkParts.push(branch(2.6, -0.3, 4.3, -1.5, 0.17, 0.09, 5));
   const trunk = merge(trunkParts);
-  const blobs: THREE.BufferGeometry[] = [];
   const spots: Array<[number, number, number, number]> = [
-    [0, 5.6, 0, 2.4],
-    [1.7, 5.0, 0.6, 1.85],
-    [-1.6, 5.1, -0.9, 1.9],
-    [0.3, 5.1, 1.9, 1.8],
-    [-0.4, 5.0, -1.9, 1.75],
+    [0, 5.6, 0, 1.95],
+    [1.7, 5.0, 0.6, 1.55],
+    [-1.6, 5.1, -0.9, 1.6],
+    [0.3, 5.1, 1.9, 1.5],
+    [-0.4, 5.0, -1.9, 1.45],
+    [0.6, 6.4, 0.2, 1.35],
   ];
-  spots.forEach(([x, y, z, r], i) => {
-    const b = blob(r, 1, 101 + i * 11, 0.88);
-    b.translate(x, y, z);
-    blobs.push(b);
-  });
-  const crown = merge(blobs);
-  tint(crown, new THREE.Color(0x3a6226), new THREE.Color(0x6a8a38), 13, 'y');
+  const crown = cardCloud(spots, 5, 2.5, 2.2, 171, { flatY: 0.95 });
   return { trunk, crown };
 }
 
@@ -223,21 +306,29 @@ export function makeOakGeometries(): TreeGeometrySet {
 // ---------------------------------------------------------------------------------------------
 
 export function makeBushGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
   const spots: Array<[number, number, number, number]> = [
-    [0, 0.55, 0, 0.95],
-    [0.8, 0.42, 0.3, 0.7],
-    [-0.7, 0.45, -0.2, 0.75],
-    [0.1, 0.4, -0.8, 0.6],
+    [0, 0.55, 0, 0.8],
+    [0.8, 0.42, 0.3, 0.6],
+    [-0.7, 0.45, -0.2, 0.65],
+    [0.1, 0.4, -0.8, 0.55],
   ];
-  spots.forEach(([x, y, z, r], i) => {
-    const b = blob(r, 1, 201 + i * 13, 0.8);
-    b.translate(x, y, z);
-    parts.push(b);
-  });
-  const g = merge(parts);
-  tint(g, new THREE.Color(0x44652c), new THREE.Color(0x7a8f42), 17, 'y');
-  return g;
+  return cardCloud(spots, 3, 1.25, 1.05, 201, { flatY: 0.85 });
+}
+
+/** Desert scrub: low dry sage bush, olive and straw tones (cards over a sparse twig core). */
+export function makeDesertShrubGeometry(): THREE.BufferGeometry {
+  const spots: Array<[number, number, number, number]> = [
+    [0, 0.42, 0, 0.62],
+    [0.55, 0.34, 0.2, 0.46],
+    [-0.5, 0.36, -0.18, 0.48],
+    [0.1, 0.62, -0.5, 0.4],
+  ];
+  const parts: THREE.BufferGeometry[] = [cardCloud(spots, 3, 1.05, 0.85, 211, { flatY: 0.7 })];
+  // A few dry twigs poke out of the cards
+  parts.push(branch(0, 0.25, 0.75, 0.1, 0.025, 0.008, 4));
+  parts.push(branch(0, -0.22, 0.62, 0.28, 0.022, 0.008, 4));
+  parts.push(branch(0, 0.05, 0.58, -0.3, 0.02, 0.008, 4));
+  return merge(parts);
 }
 
 export function makeGrassTuftTexture(): THREE.CanvasTexture {
@@ -251,18 +342,25 @@ export function makeGrassTuftTexture(): THREE.CanvasTexture {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  for (let i = 0; i < 90; i++) {
-    const x = 12 + rnd() * 104;
-    const h = 26 + rnd() * 82;
-    const lean = (rnd() - 0.5) * 34;
+  for (let i = 0; i < 110; i++) {
+    const x = 8 + rnd() * 112;
+    const h = 30 + rnd() * 88;
+    const lean = (rnd() - 0.5) * 38;
     const g = 92 + Math.floor(rnd() * 86);
-    ctx.strokeStyle = `rgba(${58 + Math.floor(rnd() * 50)},${g},${30 + Math.floor(rnd() * 34)},0.95)`;
+    ctx.strokeStyle = `rgba(${52 + Math.floor(rnd() * 54)},${g},${26 + Math.floor(rnd() * 34)},0.96)`;
     ctx.lineWidth = 1.6 + rnd() * 2.4;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x, 128);
     ctx.quadraticCurveTo(x + lean * 0.3, 128 - h * 0.6, x + lean, 128 - h);
     ctx.stroke();
+    // Seed head on some blades
+    if (rnd() < 0.16) {
+      ctx.fillStyle = `rgba(${150 + Math.floor(rnd() * 50)},${140 + Math.floor(rnd() * 40)},${70 + Math.floor(rnd() * 30)},0.9)`;
+      ctx.beginPath();
+      ctx.ellipse(x + lean, 128 - h, 2.2, 5, lean * 0.03, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -274,17 +372,15 @@ export function makeGrassTuftTexture(): THREE.CanvasTexture {
 export function makeGrassTuftGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 3; i++) {
-    const g = new THREE.PlaneGeometry(0.9, 0.62);
-    g.translate(0, 0.31, 0);
+    const g = new THREE.PlaneGeometry(0.95, 0.66);
+    g.translate(0, 0.33, 0);
     g.rotateY((i / 3) * Math.PI);
     parts.push(g);
   }
-  return merge(parts);
-}
-
-export function makeLeafBlobMaterial(): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, flatShading: true });
-  m.name = 'sway';
+  const m = merge(parts);
+  // Normals up so the lighting is soft
+  const n = m.getAttribute('normal') as THREE.BufferAttribute;
+  for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
   return m;
 }
 
@@ -300,10 +396,10 @@ export function makeDryGrassTuftTexture(): THREE.CanvasTexture {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  for (let i = 0; i < 80; i++) {
-    const x = 12 + rnd() * 104;
-    const h = 22 + rnd() * 74;
-    const lean = (rnd() - 0.5) * 40;
+  for (let i = 0; i < 96; i++) {
+    const x = 10 + rnd() * 108;
+    const h = 24 + rnd() * 78;
+    const lean = (rnd() - 0.5) * 42;
     const g = 116 + Math.floor(rnd() * 62);
     const r = 128 + Math.floor(rnd() * 48);
     ctx.strokeStyle = `rgba(${r},${g},${40 + Math.floor(rnd() * 30)},0.95)`;
@@ -321,46 +417,48 @@ export function makeDryGrassTuftTexture(): THREE.CanvasTexture {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Alpine spruce: tall bare lower trunk, whorls of branches, layered dark needle tiers
+// Alpine spruce: tall bare lower trunk, whorls of branches, layered drooping needle boughs
 // ---------------------------------------------------------------------------------------------
 
 export function makeAlpineSpruceGeometries(): TreeGeometrySet {
   const trunkParts: THREE.BufferGeometry[] = [];
-  const t0 = new THREE.CylinderGeometry(0.1, 0.26, 12.5, 6);
-  t0.translate(0, 6.25, 0);
+  const t0 = new THREE.CylinderGeometry(0.1, 0.28, 13.0, 6);
+  t0.translate(0, 6.5, 0);
   trunkParts.push(t0);
-  // Whorls of down-swept branches from 3 m up to the crown
-  for (let k = 0; k < 9; k++) {
-    const y = 3.2 + k * 1.05;
+  // A few bare lower branches
+  for (let k = 0; k < 5; k++) {
+    const y = 2.4 + k * 1.4;
     const a = k * 2.399;
-    const r = 1.9 - k * 0.16;
-    trunkParts.push(branch(y, Math.cos(a) * r, y + 0.5, Math.sin(a) * r, 0.07, 0.03, 4));
-    trunkParts.push(branch(y + 0.35, Math.cos(a + 2.0) * r * 0.9, y + 0.8, Math.sin(a + 2.0) * r * 0.9, 0.06, 0.03, 4));
+    const r = 1.5 - k * 0.2;
+    trunkParts.push(branch(y, Math.cos(a) * r, y + 0.25, Math.sin(a) * r, 0.055, 0.02, 4));
   }
   const trunk = merge(trunkParts);
-  const blobs: THREE.BufferGeometry[] = [];
-  // Needle tiers: squashed blobs, wide at the bottom and narrow at the top
-  for (let k = 0; k < 7; k++) {
-    const t = k / 6;
-    const y = 3.0 + k * 1.35;
-    const r = 2.5 * (1 - t * 0.68) + 0.25;
-    const b = blob(r, 1, 301 + k * 17, 0.5);
-    b.translate((k % 2 === 0 ? 0.16 : -0.16), y, (k % 3 === 0 ? 0.12 : -0.12));
-    blobs.push(b);
+  // Drooping bough tiers: 9 tiers, each a ring of 5 tilted cards, narrowing to a spire
+  const spots: Array<[number, number, number, number]> = [];
+  const tiers = 10;
+  for (let k = 0; k < tiers; k++) {
+    const t = k / (tiers - 1);
+    const y = 2.9 + k * 1.02;
+    const r = 2.45 * (1 - t * 0.78) + 0.18;
+    const n = 4;
+    for (let j = 0; j < n; j++) {
+      const a = (j / n) * Math.PI * 2 + k * 0.7;
+      spots.push([Math.cos(a) * r * 0.42, y, Math.sin(a) * r * 0.42, r * 0.62]);
+    }
   }
-  const crown = merge(blobs);
-  tint(crown, new THREE.Color(0x1d3524), new THREE.Color(0x35543a), 23, 'y');
+  spots.push([0, 12.5, 0, 0.35]);
+  const crown = cardCloud(spots, 3, 2.0, 1.65, 231, { droop: 0.62, flatY: 0.55 });
   return { trunk, crown };
 }
 
 // ---------------------------------------------------------------------------------------------
-// Forest broadleaf: tall clear trunk, spreading limbs and a wide high canopy
+// Forest broadleaf: tall clear trunk, spreading limbs and a wide high leaf canopy
 // ---------------------------------------------------------------------------------------------
 
 export function makeForestTreeGeometries(): TreeGeometrySet {
   const trunkParts: THREE.BufferGeometry[] = [];
-  const t0 = new THREE.CylinderGeometry(0.2, 0.36, 7.4, 7);
-  t0.translate(0, 3.7, 0);
+  const t0 = new THREE.CylinderGeometry(0.2, 0.38, 7.6, 7);
+  t0.translate(0, 3.8, 0);
   trunkParts.push(t0);
   trunkParts.push(branch(5.2, 2.0, 7.6, 0.9, 0.17, 0.08, 5));
   trunkParts.push(branch(5.6, -1.8, 7.9, -1.0, 0.16, 0.08, 5));
@@ -368,23 +466,16 @@ export function makeForestTreeGeometries(): TreeGeometrySet {
   trunkParts.push(branch(6.2, -0.5, 8.3, -2.0, 0.14, 0.07, 5));
   trunkParts.push(branch(6.6, 1.3, 9.2, -0.6, 0.12, 0.06, 5));
   const trunk = merge(trunkParts);
-  const blobs: THREE.BufferGeometry[] = [];
   const spots: Array<[number, number, number, number]> = [
-    [0, 9.6, 0, 3.1],
-    [2.4, 8.8, 0.8, 2.3],
-    [-2.2, 8.9, -0.9, 2.4],
-    [0.6, 9.0, 2.5, 2.2],
-    [-0.8, 8.8, -2.4, 2.1],
-    [1.5, 10.4, -1.6, 1.9],
+    [0, 9.7, 0, 2.5],
+    [2.4, 8.8, 0.8, 1.95],
+    [-2.2, 8.9, -0.9, 2.0],
+    [0.6, 9.0, 2.5, 1.85],
+    [-0.8, 8.8, -2.4, 1.8],
+    [1.5, 10.5, -1.6, 1.6],
+    [-1.3, 10.2, 1.4, 1.6],
   ];
-  spots.forEach(([x, y, z, r], i) => {
-    const b = blob(r, 1, 401 + i * 13, 0.82);
-    b.translate(x, y, z);
-    blobs.push(b);
-  });
-  const crown = merge(blobs);
-  // Deeper forest greens with more tonal range (less lime-yellow than before)
-  tint(crown, new THREE.Color(0x1b3319), new THREE.Color(0x3e5c28), 29, 'y');
+  const crown = cardCloud(spots, 5, 3.1, 2.6, 251, { flatY: 0.9 });
   return { trunk, crown };
 }
 
@@ -443,25 +534,6 @@ export function makeLogPileGeometries(): { bark: THREE.BufferGeometry; end: THRE
   return { bark: merge(barkParts), end: merge(endParts) };
 }
 
-/** Desert scrub: low dry sage bush, olive and straw tones. */
-export function makeDesertShrubGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const spots: Array<[number, number, number, number]> = [
-    [0, 0.42, 0, 0.7],
-    [0.55, 0.34, 0.2, 0.5],
-    [-0.5, 0.36, -0.18, 0.52],
-    [0.1, 0.62, -0.5, 0.42],
-  ];
-  spots.forEach(([x, y, z, r], i) => {
-    const b = blob(r, 1, 501 + i * 11, 0.62);
-    b.translate(x, y, z);
-    parts.push(b);
-  });
-  const g = merge(parts);
-  tint(g, new THREE.Color(0x5c6236), new THREE.Color(0x8c8448), 31, 'y');
-  return g;
-}
-
 /** Mesa / butte: tapered rock tower with a flat cap and strata UVs. */
 export function makeMesaGeometry(seed = 3): THREE.BufferGeometry {
   const segs = 9;
@@ -476,9 +548,16 @@ export function makeMesaGeometry(seed = 3): THREE.BufferGeometry {
     const k = 0.82 + n * 0.36;
     p.setX(i, x * k);
     p.setZ(i, z * k);
-    // Strata bands run along height: stretch V so the rock texture reads as layers
     uv.setXY(i, (x + z) * 1.6, (y + 0.5) * 3.2);
   }
   geo.computeVertexNormals();
   return geo;
 }
+
+/** Shared bark material for trunks and logs. */
+export function makeBarkMaterial(seed = 83): THREE.MeshStandardMaterial {
+  const tex = cachedTex('bark' + seed, () => makeBarkTexture(seed));
+  return new THREE.MeshStandardMaterial({ map: tex, color: 0xb8a894, roughness: 0.96 });
+}
+
+export { blob };

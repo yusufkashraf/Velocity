@@ -686,7 +686,7 @@ export class TracksideDetail {
           // Aisles at z = ±L/4
           if (Math.abs(Math.abs(z) - L / 4) < 0.5) continue;
           const [wx, wy, wz] = P(FRONT_X + r * ROW_D + 0.1, rowTop + 0.44, z);
-          seatItems.push({ x: wx, y: wy, z: wz, q, color: new THREE.Color().setHSL(0.58, 0.45, 0.32 + (r % 2) * 0.04) });
+          seatItems.push({ x: wx, y: wy, z: wz, q, color: new THREE.Color().setHSL(0.6, 0.22, 0.2 + (r % 2) * 0.035) });
           // Crowd: most seats filled, some rows sparse
           const fill = r < 2 ? 0.62 : 0.86;
           if (rnd() > fill) continue;
@@ -784,8 +784,8 @@ export class TracksideDetail {
     bodyParts.push(b(0.36, 0.14, 0.42, 0, 0.50, 0.18));
     bodyParts.push(b(0.30, 0.36, 0.12, 0, 0.26, 0.36));
     const bodyGeo = mergeParts(bodyParts.map((g) => ({ geo: g, matrix: new THREE.Matrix4() })));
-    const head = new THREE.IcosahedronGeometry(0.115, 1);
-    head.scale(0.95, 1.12, 1.0);
+    const head = new THREE.IcosahedronGeometry(0.1, 1);
+    head.scale(0.94, 1.15, 1.0);
     const crowdBodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
     const crowdHeadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
     standBodies.forEach((items, k) => {

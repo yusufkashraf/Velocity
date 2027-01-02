@@ -774,26 +774,246 @@ export function makeFrondTexture(seed = 59): THREE.CanvasTexture {
 /** Generic soft leaf cluster texture with alpha, for broadleaf crowns and bushes. */
 export function makeLeafClusterTexture(seed = 67, hue = 0): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
+  c.width = 256;
+  c.height = 256;
   const ctx = c.getContext('2d')!;
   const rng = rng32(seed * 2654435761 + hue * 31 + 9);
-  ctx.clearRect(0, 0, 128, 128);
-  for (let i = 0; i < 46; i++) {
+  ctx.clearRect(0, 0, 256, 256);
+  // Twigs radiating from the centre
+  ctx.strokeStyle = 'rgba(52,42,28,0.9)';
+  for (let i = 0; i < 9; i++) {
     const a = rng() * Math.PI * 2;
-    const r = Math.sqrt(rng()) * 44;
-    const x = 64 + Math.cos(a) * r;
-    const y = 64 + Math.sin(a) * r;
-    const shade = 40 + rng() * 70;
-    const g = 78 + shade + hue * 10;
-    const rr = 34 + shade * 0.4;
-    ctx.fillStyle = `rgba(${rr | 0},${Math.min(190, g) | 0},${30 + shade * 0.35 | 0},0.95)`;
+    const len = 54 + rng() * 46;
+    ctx.lineWidth = 2.4 + rng() * 1.6;
     ctx.beginPath();
-    ctx.ellipse(x, y, 4 + rng() * 7, 2.5 + rng() * 4, rng() * 3, 0, Math.PI * 2);
+    ctx.moveTo(128, 128);
+    ctx.quadraticCurveTo(128 + Math.cos(a + 0.3) * len * 0.5, 128 + Math.sin(a + 0.3) * len * 0.5, 128 + Math.cos(a) * len, 128 + Math.sin(a) * len);
+    ctx.stroke();
+  }
+  // Dense clump of leaves with lighter sunlit tops and darker undersides
+  for (let i = 0; i < 300; i++) {
+    const a = rng() * Math.PI * 2;
+    const r = Math.pow(rng(), 0.62) * 104;
+    const x = 128 + Math.cos(a) * r;
+    const y = 128 + Math.sin(a) * r * 0.92;
+    const shade = 34 + rng() * 76;
+    const g = 76 + shade + hue * 10;
+    const rr = 28 + shade * 0.46;
+    const rot = rng() * Math.PI * 2;
+    const lw = 5.5 + rng() * 8;
+    const lh = 2.6 + rng() * 4.2;
+    ctx.fillStyle = `rgba(${Math.min(200, rr) | 0},${Math.min(196, g) | 0},${26 + shade * 0.36 | 0},0.96)`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, lw, lh, rot, 0, Math.PI * 2);
+    ctx.fill();
+    // Midrib highlight
+    if (rng() < 0.5) {
+      ctx.strokeStyle = `rgba(${Math.min(230, rr + 34) | 0},${Math.min(220, g + 34) | 0},${70 + shade * 0.4 | 0},0.7)`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x - Math.cos(rot) * lw * 0.8, y - Math.sin(rot) * lw * 0.8);
+      ctx.lineTo(x + Math.cos(rot) * lw * 0.8, y + Math.sin(rot) * lw * 0.8);
+      ctx.stroke();
+    }
+  }
+  // A few gaps of sky at the edges keep the silhouette broken
+  ctx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 55; i++) {
+    const a = rng() * Math.PI * 2;
+    const r = 56 + rng() * 66;
+    ctx.beginPath();
+    ctx.ellipse(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, 4 + rng() * 8, 3 + rng() * 6, rng() * 3, 0, Math.PI * 2);
     ctx.fill();
   }
+  ctx.globalCompositeOperation = 'source-over';
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
   t.needsUpdate = true;
+  return t;
+}
+
+/** Conifer bough: a drooping fir branch with needles, alpha-tested. U along the bough, V across. */
+export function makeConiferBoughTexture(seed = 59): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const rng = rng32(seed * 2654435761 + 41);
+  ctx.clearRect(0, 0, 256, 256);
+  // Woody stem from the top (root) down to the tip
+  ctx.strokeStyle = 'rgba(78,58,38,0.95)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(128, 4);
+  ctx.quadraticCurveTo(130, 130, 128, 248);
+  ctx.stroke();
+  // Side shoots and dense needles, longest near the middle/base and short at the tip
+  for (let i = 0; i < 64; i++) {
+    const t = i / 63;
+    const y = 18 + t * 224;
+    const len = (1 - Math.abs(t - 0.42) * 1.15) * 100 + 14;
+    for (const dir of [-1, 1]) {
+      const ang = dir * (0.98 - t * 0.25) + (rng() - 0.5) * 0.28;
+      const ex = 128 + Math.cos(ang + (dir > 0 ? 0 : Math.PI)) * len;
+      const ey = y + Math.abs(Math.sin(ang)) * len * 0.5 + 8;
+      ctx.strokeStyle = `rgba(${34 + rng() * 30 | 0},${62 + rng() * 54 | 0},${36 + rng() * 30 | 0},0.95)`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(128, y);
+      ctx.quadraticCurveTo((128 + ex) / 2, y + 4, ex, ey);
+      ctx.stroke();
+      // Needle tufts along the shoot
+      for (let k = 0; k < 12; k++) {
+        const u = (k + rng() * 0.8) / 12;
+        const nx = 128 + (ex - 128) * u;
+        const ny = y + (ey - y) * u * 0.75;
+        const l = 6 + rng() * 8;
+        const na = rng() * Math.PI * 2;
+        const shade = 30 + rng() * 72;
+        ctx.strokeStyle = `rgba(${26 + shade * 0.4 | 0},${62 + shade | 0},${34 + shade * 0.42 | 0},0.94)`;
+        ctx.lineWidth = 2.6 + rng() * 1.4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(nx, ny);
+        ctx.lineTo(nx + Math.cos(na) * l * 0.8, ny + Math.abs(Math.sin(na)) * l * 0.7 - 2);
+        ctx.stroke();
+      }
+    }
+  }
+  // Tip tuft
+  ctx.fillStyle = 'rgba(58,100,52,0.95)';
+  ctx.beginPath();
+  ctx.ellipse(128, 240, 14, 18, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** Furrowed tree bark: vertical plates, cracks, knots and lichen, tileable. */
+export function makeBarkTexture(seed = 83): THREE.CanvasTexture {
+  return makeTexWH(256, 512, true, (ctx, w, h) => {
+    const rng = rng32(seed * 2654435761 + 113);
+    ctx.fillStyle = '#5d4f3e';
+    ctx.fillRect(0, 0, w, h);
+    // Vertical plate colour variation
+    for (let i = 0; i < 34; i++) {
+      const x = rng() * w;
+      const pw = 10 + rng() * 30;
+      const v = 62 + Math.floor(rng() * 58);
+      ctx.fillStyle = `rgba(${v},${v - 10},${v - 22},${0.35 + rng() * 0.35})`;
+      ctx.fillRect(x, 0, pw, h);
+    }
+    // Deep vertical furrows with broken edges
+    for (let i = 0; i < 42; i++) {
+      let x = rng() * w;
+      let y = rng() * h;
+      ctx.strokeStyle = `rgba(${22 + rng() * 18 | 0},${18 + rng() * 14 | 0},${12 + rng() * 10 | 0},${0.5 + rng() * 0.4})`;
+      ctx.lineWidth = 1.4 + rng() * 3.6;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      const len = 60 + rng() * 220;
+      for (let k = 0; k < 18; k++) {
+        y += len / 18;
+        x += (rng() - 0.5) * 7;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    // Pale ridges beside some furrows
+    for (let i = 0; i < 30; i++) {
+      let x = rng() * w;
+      let y = rng() * h;
+      ctx.strokeStyle = `rgba(${150 + rng() * 50 | 0},${130 + rng() * 40 | 0},${104 + rng() * 34 | 0},0.24)`;
+      ctx.lineWidth = 1 + rng() * 2.2;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let k = 0; k < 10; k++) {
+        y += 6 + rng() * 12;
+        x += (rng() - 0.5) * 5;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    // Knots
+    for (let i = 0; i < 4; i++) {
+      const kx = 20 + rng() * (w - 40);
+      const ky = 30 + rng() * (h - 60);
+      for (let r = 18; r > 2; r -= 3) {
+        ctx.strokeStyle = `rgba(34,26,18,${0.35 + rng() * 0.25})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(kx, ky, r * 0.72, r * 1.15, rng() * 0.3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    // Lichen blotches
+    for (let i = 0; i < 22; i++) {
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 8 + rng() * 16);
+      const x = rng() * w;
+      const y = rng() * h;
+      ctx.save();
+      ctx.translate(x, y);
+      g.addColorStop(0, `rgba(${132 + rng() * 26 | 0},${142 + rng() * 24 | 0},${104 + rng() * 20 | 0},0.28)`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(-26, -26, 52, 52);
+      ctx.restore();
+    }
+    speckle(ctx, w, rng, 5000, 1, 2, (g) => `rgba(${40 + g * 90 | 0},${34 + g * 74 | 0},${24 + g * 56 | 0},0.3)`);
+    void h;
+  });
+}
+
+/** Neutral grey ground detail (mottled soil, clumps and fine grain), multiplied with vertex colours. */
+export function makeGroundDetailTexture(seed = 131): THREE.CanvasTexture {
+  const t = makeTex(512, true, (ctx, s) => {
+    const rng = rng32(seed * 2654435761 + 349);
+    ctx.fillStyle = '#c9c9c9';
+    ctx.fillRect(0, 0, s, s);
+    // Large soft mottles (wrapped)
+    for (let i = 0; i < 90; i++) {
+      const x = rng() * s;
+      const y = rng() * s;
+      const r = 20 + rng() * 70;
+      const v = 140 + Math.floor(rng() * 96);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+      g.addColorStop(0, `rgba(${v},${v},${v},0.22)`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = g;
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.translate(s, 0);
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.translate(-s, s);
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.restore();
+    }
+    // Clumps and blade strokes
+    for (let i = 0; i < 5200; i++) {
+      const x = rng() * s;
+      const y = rng() * s;
+      const v = 70 + Math.floor(rng() * 150);
+      ctx.strokeStyle = `rgba(${v},${v},${v},${0.18 + rng() * 0.3})`;
+      ctx.lineWidth = 0.8 + rng() * 2.0;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rng() - 0.5) * 5, y + 2 + rng() * 6);
+      ctx.stroke();
+    }
+    // Fine grit
+    for (let i = 0; i < 14000; i++) {
+      const v = 60 + Math.floor(rng() * 170);
+      ctx.fillStyle = `rgba(${v},${v},${v},0.35)`;
+      ctx.fillRect(rng() * s, rng() * s, 1.4, 1.4);
+    }
+  });
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
   return t;
 }

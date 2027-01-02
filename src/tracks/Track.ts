@@ -32,6 +32,10 @@ import {
 } from '../fx/CoastScenery';
 import { UrbanScenery } from '../fx/UrbanScenery';
 import {
+  makeBarkMaterial,
+  makeConiferMaterial,
+  makeFoliageMaterial,
+  cardDepthMaterial,
   makeAlpineSpruceGeometries,
   makeBushGeometry,
   makeCypressGeometries,
@@ -1737,6 +1741,8 @@ export class Track {
     });
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    const depthMat = cardDepthMaterial(mat);
+    if (depthMat) mesh.customDepthMaterial = depthMat;
     mesh.castShadow = castShadow;
     mesh.receiveShadow = false;
     this.group.add(mesh);
@@ -1917,13 +1923,14 @@ export class Track {
     frondMat.name = 'sway';
     const woodTex = makeWoodTexture(43);
     const palmTrunkMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0xa08e74, roughness: 0.95 });
-    const barkMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0x8c7a64, roughness: 0.95 });
+    const barkMat = makeBarkMaterial(81);
     const crownMat = makeLeafBlobMaterial();
+    const coniferMat = makeConiferMaterial(0xccdcc4);
     const palm = makePalmGeometries(frondMat, palmTrunkMat);
     const cypress = makeCypressGeometries();
     const pine = makePineGeometries();
     const oak = makeOakGeometries();
-    this.disposables.push(frondTex, frondMat, woodTex, palmTrunkMat, barkMat, crownMat, palm.trunk, palm.crown, cypress.trunk, cypress.crown, pine.trunk, pine.crown, oak.trunk, oak.crown);
+    this.disposables.push(frondTex, frondMat, woodTex, palmTrunkMat, barkMat, crownMat, coniferMat, palm.trunk, palm.crown, cypress.trunk, cypress.crown, pine.trunk, pine.crown, oak.trunk, oak.crown);
 
     const makeItems = (pts: ScatterPoint[], sMin: number, sMax: number, hMin: number, hMax: number): Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> =>
       pts.map((p) => {
@@ -1941,7 +1948,7 @@ export class Track {
     // Cypress: dark wind-bent evergreens on the hills and the bluff
     const cypPts = [...this.scatterCoast(rng, 190, { side: -1, minLat: bOff + 15, maxLat: 100, radius: 2.2 }), ...this.scatterCoast(rng, 60, { side: 1, minLat: bOff + 16, maxLat: 70, radius: 2.2, minY: wY + 1.6 })];
     this.addInstanced(cypress.trunk, barkMat, makeItems(cypPts, 0.85, 1.3, 0.85, 1.35), true);
-    this.addInstanced(cypress.crown, crownMat, makeItems(cypPts, 0.85, 1.3, 0.85, 1.35), true);
+    this.addInstanced(cypress.crown, coniferMat, makeItems(cypPts, 0.85, 1.3, 0.85, 1.35), true);
 
     // Coastal pines: umbrella crowns on the cliff tops inland
     const pinePts = this.scatterCoast(rng, 230, { side: -1, minLat: bOff + 16, maxLat: 110, radius: 2.4 });
@@ -2198,12 +2205,13 @@ export class Track {
     this.addGroundSkirt(0xcfd8e0);
     const woodTex = makeWoodTexture(43);
     const rockTex = makeRockTexture(87);
-    const barkMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0x6a5a48, roughness: 0.95 });
+    const barkMat = makeBarkMaterial(83);
     const crownMat = makeLeafBlobMaterial();
+    const coniferMat = makeConiferMaterial(0xc4d6c8);
     const spruce = makeAlpineSpruceGeometries();
     const pine = makePineGeometries();
     const cypress = makeCypressGeometries();
-    this.disposables.push(woodTex, rockTex, barkMat, crownMat, spruce.trunk, spruce.crown, pine.trunk, pine.crown, cypress.trunk, cypress.crown);
+    this.disposables.push(woodTex, rockTex, barkMat, crownMat, coniferMat, spruce.trunk, spruce.crown, pine.trunk, pine.crown, cypress.trunk, cypress.crown);
 
     const place = (pts: ScatterPoint[], sMin: number, sMax: number, hMin: number, hMax: number, draw = true) =>
       pts.map((p) => {
@@ -2229,13 +2237,13 @@ export class Track {
     const sprucePts = this.scatter(rng, 600, { minClear: 0, maxSpread: 82, radius: 2.0 }).filter((p) => p.y < snowLine + 4);
     const spruceItems = place(sprucePts, 0.75, 1.3, 0.78, 1.35);
     this.addInstanced(spruce.trunk, barkMat, spruceItems, true);
-    this.addInstanced(spruce.crown, crownMat, spruceItems, true);
+    this.addInstanced(spruce.crown, coniferMat, spruceItems, true);
 
     // A few mountain pines and dark cypress on the upper slopes and ridge tops
     const upper = this.scatter(rng, 150, { minClear: 0, maxSpread: 110, radius: 2.2 }).filter((p) => p.y >= snowLine - 6);
     const pineItems = place(upper, 0.7, 1.1, 0.72, 1.15);
     this.addInstanced(cypress.trunk, barkMat, pineItems, true);
-    this.addInstanced(cypress.crown, crownMat, pineItems, true);
+    this.addInstanced(cypress.crown, coniferMat, pineItems, true);
     const ridge = this.scatter(rng, 90, { minClear: 0, maxSpread: 130, radius: 2.4 }).filter((p) => p.y >= snowLine + 2);
     const ridgeItems = place(ridge, 0.7, 1.1, 0.7, 1.15);
     this.addInstanced(pine.trunk, barkMat, ridgeItems, true);
@@ -2277,21 +2285,22 @@ export class Track {
     this.addGroundSkirt(0x3b3d2c);
     const woodTex = makeWoodTexture(43);
     const rockTex = makeRockTexture(87);
-    const barkMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0x6e5a44, roughness: 0.95 });
+    const barkMat = makeBarkMaterial(85);
     const crownMat = makeLeafBlobMaterial();
+    const coniferMat = makeConiferMaterial(0xb8cdb4);
     const tree = makeForestTreeGeometries();
     const oak = makeOakGeometries();
     const pine = makePineGeometries();
-    this.disposables.push(woodTex, rockTex, barkMat, crownMat, tree.trunk, tree.crown, oak.trunk, oak.crown, pine.trunk, pine.crown);
+    this.disposables.push(woodTex, rockTex, barkMat, crownMat, coniferMat, tree.trunk, tree.crown, oak.trunk, oak.crown, pine.trunk, pine.crown);
 
     // Mixed, deeper greens: less yellow (lime) and more blue-green so the canopy is not uniform
     const greens = [
-      new THREE.Color().setRGB(0.3, 0.52, 0.34),
-      new THREE.Color().setRGB(0.4, 0.6, 0.4),
-      new THREE.Color().setRGB(0.52, 0.56, 0.34),
-      new THREE.Color().setRGB(0.26, 0.44, 0.38),
-      new THREE.Color().setRGB(0.44, 0.54, 0.32),
-      new THREE.Color().setRGB(0.34, 0.48, 0.3),
+      new THREE.Color().setRGB(0.24, 0.38, 0.25),
+      new THREE.Color().setRGB(0.3, 0.44, 0.29),
+      new THREE.Color().setRGB(0.4, 0.43, 0.27),
+      new THREE.Color().setRGB(0.2, 0.34, 0.29),
+      new THREE.Color().setRGB(0.33, 0.4, 0.25),
+      new THREE.Color().setRGB(0.27, 0.39, 0.23),
     ];
     const items = (pts: ScatterPoint[], sMin: number, sMax: number, hMin: number, hMax: number) =>
       pts.map((p) => {
@@ -2309,7 +2318,7 @@ export class Track {
       });
 
     // Dense tall broadleaf canopy right up to the barriers
-    const treePts = this.scatter(rng, 880, { minClear: 0, maxSpread: 68, radius: 2.4 });
+    const treePts = this.scatter(rng, 720, { minClear: 0, maxSpread: 68, radius: 2.4 });
     const treeItems = items(treePts, 0.9, 1.5, 0.9, 1.42);
     this.addInstanced(tree.trunk, barkMat, treeItems, true);
     this.addInstanced(tree.crown, crownMat, treeItems, true);
@@ -2322,7 +2331,7 @@ export class Track {
     const pinePts = this.scatter(rng, 140, { minClear: 0, maxSpread: 86, radius: 2.2 });
     const pineItems = items(pinePts, 0.85, 1.3, 0.9, 1.35);
     this.addInstanced(pine.trunk, barkMat, pineItems, true);
-    this.addInstanced(pine.crown, crownMat, pineItems, true);
+    this.addInstanced(pine.crown, coniferMat, pineItems, true);
 
     // Undergrowth: bushes and saplings crowding the forest floor
     const bushGeo = makeBushGeometry();
@@ -2418,7 +2427,7 @@ export class Track {
 
     // ---- Dry scrub: low sage bushes in olive and straw tones
     const shrubGeo = makeDesertShrubGeometry();
-    const shrubMat = makeLeafBlobMaterial();
+    const shrubMat = makeFoliageMaterial('leaf', 0xd9cfa8);
     this.disposables.push(shrubGeo, shrubMat);
     const shrubPts = this.scatter(rng, 520, { minClear: 0, maxSpread: 56, radius: 0.8 });
     const shrubCols = [new THREE.Color().setRGB(0.95, 0.95, 0.82), new THREE.Color().setRGB(1.05, 1.0, 0.82), new THREE.Color().setRGB(0.86, 0.88, 0.74)];

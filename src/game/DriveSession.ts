@@ -123,7 +123,10 @@ const SKY_FRAG = /* glsl */ `
   void main() {
     vec3 d = normalize(vDir);
     float h = d.y;
-    vec3 col = mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55));
+    // Three-stop dome: a thin haze band at the horizon, blue above and a deeper zenith
+    float hh = clamp(h, 0.0, 1.0);
+    vec3 col = mix(horizonColor, topColor, smoothstep(0.0, 0.30, hh) * 0.72 + pow(hh, 0.55) * 0.28);
+    col = mix(col, horizonColor, exp(-hh * 16.0) * 0.4);
     col = mix(col, bottomColor, smoothstep(0.0, -0.22, h));
     vec3 gradCol = col;
     // Physical Rayleigh / Mie sky (Medium and up): sun height drives the colour, so dawn and
@@ -173,12 +176,15 @@ const SKY_FRAG = /* glsl */ `
     col += sunTint * (pow(s, 420.0) * sunPower + pow(s, 10.0) * sunPower * 0.08);
     // Clouds on a dome projection
     if (cloudCover > 0.01) {
-      float fade = smoothstep(0.015, 0.22, h);
-      vec2 uv = d.xz / (max(d.y, 0.0) + 0.16) * 0.85 + vec2(cloudTime * 0.35, cloudTime * 0.12);
-      float c = fbm(uv);
-      float cov = smoothstep(1.0 - cloudCover, 1.0 - cloudCover + 0.32, c);
-      float shade = fbm(uv * 1.9 + 7.0);
-      vec3 ccol = mix(cloudShade, cloudLit, clamp(shade * 1.3 + (1.0 - cloudCover) * 0.35, 0.0, 1.0));
+      float fade = smoothstep(0.004, 0.14, h);
+      vec2 uv = d.xz / (max(d.y, 0.0) + 0.13) * 0.72 + vec2(cloudTime * 0.35, cloudTime * 0.12);
+      // Domain-warped cumulus billows with brighter sun-facing flanks and shaded bases
+      vec2 wq = vec2(fbm(uv * 0.55 + 3.7), fbm(uv * 0.55 + 9.1));
+      float c = fbm(uv * 1.1 + wq * 0.85);
+      float cov = smoothstep(1.0 - cloudCover, 1.0 - cloudCover + 0.24, c);
+      float shade = fbm(uv * 2.2 + wq * 1.3 + vec2(0.42, 0.27));
+      float lit = clamp(pow(shade, 0.85) * 1.25 + (c - 0.5) * 0.35 + 0.12, 0.0, 1.0);
+      vec3 ccol = mix(cloudShade, cloudLit, lit);
       ccol += sunTint * pow(s, 6.0) * 0.9 * (1.0 - cloudCover * 0.6);
       col = mix(col, ccol, cov * fade * 0.95);
     }
@@ -765,7 +771,7 @@ export class DriveSession {
     u.starPower.value = nightK * (1 - cloud) * 0.95;
     // Light shafts grow with fog thickness while the sun is up (clear air = no shafts)
     u.shaftPower.value = clamp01((1 - wx.fogScale) * 1.6) * (1 - cloud * 0.55) * (dayK * 0.85 + duskK * 0.45) * (1 - nightK);
-    u.phys.value = this.gfxDef.rayleigh ? 1 : 0;
+    u.phys.value = this.gfxDef.rayleigh && dayK < 0.72 ? 1 : 0;
     (u.physSunDir.value as THREE.Vector3).copy(this.physSunDir);
     u.rayStrength.value = this.gfxDef.godRays * (0.35 + 0.65 * clamp01((1 - wx.fogScale) * 1.6 + cloud * 0.5));
     u.haze.value = 0.3 + 0.5 * (1 - wx.fogScale) + cloud * 0.25;
