@@ -2516,6 +2516,35 @@ export class Track {
         return { x: p.x, y: p.y - 0.03, z: p.z, yaw: rng() * Math.PI, sx: sc, sy: sc * (0.7 + rng() * 0.7), sz: sc };
       }),
     );
+    // Desert start straight: extra dry grass and low scrub on the sand beside the grid
+    const startTufts: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
+    const startScrub: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number; color: THREE.Color }> = [];
+    const nS = this.sampleCount;
+    for (let k = 0; k < 260; k++) {
+      const s = this.samples[Math.floor(rng() * nS)];
+      const side = rng() < 0.5 ? 1 : -1;
+      const lat = side * (this.barrierOffset + 1.2 + rng() * 14);
+      const x = s.x + s.rx * lat;
+      const z = s.z + s.rz * lat;
+      const y = this.terrainHeightAt(x, z);
+      const sc = 0.7 + rng() * 1.0;
+      startTufts.push({ x, y: y - 0.03, z, yaw: rng() * Math.PI, sx: sc, sy: sc * (0.7 + rng() * 0.6), sz: sc });
+    }
+    for (let k = 0; k < 140; k++) {
+      const s = this.samples[Math.floor(rng() * nS)];
+      const side = rng() < 0.5 ? 1 : -1;
+      const lat = side * (this.barrierOffset + 2.2 + rng() * 12);
+      const x = s.x + s.rx * lat + (rng() - 0.5) * 2;
+      const z = s.z + s.rz * lat + (rng() - 0.5) * 2;
+      const y = this.terrainHeightAt(x, z);
+      const sc = 0.6 + rng() * 0.9;
+      startScrub.push({ x, y: y - 0.05, z, yaw: rng() * 6, sx: sc, sy: sc * (0.65 + rng() * 0.4), sz: sc, color: shrubCols[Math.floor(rng() * shrubCols.length)] });
+    }
+    this.addInstanced(tuftGeo, tuftMat, startTufts);
+    const shrubGeo2 = makeDesertShrubGeometry();
+    const shrubMat2 = makeFoliageMaterial('leaf', 0xd9cfa8);
+    this.disposables.push(shrubGeo2, shrubMat2);
+    this.addInstanced(shrubGeo2, shrubMat2, startScrub);
     void woodTex;
   }
 

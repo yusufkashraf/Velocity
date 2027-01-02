@@ -466,23 +466,22 @@ export class TracksideDetail {
     geo.scale(1, 1.35, 1);
     const mat = new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.95 });
     const paintMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
-    perCorner.forEach((items, k) => {
-      const blacks: InstItem[] = [];
-      const paints: InstItem[] = [];
+    // Merge every corner into two shared instanced draws (black tyres + painted top tyres)
+    const allBlack: InstItem[] = [];
+    const allPaint: InstItem[] = [];
+    perCorner.forEach((items) => {
       items.forEach((it, i) => {
-        // Top row gets a painted band on every fourth stack (alternating red and white)
-        const h = Math.round((i % 4));
+        const h = Math.round(i % 4);
         if (h === 3) {
           const stack = Math.floor(i / 4);
-          const col = stack % 2 === 0 ? 0xd02a24 : 0xe9e6de;
-          paints.push({ ...it, sy: 1, color: new THREE.Color(col) });
+          allPaint.push({ ...it, sy: 1, color: new THREE.Color(stack % 2 === 0 ? 0xd02a24 : 0xe9e6de) });
         } else {
-          blacks.push(it);
+          allBlack.push(it);
         }
       });
-      if (blacks.length) this.addInst(geo, mat, blacks, k === 0 ? 'tyreWalls' : 'tyreWalls' + k, true);
-      if (paints.length) this.addInst(geo, paintMat, paints, k === 0 ? 'tyreWallsPaint' : 'tyreWallsPaint' + k, true);
     });
+    if (allBlack.length) this.addInst(geo, mat, allBlack, 'tyreWalls', true);
+    if (allPaint.length) this.addInst(geo, paintMat, allPaint, 'tyreWallsPaint', true);
     this.counts.tyreInstances = total;
   }
 
@@ -769,8 +768,17 @@ export class TracksideDetail {
       }
       const backX = FRONT_X + ROWS * ROW_D;
       const topRow = 0.9 + (ROWS - 1) * ROW_RISE;
-      // Back wall (tall, behind the top row)
+      // Back wall (tall, behind the top row) with darker plinth, pilasters and a cap
       put(concreteParts, box, backX + 0.2, (topRow + 3.6) / 2, 0, 0.36, topRow + 3.6, L);
+      put(concreteParts, box, backX + 0.24, 0.5, 0, 0.46, 1.0, L + 0.1);
+      put(concreteParts, box, backX + 0.22, topRow + 3.72, 0, 0.5, 0.24, L + 0.3);
+      for (let pz = -L / 2 + 1.5; pz <= L / 2 - 1.4; pz += 3.0) {
+        put(concreteParts, box, backX + 0.42, (topRow + 3.4) / 2, pz, 0.12, topRow + 3.3, 0.42);
+      }
+      // Sponsor name panels on the outside of the back wall (readable from the far side)
+      for (const sz2 of [-L / 3, 0, L / 3]) {
+        put(steelParts, box, backX + 0.4, topRow + 1.5, sz2, 0.06, 1.5, 6.8);
+      }
       // Roof: slab with a small overhang forward of the front wall
       const roofY = topRow + 3.5;
       put(roofParts, box, (backX - 0.6) / 2, roofY, 0, backX + 0.8, 0.22, L + 0.8);

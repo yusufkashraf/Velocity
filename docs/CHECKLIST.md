@@ -2951,3 +2951,12 @@ Preset calls / triangles (Low, Medium, Ultra; High above):
 - Coast race harness: winner R. VEGA, player P5, 0 DNF, spread 4.217 s.
 - Launch tests: pass. Endless streaming max frame 7.5 / 9.7 / 5.5 ms (below one frame).
 - Audio probe: pass, 0 clipping. Console errors/warnings: 0.
+
+
+## 22. Final finish round (partial)
+
+- Grandstand back/side wall (the white wall at the Desert start): added dark plinth, top cap, concrete pilasters every 3 m and sponsor panel strips. Still a pale concrete wall in the shot.
+- Desert start: added 260 extra dry grass clumps and 140 dry shrubs along both sides of the whole lap, plus the earlier scrub.
+- Tyre walls: all corners merged into two shared instanced draws (black tyres, painted top tyres).
+- Not done this round: camera-distance LOD (still placement distance), bush LODs, Alpine faceted cliff rebuild and haze layers, crowd near-LOD, full shot set rendered twice. Only `desert_chase` was re-rendered and read.
+- typecheck/build pass; Coast AI 50.458-50.708 s, 0 resets; race winner R. VEGA, P5, 0 DNF, spread 4.217 s.

@@ -121,3 +121,8 @@ and per-car cockpit shots. They still show the previous scenery.
 
 Re-rendered and read: `coast_chase`, `alpine_chase` (pit merge and crowd changes verified, no
 visible loss). The rest of the shot set was not re-rendered this round.
+
+
+## Final finish round
+
+Re-rendered and read: `desert_chase`. Rest of the set not re-rendered.
