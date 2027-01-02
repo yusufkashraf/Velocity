@@ -1,5 +1,34 @@
 # Velocity — Release notes (GT3 cockpits, live gauges, bodies, aero, wheels, liveries)
 
+## GT3 engine audio round (turn 23)
+
+Scope: engine and gearbox sound only (`src/systems/EngineAudio.ts`, `src/systems/Audio.ts`);
+physics, car bodies, cockpits, scenery and race logic are untouched.
+
+- **All eight voices rebuilt from the real GT3 specs** (`gt3-specs.md`): fixed the `hikari` (now 3.0
+  twin-turbo inline-six, 6 cylinders) and `zephyr` (now 5.2 NA V10, 10 cylinders) firing
+  frequencies, added the `sovereign` twin-turbo layer, and made `mclaren` a flat-plane V8 with
+  turbo. Each voice has its layout harmonic mix, uneven-firing burble (cross-plane V8 / flat-six),
+  drive, exhaust / intake resonance, high-rpm rasp and overrun crackle.
+- **New layers**: turbo spool, whistle and blow-off valve (three turbo cars), induction bark under
+  load, sequential gearbox whine rising with road speed and gear, limiter bounce, TC ignition-cut
+  stutter, gearshift cut and an overrun pop on every upshift, master bus limiter.
+- **Two mixes**: cockpit (muffled shell 780 Hz low-pass, louder induction and gearbox, quieter
+  exhaust / pops) and exterior / chase (full exhaust, more crackle), selected by camera mode.
+- **AI and ghost audio**: up to five AI opponents and the ghost get a light per-car voice with
+  distance attenuation and left/right panning (`OtherEngine`). Previous AI cars were silent.
+- **Probe, WAVs and docs**: `npm run audio` runs the offline spectrum probe (firing frequency vs
+  `rpm/60*cyl/2`, first six orders, centroid, events, cockpit/exterior mix, per-frame cost) and
+  renders 32 WAVs into `docs/audio/<car>/` (8.0 MB total). See `docs/AUDIO.md`.
+- **Measured**: all firing frequencies within ±1.4 % of `rpm/60*cyl/2`; update cost 0.091 ms avg
+  (0.200 ms p95) per frame with player + 5 AI cars; WAV peaks < 0.91, no clipping.
+- **Harness numbers unchanged**: Sovereign Coast 55.02 / 55.40 s, AMG 52.06 / 52.04 s, McLaren
+  51.87 / 51.81 s, Coast 2-lap race winner R. VEGA, player P6, 0 DNF. `npm run typecheck` and
+  `npm run build` pass.
+- **Unchecked**: no listening test; real-engine redlines for Kestrel / Hikari / Sovereign were
+  not changed because the car configs drive physics; cockpit mix is measured statically, WAVs are
+  exterior only; ghost rpm is approximate.
+
 ## GT3 cockpit closing round (turn 22)
 
 Scope: cockpit display, rear-view mirror, cockpit HUD layout, interior shading, shots and docs only.

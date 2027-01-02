@@ -2,20 +2,51 @@
  * Browser-synthesised car and environment audio (Web Audio API, no sample files).
  *
  *  - Engine: per-car voice from EngineAudio.ts (firing order from rpm and cylinder count, harmonic
- *    mix, drive, filter, induction / turbo whistle, overrun crackle and backfire).
+ *    mix, drive, filter, induction / turbo whistle / blow-off, overrun crackle, limiter, TC cut,
+ *    gearshift cut + pop, sequential gearbox whine, cockpit / exterior mix).
+ *  - Other cars (AI opponents and the ghost): one light 4-oscillator voice per car, pitch / timbre
+ *    from that car's own EngineVoice, with distance attenuation and left/right panning.
  *  - Tyre squeal: band-passed noise driven by wheel slip.
  *  - Wind: low-passed noise driven by speed.
  *  - Impacts and gear shifts: short one-shot envelopes.
  *  - Ambient bed per environment: coast waves, forest birds + breeze, city hum, alpine/desert wind.
  *
- * The AudioContext is only created on a user gesture (resumeAudio) and the whole graph is muted
- * through one master gain, so volume and mute changes are instant and click-free.
+ * The AudioContext is only created on a user gesture (resumeAudio) and the whole graph runs into
+ * one master gain + limiter chain (compressor + soft clip), so volume and mute changes are instant
+ * and click-free, and the output cannot clip.
  */
 
-import { EngineSynth, engineVoiceFor } from './EngineAudio';
+import { EngineSynth, createLimiterChain, engineVoiceFor, type EngineMix, type EngineVoice } from './EngineAudio';
 import { getCarConfig } from '../vehicles/cars';
 
 export type AmbientKind = 'coast' | 'forest' | 'city' | 'wind' | 'none';
+
+/** One other car for the engine mix (AI opponent or ghost). World-space position. */
+export interface OtherCarFrame {
+  id: string;
+  carId: string;
+  x: number;
+  y: number;
+  z: number;
+  rpm: number;
+  redline: number;
+  throttle: number;
+  speed: number;
+  gear: number;
+  shifting: boolean;
+  limiter: boolean;
+  tc?: boolean;
+  active?: boolean;
+}
+
+/** Camera position and right vector in world space (for panning the other cars). */
+export interface AudioListenerFrame {
+  x: number;
+  y: number;
+  z: number;
+  rightX: number;
+  rightZ: number;
+}
 
 export interface AudioFrame {
   rpm: number;
@@ -30,6 +61,14 @@ export interface AudioFrame {
   /** Car id (selects the engine voice) */
   carId: string;
   limiter: boolean;
+  /** Traction control ignition-cut active */
+  tc?: boolean;
+  /** 2 = cockpit; other views use the exterior / chase mix */
+  cameraMode?: number;
+  /** Listener for the other-car panning (camera position + right vector) */
+  listener?: AudioListenerFrame;
+  /** AI opponents and the ghost */
+  others?: OtherCarFrame[];
 }
 
 export interface AudioState {
@@ -51,6 +90,18 @@ export interface AudioState {
   cylinders: number;
   firingHz: number;
   pops: number;
+  /** Current output mix: cockpit or exterior */
+  mix: EngineMix;
+  /** Number of other-car voices running and how many are currently within hearing range */
+  otherVoices: number;
+  otherAudible: number;
+  /** Gramma: last other-car attenuation and pan (for tests) */
+  otherLastGain: number;
+  otherLastPan: number;
+  /** Last engine update cost in milliseconds (player + all other cars) */
+  updateMs: number;
+  /** Target master gain after active / volume / mute (0 when muted or inactive) */
+  masterTarget: number;
 }
 
 const AMBIENT_BY_THEME: Record<string, AmbientKind> = {
@@ -69,6 +120,162 @@ export function ambientForTheme(theme: string): AmbientKind {
   return AMBIENT_BY_THEME[theme] ?? 'wind';
 }
 
+/** Saturation curve for the light other-car voices. */
+function otherDriveCurve(k: number): Float32Array {
+  const n = 1024;
+  const curve = new Float32Array(n);
+  const norm = Math.tanh(k);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    curve[i] = Math.max(-1, Math.min(1, Math.tanh(k * (x + 0.06) * 1.1) / norm));
+  }
+  return curve;
+}
+
+/**
+ * Light engine voice for an AI car or the ghost: 4 oscillators (firing, half-order lope, hard 2x,
+ * 3x scream) through a waveshaper, low-pass, exhaust resonance, induction noise and a stereo
+ * panner + distance gain. Timbre and firing frequency come from that car's own EngineVoice.
+ */
+class OtherEngine {
+  readonly voice: EngineVoice;
+  private readonly oscs: OscillatorNode[] = [];
+  private readonly oscMults = [1, 0.5, 2, 3];
+  private readonly gains: GainNode[] = [];
+  private readonly pre: GainNode;
+  private readonly lp: BiquadFilterNode;
+  private readonly res: BiquadFilterNode;
+  private readonly out: GainNode;
+  private readonly indFilter: BiquadFilterNode;
+  private readonly indGain: GainNode;
+  private readonly pan: StereoPannerNode;
+  private readonly dist: GainNode;
+  private lastGain = 0;
+  private lastPan = 0;
+
+  constructor(ctx: AudioContext, destination: AudioNode, voice: EngineVoice, noiseBuf: AudioBuffer) {
+    this.voice = voice;
+    this.pre = ctx.createGain();
+    this.pre.gain.value = voice.preGain * 0.9;
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = otherDriveCurve(1 + voice.drive * 4) as Float32Array<ArrayBuffer>;
+    shaper.oversample = '2x';
+    this.lp = ctx.createBiquadFilter();
+    this.lp.type = 'lowpass';
+    this.lp.frequency.value = voice.cutBase;
+    this.lp.Q.value = 0.9;
+    this.res = ctx.createBiquadFilter();
+    this.res.type = 'peaking';
+    this.res.frequency.value = voice.resHz;
+    this.res.Q.value = 1.1;
+    this.res.gain.value = voice.resDb;
+    this.out = ctx.createGain();
+    this.out.gain.value = 0;
+    this.pan = ctx.createStereoPanner();
+    this.pan.pan.value = 0;
+    this.dist = ctx.createGain();
+    this.dist.gain.value = 0;
+    this.pre.connect(shaper).connect(this.lp).connect(this.res).connect(this.out).connect(this.pan).connect(this.dist).connect(destination);
+
+    const keys: Array<'fire' | 'lope' | 'hard' | 'scream'> = ['fire', 'lope', 'hard', 'scream'];
+    for (let i = 0; i < this.oscMults.length; i++) {
+      const o = ctx.createOscillator();
+      o.type = i === 2 ? 'square' : 'sawtooth';
+      o.frequency.value = 60 * this.oscMults[i];
+      const g = ctx.createGain();
+      g.gain.value = voice[keys[i]];
+      o.connect(g).connect(this.pre);
+      o.start();
+      this.oscs.push(o);
+      this.gains.push(g);
+    }
+    // Induction noise (light)
+    const n = ctx.createBufferSource();
+    n.buffer = noiseBuf;
+    n.loop = true;
+    this.indFilter = ctx.createBiquadFilter();
+    this.indFilter.type = 'bandpass';
+    this.indFilter.frequency.value = 1200;
+    this.indFilter.Q.value = 0.8;
+    this.indGain = ctx.createGain();
+    this.indGain.gain.value = 0;
+    n.connect(this.indFilter).connect(this.indGain).connect(this.pan);
+    n.start();
+    (this as unknown as { noiseSrc: AudioBufferSourceNode }).noiseSrc = n;
+  }
+
+  update(now: number, dt: number, f: OtherCarFrame, listener: AudioListenerFrame | undefined, masterActive: number): void {
+    const v = this.voice;
+    const on = f.active === false ? 0 : 1;
+    const rpm = Math.max(300, Math.min(f.redline + 250, f.rpm));
+    const firingHz = (rpm / 60) * (v.cylinders / 2);
+    const rpmN = Math.max(0, Math.min(1, (rpm - 700) / Math.max(1, f.redline - 700)));
+    const thr = Math.max(0, Math.min(1, f.throttle));
+    for (let i = 0; i < this.oscs.length; i++) {
+      this.oscs[i].frequency.setTargetAtTime(Math.max(6, firingHz * this.oscMults[i]), now, 0.02);
+    }
+    this.gains[0].gain.setTargetAtTime(v.fire * (0.85 + 0.25 * rpmN), now, 0.05);
+    this.gains[1].gain.setTargetAtTime(v.lope * (1.1 - 0.4 * rpmN), now, 0.06);
+    this.gains[2].gain.setTargetAtTime(v.hard * (0.35 + 0.8 * rpmN + 0.25 * thr), now, 0.05);
+    this.gains[3].gain.setTargetAtTime(v.scream * (0.12 + 1.1 * rpmN * rpmN), now, 0.05);
+    this.pre.gain.setTargetAtTime(v.preGain * (0.7 + 0.55 * thr + 0.3 * rpmN), now, 0.04);
+    this.lp.frequency.setTargetAtTime(Math.max(160, v.cutBase + rpmN * v.cutRpm + thr * v.cutThr), now, 0.05);
+    this.res.gain.setTargetAtTime(v.resDb * (0.6 + 0.4 * rpmN), now, 0.06);
+
+    const shiftCut = f.shifting ? 0.25 : 1;
+    const limitCut = f.limiter ? (Math.floor(now * 34) % 2 === 0 ? 1 : 0.2) : 1;
+    const tcCut = f.tc ? (Math.floor(now * 48) % 3 === 0 ? 0.35 : 1) : 1;
+    const lvl = on * (0.06 + 0.12 * thr + 0.06 * rpmN + 0.03 * thr * rpmN) * v.loud * shiftCut * limitCut * tcCut;
+    this.out.gain.setTargetAtTime(lvl, now, f.tc || f.limiter ? 0.008 : 0.035);
+    this.indGain.gain.setTargetAtTime(on * v.induction * thr * (0.3 + 0.7 * rpmN) * 0.35, now, 0.06);
+    this.indFilter.frequency.setTargetAtTime(900 + v.induction * 1400 + thr * 1100 + rpmN * 900, now, 0.08);
+
+    // Spatialisation: distance attenuation + left/right pan relative to the camera
+    let gain = 0;
+    let pan = 0;
+    if (listener) {
+      const dx = f.x - listener.x;
+      const dz = f.z - listener.z;
+      const d = Math.hypot(dx, dz);
+      const near = 4;
+      const far = 140;
+      if (d < far) {
+        // Inverse-power falloff: full level within ~near metres, ~-27 dB at 50 m, silent at 140 m
+        const fall = 1 / (1 + Math.pow(Math.max(0, d - near) / 7, 1.35));
+        const fade = d > far * 0.75 ? Math.max(0, (far - d) / (far * 0.25)) : 1;
+        gain = fall * fade * masterActive;
+        pan = d > 0.5 ? Math.max(-1, Math.min(1, (dx * listener.rightX + dz * listener.rightZ) / d)) * 0.9 : 0;
+      }
+    } else {
+      gain = masterActive;
+    }
+    this.dist.gain.setTargetAtTime(gain, now, 0.05);
+    this.pan.pan.setTargetAtTime(pan, now, 0.05);
+    this.lastGain = gain;
+    this.lastPan = pan;
+    void dt;
+  }
+
+  get gainNow(): number {
+    return this.lastGain;
+  }
+  get panNow(): number {
+    return this.lastPan;
+  }
+
+  dispose(): void {
+    try {
+      for (const o of this.oscs) o.stop();
+      const ns = (this as unknown as { noiseSrc?: AudioBufferSourceNode }).noiseSrc;
+      ns?.stop();
+    } catch {
+      // already stopped
+    }
+    this.dist.disconnect();
+    this.pan.disconnect();
+  }
+}
+
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -76,6 +283,13 @@ export class GameAudio {
   // Engine
   private engine: EngineSynth | null = null;
   private engineCarId = '';
+  private mix: EngineMix = 'exterior';
+  private readonly others = new Map<string, OtherEngine>();
+  private otherVoices = 0;
+  private otherAudible = 0;
+  private otherLastGain = 0;
+  private otherLastPan = 0;
+  private updateMs = 0;
 
   // Noise-driven layers
   private noiseBuf!: AudioBuffer;
@@ -144,6 +358,8 @@ export class GameAudio {
     this.engine?.dispose();
     this.engine = null;
     this.engineCarId = '';
+    for (const o of this.others.values()) o.dispose();
+    this.others.clear();
     this.ctx = null;
     this.ambNodes = null;
     this.ambKind = null;
@@ -172,13 +388,13 @@ export class GameAudio {
 
     this.master = ctx.createGain();
     this.master.gain.value = this.targetMaster();
-    this.master.connect(ctx.destination);
+    const limiter = createLimiterChain(ctx);
+    this.master.connect(limiter.input);
 
-    // ---- Shared 2 s white-noise loop ----
+    // ---- Shared 2 s white-noise loop (pink-ish) ----
     const len = Math.floor(ctx.sampleRate * 2);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = buf.getChannelData(0);
-    // Pink-ish noise (Paul Kellet filter) sounds less harsh than white noise.
     let b0 = 0, b1 = 0, b2 = 0;
     for (let i = 0; i < len; i++) {
       const w = Math.random() * 2 - 1;
@@ -327,9 +543,16 @@ export class GameAudio {
       const cfg = getCarConfig(s.carId);
       this.engine = new EngineSynth(ctx, this.master, engineVoiceFor(cfg), this.noiseBuf);
       this.engineCarId = s.carId;
+      this.engine.setMix(this.mix, now);
     }
+    const tAudio0 = performance.now();
     {
       const cfg = getCarConfig(s.carId);
+      const wantMix: EngineMix = s.cameraMode === 2 ? 'cockpit' : 'exterior';
+      if (wantMix !== this.mix) {
+        this.mix = wantMix;
+        this.engine.setMix(wantMix, now);
+      }
       this.engine.update(now, step, {
         rpm: s.rpm,
         redline: s.redline,
@@ -338,10 +561,47 @@ export class GameAudio {
         shifting: s.shifting,
         limiter: s.limiter,
         speed: s.speed,
+        gear: s.gear,
+        tc: s.tc,
         active: this.active,
       });
       this.lastEngine = this.engine.level;
     }
+
+    // ---- Other cars (AI opponents + ghost): distance attenuation and panning ----
+    {
+      const list = s.others ?? [];
+      const seen = new Set<string>();
+      let audible = 0;
+      let lastGain = 0;
+      let lastPan = 0;
+      for (const o of list) {
+        seen.add(o.id);
+        let oe = this.others.get(o.id);
+        if (!oe || oe.voice.id !== o.carId) {
+          oe?.dispose();
+          oe = new OtherEngine(ctx, this.master, engineVoiceFor(getCarConfig(o.carId)), this.noiseBuf);
+          this.others.set(o.id, oe);
+        }
+        oe.update(now, step, o, s.listener, on);
+        if (oe.gainNow > 0.02) audible++;
+        if (o.id === 'ai1' || lastGain === 0) {
+          lastGain = oe.gainNow;
+          lastPan = oe.panNow;
+        }
+      }
+      for (const [id, oe] of this.others) {
+        if (!seen.has(id)) {
+          oe.dispose();
+          this.others.delete(id);
+        }
+      }
+      this.otherVoices = this.others.size;
+      this.otherAudible = audible;
+      this.otherLastGain = lastGain;
+      this.otherLastPan = lastPan;
+    }
+    this.updateMs = performance.now() - tAudio0;
 
     // ---- Tyre squeal ----
     const surfSq = s.surface === 'asphalt' ? 1 : s.surface === 'snow' ? 0.35 : 0.2;
@@ -513,6 +773,13 @@ export class GameAudio {
       cylinders: this.engine ? this.engine.voice.cylinders : 0,
       firingHz: this.engine ? +this.engine.firing.toFixed(1) : 0,
       pops: this.engine ? this.engine.pops : 0,
+      mix: this.mix,
+      otherVoices: this.otherVoices,
+      otherAudible: this.otherAudible,
+      otherLastGain: +this.otherLastGain.toFixed(4),
+      otherLastPan: +this.otherLastPan.toFixed(3),
+      updateMs: +this.updateMs.toFixed(4),
+      masterTarget: this.targetMaster(),
     };
   }
 }

@@ -1,7 +1,23 @@
 # Velocity feature checklist
 
 Status values: **Done**, **Partial**, **Not started**.
-Last updated: Phase 13 turn (realistic damage step-up: deforming panels, detachable parts, debris, shattered glass, damage report, AI visual damage).
+Last updated: GT3 engine audio turn (eight correct layouts, turbo/blow-off, gearbox whine, cockpit/exterior mix, master limiter, AI + ghost spatial engine audio, `npm run audio` probe and WAVs). See `docs/AUDIO.md`.
+
+## 14. GT3 engine audio round
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Eight voices with correct cylinders / layouts from `gt3-specs.md` | Done | `aurelia` V10, `kestrel` flat-six, `hikari` twin-turbo inline-six (was 4), `vanguard` cross-plane V8, `zephyr` V10 (was 4), `sovereign` twin-turbo cross-plane V8, `amg` cross-plane V8, `mclaren` flat-plane twin-turbo V8 |
+| Layout character and aggression | Done (measured) | Order tables, centroid and lope in `docs/AUDIO.md`; firing frequency within ±1.4 % of `rpm/60*cyl/2` at idle / mid / redline for all eight |
+| Turbo spool, whistle, blow-off; induction bark; rasp; crackle; limiter; TC cut; upshift cut + pop | Done (measured) | Blow-off only on the three turbo cars; limiter depth 0.59–0.67, TC depth 0.44–0.52; every car gets 1 upshift pop in the event check and 2 in the 1-2-3 WAVs |
+| Sequential gearbox whine rising with road speed | Done | Triangle + 2× sine at gear-mesh frequency, silent at rest, louder in cockpit |
+| Cockpit vs exterior chase mix; master limiter | Done | Cockpit −1.0 to −6.4 dB RMS vs exterior, lower centroid for NA cars, louder induction/gearbox; peaks < 0.91, 0 clipping samples |
+| AI + ghost engine audio, distance attenuation, panning | Done (synthetic check) | `OtherEngine` per AI car and ghost, gain 0.844 at 6 m vs 0.009 at 125 m, pan ±0.893; not listened to in a live race |
+| Volume / mute respected; CPU cost | Done | Master target 0 when muted, 0.5 at volume 0.5; update 0.091 ms avg / 0.200 ms p95 per frame with player + 5 AI cars |
+| Probe script, WAVs, docs | Done | `npm run audio`, `docs/audio/<car>/*.wav` (32 files, 8.0 MB), `docs/audio/report.json`, `docs/AUDIO.md` |
+| Typecheck / build / race harness | Done | `npm run typecheck` and `npm run build` pass; harness numbers identical (Sovereign 55.02/55.40, AMG 52.06/52.04, McLaren 51.87/51.81; Coast race winner R. VEGA, player P6, 0 DNF) |
+| Still weak / unchecked | — | No listening test; real redlines of Kestrel/Hikari/Sovereign not applied (physics untouched); WAVs are exterior only at 22.05 kHz; AI voices simplified; ghost rpm approximate |
+
 
 ## 13. Phase 8 deliverable (per-car engine voices, AI opponents, race modes)
 

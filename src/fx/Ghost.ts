@@ -18,6 +18,8 @@ export class GhostCar {
   private readonly q1 = new THREE.Quaternion();
   private maxTime = 0;
   private lastTime = -1;
+  private readonly prevPos = new THREE.Vector3();
+  private lastSpeed = 0;
 
   constructor(private readonly scene: THREE.Object3D) {}
 
@@ -35,6 +37,14 @@ export class GhostCar {
   }
   get currentTime(): number {
     return this.lastTime;
+  }
+  /** Current ghost position (for the engine audio of the ghost car). */
+  get position(): THREE.Vector3 {
+    return this.pos;
+  }
+  /** Approximate ghost road speed in m/s (from consecutive replay frames). */
+  get speed(): number {
+    return this.lastSpeed;
   }
 
   /** Set (or clear) the recording to replay. Rebuilds the model only when the car changes. */
@@ -96,6 +106,13 @@ export class GhostCar {
     if (this.q1.lengthSq() < 1e-6) this.q1.set(0, 0, 0, 1);
     this.q1.normalize();
     const steer = fr[o + 7] + (fr[n + 7] - fr[o + 7]) * a;
+    if (this.lastTime >= 0 && t > this.lastTime && t - this.lastTime < 0.5) {
+      const sp = this.pos.distanceTo(this.prevPos) / (t - this.lastTime);
+      this.lastSpeed += (sp - this.lastSpeed) * 0.3;
+    } else if (t < this.lastTime) {
+      this.lastSpeed = 0;
+    }
+    this.prevPos.copy(this.pos);
     this.model.placeGhost(this.pos, this.q1, steer);
     this.setVisible(true);
     return true;

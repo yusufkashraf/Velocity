@@ -7,6 +7,7 @@ import type { SurfaceDef } from '../engine/Surface';
 import { Car, type CarInput } from '../vehicles/Car';
 import { CarModel, type CarModelOptions } from '../vehicles/CarModel';
 import type { CarConfig, CarSetup } from '../vehicles/CarConfig';
+import { getCarConfig } from '../vehicles/cars';
 import { Track } from '../tracks/Track';
 import { EndlessRoad } from '../tracks/EndlessRoad';
 import { EndlessRun } from '../systems/EndlessRun';
@@ -25,7 +26,7 @@ import {
 } from '../systems/Weather';
 import { WeatherFx } from '../fx/WeatherFx';
 import { Effects, type WheelFx } from '../fx/Effects';
-import { GameAudio } from '../systems/Audio';
+import { GameAudio, type OtherCarFrame } from '../systems/Audio';
 import { panelForBodyLocal, VehicleCondition, type HitInfo, type HitResult, type PanelId } from '../systems/Damage';
 import { DebrisSystem, type DetachedPartSpec } from '../systems/Debris';
 import { GRAPHICS_DEFS, type ColourLook, type GraphicsDef, type MirrorQuality } from '../systems/Graphics';
@@ -1890,6 +1891,49 @@ export class DriveSession {
       }
       const theme = this.road ? this.road.id : this.track.def.theme;
       this.audio.setTheme(theme);
+      // Other cars: AI opponents + the ghost (ghost speed/rpm is approximate, it is visual only)
+      const others: OtherCarFrame[] = [];
+      if (this.race) {
+        for (const o of this.race.opponents) {
+          const p = o.car.body.translation();
+          others.push({
+            id: o.racer.id,
+            carId: o.cfg.id,
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            rpm: o.car.drivetrain.rpm,
+            redline: o.cfg.engine.redlineRpm,
+            throttle: o.car.drivetrain.throttle,
+            speed: o.car.speed,
+            gear: o.car.drivetrain.gear,
+            shifting: o.car.drivetrain.shiftTimer > 0,
+            limiter: o.car.drivetrain.limiter,
+            tc: o.car.tcActive,
+            active: true,
+          });
+        }
+      }
+      if (this.ghost.visible && this.ghost.recordingCarId) {
+        const gp = this.ghost.position;
+        const gcfg = getCarConfig(this.ghost.recordingCarId);
+        const gs = this.ghost.speed;
+        others.push({
+          id: 'ghost',
+          carId: this.ghost.recordingCarId,
+          x: gp.x,
+          y: gp.y,
+          z: gp.z,
+          rpm: Math.max(gcfg.engine.idleRpm, Math.min(gcfg.engine.redlineRpm, gcfg.engine.idleRpm + gs * 95)),
+          redline: gcfg.engine.redlineRpm,
+          throttle: 0.65,
+          speed: gs,
+          gear: 4,
+          shifting: false,
+          limiter: false,
+        });
+      }
+      const cam = this.chase.camera;
       this.audio.update(frameDt, {
         rpm: this.car.drivetrain.rpm,
         redline: this.cfg.engine.redlineRpm,
@@ -1902,6 +1946,16 @@ export class DriveSession {
         theme,
         carId: this.cfg.id,
         limiter: this.car.drivetrain.limiter,
+        tc: this.car.tcActive,
+        cameraMode: this.cameraMode,
+        listener: {
+          x: cam.position.x,
+          y: cam.position.y,
+          z: cam.position.z,
+          rightX: cam.matrixWorld.elements[0],
+          rightZ: cam.matrixWorld.elements[2],
+        },
+        others,
       });
     }
 

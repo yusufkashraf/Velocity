@@ -219,31 +219,37 @@ clear cone on the road ahead.
   body scrapes it. Rain adds splashes on the road.
 - **Audio** (`src/systems/Audio.ts`, `src/systems/EngineAudio.ts`): all synthesised in the browser,
   no audio files.
-  - Engine: one voice per car (`ENGINE_VOICES`), built from the engine layout. Seven oscillators
-    (firing order `rpm / 60 × cylinders / 2`, half-order lope, 2nd-order hard square, 3rd-order
-    scream, quarter-order sub, detuned buzz, 1.5-order rasp) go through an asymmetric waveshaper
-    and a low-pass with exhaust and intake resonance peaks. Pitch, brightness and level follow the
-    car's rpm, torque curve and redline.
+  - Engine: one voice per car (`ENGINE_VOICES`), built from the real GT3 engine layout
+    (`gt3-specs.md`). Seven oscillators (firing order `rpm / 60 × cylinders / 2`, half-order lope,
+    2nd-order hard square, 3rd-order scream, quarter-order sub, detuned buzz, 1.5-order rasp) go
+    through an asymmetric waveshaper and a low-pass with exhaust and intake resonance peaks, plus
+    an uneven-firing burble for cross-plane V8s and the flat-six. Pitch, brightness and level
+    follow the car's rpm, torque curve and redline.
 
-    | Car | Voice | What it does in the spectrum |
+    | Car | Real engine | Voice |
     | --- | --- | --- |
-    | Aurelia V10 | V10 scream | brightest; the 2nd, then 3rd harmonic takes over at high rpm, 97 % of the energy above 1 kHz at 95 % redline |
-    | Kestrel R | flat-six howl | strong firing order with a 1.5× / 3× howl, 3rd order on top |
-    | Hikari RS | turbocharged inline-four | softer bottom end, big induction hiss and turbo whistle that builds with throttle |
-    | Vanguard V8 | deep lopey V8 | heavy quarter-order sub and half-order lope at idle and mid rpm, lowest centroid, loudest crackle |
-    | Zephyr S | raspy inline-four | thin sub, 2nd order and detuned buzz dominant, buzzy top end |
-    | Sovereign GT | smooth GT V8 | clean V8 firing order, rounder filter, mellow crackle |
+    | Aurelia V10 | 5.2 NA V10 | sharpest V10 scream, 3× dominant at redline, biggest high-rpm rasp |
+    | Kestrel R | 4.2 NA flat-six | boxer half-order burble under a 1.5× / 3× howl |
+    | Hikari RS | 3.0 twin-turbo inline-six | smooth 1×/3× tone, induction bark, turbo spool, whistle, blow-off |
+    | Vanguard V8 | 5.4 NA cross-plane V8 | deepest lope and sub, lowest centroid, loudest crackle |
+    | Zephyr S | 5.2 NA V10 | hard V10 scream with a strong induction note |
+    | Sovereign GT | 4.0 twin-turbo cross-plane V8 | V8 lope under a boosted mid-range, turbo spool + blow-off |
+    | Mercedes-AMG GT3 | 6.2 NA cross-plane V8 | big urgent rumble, strong lope and sub, deep crackle |
+    | McLaren 720S GT3 | 4.0 twin-turbo flat-plane V8 | flat-plane 1×/2×/3× scream with turbo spool and blow-off |
 
-  - Extras: induction hiss on every car, turbo whistle and boost rush on the Hikari RS, overrun
-    crackle and backfire pops on lift-off (Vanguard loudest, Sovereign mellow), high-rpm exhaust
-    rasp. Measured per-car spectra (dominant frequency and harmonics at 14 / 55 / 95 % redline) are
-    in `docs/CHECKLIST.md`.
+  - Extras: induction hiss and bark, turbo spool / whistle / blow-off on the three turbo cars,
+    high-rpm rasp, overrun crackle and backfire, limiter bounce, TC ignition-cut stutter, gearshift
+    cut with an overrun pop on every upshift, sequential gearbox whine rising with road speed.
+  - Two mixes: cockpit (muffled engine, louder induction and gearbox) and exterior / chase (full
+    exhaust, more crackle). Master bus limiter; volume slider (0–100 %) and Mute are respected.
+  - AI opponents and the ghost have engine audio with distance attenuation and left/right panning.
+  - Probe, WAV files and the measurement table: `docs/AUDIO.md` (`npm run audio`).
   - Tyre squeal from wheel slip (strongest on asphalt), wind noise from speed.
   - Impacts (thump + noise burst from a sudden speed loss), a mechanical clunk on every gear change.
   - Ambient bed per environment: coast surf swell, forest breeze with bird chirps, city hum with
     traffic wash, alpine / desert wind.
-  - Volume slider (0–100 %) and Mute in the garage; opening the garage mutes everything. Browsers
-    need a user gesture first: press any key or click once and the sound starts.
+  - Opening the garage mutes everything. Browsers need a user gesture first: press any key or click
+    once and the sound starts.
 
 ## Race modes (AI opponents)
 
