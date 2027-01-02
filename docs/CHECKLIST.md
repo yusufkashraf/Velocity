@@ -1,7 +1,86 @@
 # Velocity feature checklist
 
 Status values: **Done**, **Partial**, **Not started**.
-Last updated: GT3 physics overhaul (real per-car engines, BoP weights, drivetrains, aero, grip, ESC fix, smoke threshold, road noise, cockpit FOV). See `docs/PHYSICS.md`.
+Last updated: Urban circuit and endless-mode scenery rebuilt to the coast standard (city blocks and street furniture, endless scenery and ambient life, endless mirrors, endless night sky/fog). See section 16.
+
+## 16. Urban and endless-mode scenery to the coast standard
+
+Scope: scenery only. Physics, engine audio, car bodies, cockpit interiors, HUD layout and race
+logic are untouched; the racing surface, kerbs, barriers, run-off and collider surfaces are
+exactly as before. Guarded by the Coast harness below.
+
+### Urban circuit (`src/fx/UrbanScenery.ts`, `Track.ts`, `AmbientLife.ts`)
+
+| Item | Status | Where / result |
+| --- | --- | --- |
+| Real city blocks | Done | Four facade styles with window-grid textures, floor bands, ledges, cornices, roof plant, water tanks, antennas, a few taller towers; distant skyline ring. Buildings stand on the `bo+11.2 m` line, outside the barrier and pavement |
+| Shops at street level | Done | 4.2 m ground floor with glazed shopfront texture and lit interiors (emissive), four awning colours, readable signs: CAFE, NOODLES, PHARMACY, BOOKS, MARKET, GARAGE, RAMEN, HOTEL |
+| Street furniture | Done | Sidewalk slab and kerb (`bo+1.0..+6.6 m`), lamp posts with bulbs and light pools, pedestrian railings, traffic lights, stop lines and lane paint, gutters, manholes and drain covers, crosswalks, bus stops, planters, street trees on the pavement |
+| Roadworks and landmarks | Done | Coned roadworks with boards and spoil heaps placed on the pavement/bay side, three billboards (NORTHWIND ENERGY, VECTRA OIL, etc.), pedestrian overpass, grandstand side left as it was |
+| Parked civilian cars | Done | Civilian cars (hatch, saloon, van, truck, bus) in kerb bays at `lat = ±(barrierOffset + 8.15 m)`; bays painted `bo+6.8..+9.6 m`; crosswalk and roadworks fractions skipped. Not on the road, pavement or inside a barrier |
+| Ambient life | Done | 24 pedestrians walking the pavements (`barrierOffset + 2.0..5.4 m`, 0.16 m above the pavement, away from the racing line), street lamps and windows on at dusk, birds |
+| Racing surface untouched | Done | Only scenery outside the barrier changed. Urban moved into `DETAILED_THEMES` (uses the Coast road builder, terrain splat and gantry); urban-specific verge/gravel/terrain colours (`URBAN_SPLAT_GLSL`) darkened to read as city ground |
+| Night | Done | Windows, shopfronts, signs, lamps and light pools lit by the shared night factor; night sky uses the palette night colours (see endless night fix) |
+| Frame cost (Urban, `profileScene`, clear 11:00, chase, 1 car, software renderer) | Measured | Low 152 calls / 283,647 tris / 7.5 ms; Medium 178 / 529,426 / 7.3 ms; High 181 / 529,432 / 5.5 ms; Ultra 181 / 529,432 / 6.8 ms. Textures 40–42, geometries 150–166. Old Urban at High: 80 calls / 68,762 tris / 12 textures / 106 geometries. ms is CPU submit in SwiftShader (noisy, not a real-GPU claim) |
+
+### Endless modes (`src/tracks/EndlessRoad.ts`, `DriveSession.ts`)
+
+| Item | Status | Where / result |
+| --- | --- | --- |
+| Highway scenery | Done | Sound barrier on the right with posts, overhead gantries every third chunk with green signs, lighting columns, a parallel far-lane carriageway with distant traffic on the left, service areas with canopy, pumps and sign every seventh chunk, horizon hills; all placed relative to chunk boundaries so repeats share seams |
+| Mountain scenery | Done | Rock faces and cliff slabs on the uphill side, snow peaks and valley peaks, guard rails, snow marker posts, marshal posts every third chunk, tunnel galleries, valley drops |
+| Scenic scenery | Done | Rural lane with hedges, shore rocks, trees, villages with lit windows and a church tower every fifth chunk, coastal water on the coast side, rolling fields |
+| Ambient life (all three) | Done | Per-chunk `ChunkAmbient`: 6 birds per chunk in all modes (flocking loop), 4 low-poly distant cars per chunk on the parallel/far lane (never on the racing lane), 2 boats per chunk on Scenic coastal chunks (tests the terrain is below water). Funelled through `chunk.instanced`, so `unloadChunk` removes and disposes them. `EndlessRoad.animate(dt, time, carPos)` called from `DriveSession.render`; `setAmbient` follows the ambient setting and the graphics preset |
+| Rear-view mirrors | Done | Centre mirror now runs for endless runs (`cockpit && (circuitLive || road)`): real road-behind image and the car behind in cockpit, verified in `endless_highway_cockpit.png`. Chase camera has no mirror plane on screen (HUD is text/gauge only), so there is nothing to fill there |
+| Night sky / fog | Done | Root cause: the physical Rayleigh sky clamped the sun above the horizon and stayed bright at night. Sky shader now takes `nightK` and mixes to the palette night gradient; endless night fog tightened to near 80 / far 520. Circuit night look unchanged (gated to `road`). `night_*.png` show dark sky and stars on all three modes and Urban |
+| Streaming | Measured | 60 s simulated at 2.5 m/frame (4.5 km) per mode: chunks constant 10 / 10 / 9; built/unloaded 53/43, 83/73, 59/50; textures flat end to end (33→33, 28→28, 15→15); live ambient max per chunk: 6 birds, 4 traffic, 2 boats (Scenic) and boats were seen on a coastal chunk and unloaded with it. Chunk build median/p95/max: see table below |
+| Endless frame cost | Measured | Ambient on vs off, highway, 8 chunks, `renderer.render` chase: Low 260 vs 244 calls, 76,324 vs 75,460 tris, 6.61 vs 4.33 ms; Medium 274 vs 258, 97,546 vs 96,682, 3.88 vs 2.87 ms; High 261 vs 245, 77,114 vs 76,250, 4.77 vs 2.43 ms; Ultra 263 vs 247, 77,210 vs 76,346, 4.90 vs 2.16 ms. Ambient itself is +16 draw calls and +864 triangles for 8 chunks. Old Highway baseline: 209–232 calls / 41 k tris / 154 geometries / 11 textures; now 244–247 calls / 76–77 k tris / 168–176 geometries / 31–33 textures |
+| Not touched | Done | Physics, colliders, racing surface and race logic unchanged; sound barrier kept on one side only so the far-lane traffic stays visible |
+
+### Chunk streaming and frame cost (new build, 4.5 km probe)
+
+| Mode | Live chunks | Built / unloaded | Chunk build median / p95 / max | Step time avg | Ambient per chunk | Geometries / textures |
+| --- | --- | --- | --- | --- | --- | --- |
+| Highway | 10 | 53 / 43 | 5.8 / 17.5 / 23.2 ms | 0.17 ms | 6 birds, 4 traffic | 172→100 / 33→33 |
+| Mountain | 10 | 83 / 73 | 1.8 / 8.3 / 16.2 ms | 0.13 ms | 6 birds, 4 traffic | 136→102 / 28→28 |
+| Scenic | 9 | 59 / 50 | 3.3 / 10.2 / 20.4 ms | 0.13 ms | 6 birds, 4 traffic, 2 boats on coast | 17→17 / 15→15 |
+
+The geometry "before" counts are the constructor prefill (more chunks built ahead); the live
+count is constant. Textures stay flat, so memory does not grow with distance. No new collision
+geometry was added on the racing surface. The old baseline was median 1.0–1.1 ms and max
+10–11 ms; the new extras make builds heavier, and the numbers vary between runs on the shared
+software-rendered VM (an earlier run of the same probe gave a 9.0 ms worst step for Highway).
+The outliers above 16.7 ms can hitch one frame at a chunk boundary.
+
+### Harness numbers (same as the GT3 physics round)
+
+| Check | Result |
+| --- | --- |
+| Solo Coast expert, seed 777, 2 laps (AI driver) | 50.458–50.708 s best per car, all 0 resets, 0 off-track; identical to `docs/PHYSICS.md` |
+| Coast 2-lap race, player Sovereign GT | winner R. VEGA, player P5, 0 DNF, spread 4.325 s, 121.2 s simulated |
+| `npm run typecheck` / `npm run build` | pass |
+| Shots | `docs/shots/urban_*.png`, `endless_<mode>_chase/cockpit/hood.png`, `night_<mode>.png`, `night_urban.png` re-read |
+
+### Still weak / needs eyes
+
+- City blocks are low-poly boxes with textured windows; up close from the cockpit the near
+  facades on the left of the start straight read as dark slabs.
+- Distant endless traffic is two stacked boxes per car (24 triangles). It reads as traffic at
+  distance and in the far lane, but at the right edge of the Highway chase shot it looks blocky.
+- Mountain cliff faces are large flat-shaded slabs; the rock face on the right of the Mountain
+  chase shot is pale and flat up close.
+- Urban frame cost is the big one: roughly +100 draw calls and +460 k triangles over the old
+  Urban at High (7× the triangles). It is a city, and the low preset is 283 k tris, but it is
+  not free.
+- Per-preset on/off ambient cost was measured on Highway only; Mountain and Scenic were checked
+  for streaming/lifecycle, not for an ambient-on/off ms delta.
+- Chunk build time got heavier (median 1.8–5.8 ms, outliers 16–23 ms on the software VM, vs old
+  median ~1 ms / max 10–11 ms). Worth a check on a real GPU for hitching at chunk boundaries,
+  especially Highway every 7th chunk (service area) and every 3rd (gantry).
+- Endless fall test: all three modes rescued the car and reported OFF THE ROAD · BACK ON TRACK.
+  The 20 s scripted drive test had 0 steps below the road, 0 missing chunks ahead and 0 crashes,
+  but the safety net fired 1–3 times and its `ok` flag requires `fallRescues === 0`, so the flag
+  read false. That is the scripted driver leaving the road in hairpins, not a new collider.
 
 ## 15. GT3 physics and handling overhaul
 

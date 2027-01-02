@@ -77,4 +77,11 @@ the same name).
 - The speed and tyre HUD is DOM; in headless Chromium its text is not painted in the captured
   canvas screenshots (the panels appear as empty dark cards). The 3D scene is unaffected.
 - Endless modes do not spawn AmbientLife traffic or parked civilians (that has always been off
-  by design in `DriveSession`); their shots show the endless road and its own roadside scenery.
+  by design in `DriveSession`); their roadside life now comes from `EndlessRoad`'s own per-chunk
+  ambient (birds, distant traffic on a parallel lane, boats on Scenic coast), which follows the
+  ambient setting and graphics preset. `endless_<mode>_chase/cockpit/hood.png` show it, and the
+  cockpit shots show the live centre mirror.
+- Night shots added for this pass: `night_coast.png`, `night_urban.png`, `night_highway.png`,
+  `night_mountain.png`, `night_scenic.png` (22:30 clear, hood camera).
+- Urban shots were re-rendered in full: `urban_chase`, `urban_close`, `urban_cockpit`,
+  `urban_hood`, `urban_orbit`, `urban_civilians` and `urban_civ_*` (parked cars in kerb bays).

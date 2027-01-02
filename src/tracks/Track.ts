@@ -30,6 +30,7 @@ import {
   makeRockGeometry,
   type SeaHeightField,
 } from '../fx/CoastScenery';
+import { UrbanScenery } from '../fx/UrbanScenery';
 import {
   makeAlpineSpruceGeometries,
   makeBushGeometry,
@@ -67,7 +68,7 @@ interface RibbonArrays {
 }
 
 /** Themes that use the detailed (coast-grade) surface, terrain splat and modelled trackside kit. */
-const DETAILED_THEMES = new Set(['coast', 'alpine', 'forest', 'desert']);
+const DETAILED_THEMES = new Set(['coast', 'alpine', 'forest', 'desert', 'urban']);
 
 const hexCss = (n: number): string => '#' + n.toString(16).padStart(6, '0');
 
@@ -183,6 +184,7 @@ export class Track {
   };
   /** Pacific Coast living sea + distant terrain (coast only) */
   private sea: Sea | null = null;
+  private urban: UrbanScenery | null = null;
   private coastSunDir = new THREE.Vector3(0.42, 0.72, 0.4);
   private coastSunColor = new THREE.Color(0xfff3dd);
   private coastSky = new THREE.Color(0x1d5fc4);
@@ -779,14 +781,19 @@ export class Track {
     const lineTex = makeWornLineTexture();
     const lineMat = new THREE.MeshStandardMaterial({ map: lineTex, color: pal.lineColor, roughness: 0.62, side: THREE.DoubleSide });
     const gravelTex = makeGravelTexture();
-    const gravelTint = theme === 'coast' ? 0xc4beb2 : theme === 'desert' ? 0xc9a878 : theme === 'alpine' ? 0xc2c4c2 : 0x8f8172;
+    const gravelTint = theme === 'coast' ? 0xc4beb2 : theme === 'desert' ? 0xc9a878 : theme === 'alpine' ? 0xc2c4c2 : theme === 'urban' ? 0x8a8d92 : 0x8f8172;
     const gravelMat = new THREE.MeshStandardMaterial({ map: gravelTex, color: gravelTint, roughness: 1.0, side: THREE.DoubleSide });
     // Verge ground by theme: grass (coast), snow (alpine), leaf litter (forest), sand (desert)
     let vergeMap: THREE.Texture;
     let vergeTint: number;
     let vergeUV = 2.0;
     let vergeTone: (s: CenterSample, d: number, corner: 0 | 1) => number;
-    if (theme === 'alpine') {
+    if (theme === 'urban') {
+      vergeMap = makeConcretePanelTexture(41);
+      vergeTint = 0x878a90;
+      vergeUV = 1.8;
+      vergeTone = (s, d, c) => 0.74 + 0.2 * h01(Math.floor(d * 0.2) + c * 3.9, s.x * 0.05 + s.z * 0.04) + 0.06 * Math.sin(d * 0.15 + c * 1.3);
+    } else if (theme === 'alpine') {
       vergeMap = makeSnowTexture(47);
       vergeTint = 0xd6dde5;
       vergeTone = (s, d, c) => 0.84 + 0.12 * h01(Math.floor(d * 0.22) + c * 3.1, s.x * 0.05);
@@ -858,7 +865,7 @@ export class Track {
     // ---- Run-off: gravel strip + themed verge (collider surface unchanged) ----
     const runParts: RibbonArrays[] = [];
     const vergeParts: RibbonArrays[] = [];
-    const gravelW = theme === 'coast' ? 2.1 : theme === 'alpine' ? 0.9 : 1.4;
+    const gravelW = theme === 'coast' ? 2.1 : theme === 'alpine' ? 0.9 : theme === 'urban' ? 0.4 : 1.4;
     for (const side of [-1, 1]) {
       const innerA = this.halfWidth + this.kerbWidth;
       const innerB = innerA + gravelW;
@@ -991,6 +998,12 @@ export class Track {
       uniforms.uDry = { value: dryTex };
       decl = 'uniform float uSplat; uniform sampler2D uGrass; uniform sampler2D uDirt; uniform sampler2D uRock; uniform sampler2D uSand; uniform sampler2D uDry;';
       glsl = DESERT_SPLAT_GLSL;
+    } else if (theme === 'urban') {
+      const paveTex = makeConcretePanelTexture(71);
+      this.disposables.push(paveTex);
+      uniforms.uPave = { value: paveTex };
+      decl = 'uniform float uSplat; uniform sampler2D uPave; uniform sampler2D uGrass; uniform sampler2D uDirt; uniform sampler2D uRock;';
+      glsl = URBAN_SPLAT_GLSL;
     } else {
       const sandTex = makeSandTexture(63);
       const gravelTex = makeGravelTexture(74);
@@ -2214,160 +2227,19 @@ export class Track {
   }
 
   private sceneryUrban(rng: () => number): void {
-    const N = this.sampleCount;
-    // ---- Buildings with lit windows ----
-    const windowTex = makeTexture(64, 128, (ctx, w, h) => {
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(0, 0, w, h);
-      const cols = 4;
-      const rows = 10;
-      const r = mulberry32(99);
-      for (let j = 0; j < rows; j++) {
-        for (let i = 0; i < cols; i++) {
-          const lit = r() < 0.55;
-          if (lit) {
-            const warm = r();
-            ctx.fillStyle = warm < 0.7 ? `rgba(255,214,140,${0.65 + r() * 0.35})` : `rgba(150,210,255,${0.6 + r() * 0.4})`;
-          } else {
-            ctx.fillStyle = 'rgba(20,26,40,0.9)';
-          }
-          ctx.fillRect(i * (w / cols) + 2, j * (h / rows) + 3, w / cols - 4, h / rows - 6);
-        }
-      }
+    void rng;
+    this.addGroundSkirt(0x23262d);
+    const urban = new UrbanScenery({
+      samples: this.samples,
+      sampleCount: this.sampleCount,
+      spacing: this.spacing,
+      halfWidth: this.halfWidth,
+      barrierOffset: this.barrierOffset,
+      length: this.length,
     });
-    const bldgGeo = new THREE.BoxGeometry(1, 1, 1);
-    bldgGeo.translate(0, 0.5, 0);
-    const bldgMat = new THREE.MeshStandardMaterial({
-      color: 0x1d2230,
-      roughness: 0.85,
-      map: windowTex,
-      emissiveMap: windowTex,
-      emissive: 0xffffff,
-      emissiveIntensity: 1.1,
-    });
-    this.disposables.push(windowTex, bldgGeo, bldgMat);
-    this.bldgMatRef = bldgMat;
-
-    const bldgs: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number; color?: THREE.Color }> = [];
-    const tints = [new THREE.Color(0x8a93a8), new THREE.Color(0x707a90), new THREE.Color(0xa8a4b0), new THREE.Color(0x60809a)];
-    let guard = 0;
-    while (bldgs.length < 90 && guard < 2000) {
-      guard++;
-      const idx = Math.floor(rng() * N);
-      const s = this.samples[idx];
-      const side = rng() < 0.5 ? 1 : -1;
-      const w = 11 + rng() * 13;
-      const d = 11 + rng() * 13;
-      const lat = side * (this.barrierOffset + 5.5 + w * 0.5 + rng() * 9);
-      const x = s.x + s.rx * lat;
-      const z = s.z + s.rz * lat;
-      // Clearance from every part of the circuit (rectangle approximated by radius)
-      const need = this.barrierOffset + Math.max(w, d) * 0.72 + 1.5;
-      let ok = true;
-      for (let j = 0; j < N; j += 2) {
-        const o = this.samples[j];
-        const ddx = o.x - x;
-        const ddz = o.z - z;
-        if (ddx * ddx + ddz * ddz < need * need) {
-          ok = false;
-          break;
-        }
-      }
-      if (!ok) continue;
-      orangeCheck: {
-        for (const b of bldgs) {
-          if (Math.hypot(b.x - x, b.z - z) < 16) {
-            ok = false;
-            break orangeCheck;
-          }
-        }
-      }
-      if (!ok) continue;
-      const h = 16 + rng() * 46 + (rng() < 0.15 ? 30 : 0);
-      const yaw = Math.atan2(-s.rz, s.rx);
-      bldgs.push({ x, y: -0.2, z, yaw, sx: w, sy: h, sz: d, color: tints[Math.floor(rng() * tints.length)] });
-    }
-    this.addInstanced(bldgGeo, bldgMat, bldgs, false);
-
-    // ---- Street lights ----
-    const poleGeo = new THREE.CylinderGeometry(0.07, 0.1, 7.5, 5);
-    poleGeo.translate(0, 3.75, 0);
-    const armGeo = new THREE.BoxGeometry(1.9, 0.09, 0.09);
-    armGeo.translate(0.95, 7.45, 0);
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x3a3f48, roughness: 0.6, metalness: 0.5 });
-    const bulbGeo = new THREE.BoxGeometry(0.7, 0.12, 0.28);
-    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
-    this.disposables.push(poleGeo, armGeo, poleMat, bulbGeo, bulbMat);
-    const poles: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
-    const bulbs: typeof poles = [];
-    const lightStep = Math.max(4, Math.round(12 / Math.max(0.5, this.spacing)));
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < N; i += lightStep) {
-        const s = this.samples[i];
-        // Coastal highway on the land side (negative): lamps stand on the verge between
-        // the highway and the parking strip instead of in the carriageway.
-        const lampOff = side < 0 && this.def.theme === 'coast' ? 9.4 : 1.1;
-        const lat = side * (this.barrierOffset + lampOff);
-        const x = s.x + s.rx * lat;
-        const z = s.z + s.rz * lat;
-        const y = side < 0 && this.def.theme === 'coast' ? s.y - 0.35 : s.y + lat * s.bank - 0.05;
-        const yaw = Math.atan2(-s.rz, s.rx) + (side > 0 ? 0 : Math.PI);
-        poles.push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
-        const bx = x - s.rx * side * 1.6;
-        const bz = z - s.rz * side * 1.6;
-        bulbs.push({ x: bx, y: y + 7.38, z: bz, yaw, sx: 1, sy: 1, sz: 1 });
-      }
-    }
-    this.addInstanced(poleGeo, poleMat, poles, false);
-    this.addInstanced(armGeo, poleMat, poles, false);
-    this.addInstanced(bulbGeo, bulbMat, bulbs, false);
-
-    // Warm glow pools under the lamps (cheap fake lighting: flat additive quads)
-    const poolGeo = new THREE.CircleGeometry(4.2, 12);
-    poolGeo.rotateX(-Math.PI / 2);
-    const poolMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0.13, depthWrite: false, blending: THREE.AdditiveBlending });
-    this.disposables.push(poolGeo, poolMat);
-    this.lampBulb = bulbMat;
-    this.lampPool = poolMat;
-    this.addInstanced(
-      poolGeo,
-      poolMat,
-      poles.map((p, i) => ({ ...bulbs[i], y: p.y + 0.06 })),
-    );
-
-    // ---- Neon signs on some corners ----
-    const signDefs: Array<{ text: string; color: string; frac: number; side: number }> = [
-      { text: 'NIGHT GP', color: '#d8ff3c', frac: 0.02, side: 1 },
-      { text: 'VELOCITY', color: '#ff4fa3', frac: 0.24, side: -1 },
-      { text: 'DOWNTOWN', color: '#4fd8ff', frac: 0.48, side: 1 },
-      { text: 'TURBO', color: '#ffb020', frac: 0.72, side: -1 },
-      { text: 'RUSH', color: '#b06bff', frac: 0.9, side: 1 },
-    ];
-    for (const sd of signDefs) {
-      const tex = makeTexture(512, 128, (ctx, w, h) => {
-        ctx.fillStyle = '#07090d';
-        ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = sd.color;
-        ctx.lineWidth = 6;
-        ctx.strokeRect(6, 6, w - 12, h - 12);
-        ctx.font = 'bold 78px Arial, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = sd.color;
-        ctx.fillText(sd.text, w / 2, h / 2 + 4);
-      });
-      const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
-      this.neonMats.push(mat);
-      const geo = new THREE.PlaneGeometry(7.5, 1.9);
-      this.disposables.push(tex, mat, geo);
-      const idx = Math.floor(sd.frac * N);
-      const s = this.samples[idx];
-      const lat = sd.side * (this.barrierOffset + 1.9);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(s.x + s.rx * lat, s.y + 6.4, s.z + s.rz * lat);
-      mesh.rotation.y = Math.atan2(-s.tx, -s.tz) + (sd.side > 0 ? Math.PI / 2 : -Math.PI / 2);
-      this.group.add(mesh);
-    }
+    this.urban = urban;
+    this.group.add(urban.group);
+    if (this.nightLevel >= 0) urban.setNight(this.nightLevel);
   }
 
   // =============================================================================================
@@ -2646,6 +2518,7 @@ export class Track {
     }
     if (this.bldgMatRef) this.bldgMatRef.emissiveIntensity = 0.12 + 1.05 * k;
     for (const m of this.neonMats) m.color.setScalar(0.3 + 0.7 * k);
+    this.urban?.setNight(k);
   }
   private readonly _lampOn = new THREE.Color(0xfff0c4);
 
@@ -2694,6 +2567,8 @@ export class Track {
 
   dispose(scene: THREE.Scene): void {
     scene.remove(this.group);
+    this.urban?.dispose();
+    this.urban = null;
     this.trackside?.dispose();
     this.trackside = null;
     for (const d of this.disposables) d.dispose();
@@ -2874,4 +2749,25 @@ const SWAY_PROJECT = /* glsl */ `
   wPos.z += swayOff.y * swayH;
   vec4 mvPosition = viewMatrix * wPos;
   gl_Position = projectionMatrix * mvPosition;
+`;
+
+const URBAN_SPLAT_GLSL = /* glsl */ `
+  if (uSplat > 0.001) {
+    vec3 base = diffuseColor.rgb;
+    vec2 p = vWPos.xz;
+    float n1 = vFbm(p * 0.09 + 2.1);
+    float micro = vFbm(p * 2.6 + 5.3);
+    vec3 pave = texture2D(uPave, p * 0.09).rgb * vec3(0.40, 0.41, 0.44);
+    pave *= 0.70 + 0.42 * micro;
+    // road / lot asphalt variation
+    vec3 tarmac = vec3(0.11, 0.12, 0.14) * (0.8 + 0.45 * micro);
+    // expansion joints and dark patches
+    vec2 grid = abs(fract(p / 7.5) - 0.5);
+    float joint = 1.0 - smoothstep(0.0, 0.012, min(grid.x, grid.y));
+    float patchW = smoothstep(0.52, 0.72, vFbm(p * 0.045 + 8.4));
+    base = mix(pave, tarmac, clamp(patchW * 0.8 + (n1 - 0.5) * 0.35, 0.0, 1.0));
+    base *= 1.0 - 0.35 * joint * (1.0 - patchW * 0.5);
+    base = mix(vec3(0.10, 0.11, 0.13), base, 0.82 + 0.25 * n1);
+    diffuseColor.rgb = mix(diffuseColor.rgb, base, uSplat);
+  }
 `;

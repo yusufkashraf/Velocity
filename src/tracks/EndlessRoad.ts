@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makeAsphaltTexture } from '../fx/Textures';
 import RAPIER from '@dimforge/rapier3d';
 import { SURFACES, type SurfaceDef } from '../engine/Surface';
@@ -29,6 +30,14 @@ interface InstanceItem {
   color?: THREE.Color;
 }
 
+interface ChunkAmbient {
+  i0: number;
+  C: number;
+  birds?: { mesh: THREE.InstancedMesh; cx: number; cy: number; cz: number; n: number; seed: number; radius: number };
+  traffic?: { mesh: THREE.InstancedMesh; items: Array<{ u: number; speed: number; dir: number; lat: number }> };
+  boats?: { mesh: THREE.InstancedMesh; items: Array<{ x: number; z: number; yaw: number; phase: number; speed: number; tx: number; tz: number }> };
+}
+
 interface Chunk {
   k: number;
   group: THREE.Group;
@@ -37,6 +46,7 @@ interface Chunk {
   geometries: THREE.BufferGeometry[];
   instanced: THREE.InstancedMesh[];
   meshes: THREE.Mesh[];
+  ambient?: ChunkAmbient;
 }
 
 function mulberry32(seed: number): () => number {
@@ -175,6 +185,22 @@ export class EndlessRoad {
   private stripMat!: THREE.MeshBasicMaterial;
 
   private waterMesh: THREE.Mesh | null = null;
+
+  // Endless mode scenery upgrades + per-chunk ambient life
+  private unitBoxGeo!: THREE.BufferGeometry;
+  private birdGeo!: THREE.BufferGeometry;
+  private boatGeo!: THREE.BufferGeometry;
+  private trafficGeo!: THREE.BufferGeometry;
+  private soundMat!: THREE.MeshStandardMaterial;
+  private serviceMat!: THREE.MeshStandardMaterial;
+  private houseWallMat!: THREE.MeshStandardMaterial;
+  private houseRoofMat!: THREE.MeshStandardMaterial;
+  private birdMat!: THREE.MeshBasicMaterial;
+  private boatMat!: THREE.MeshStandardMaterial;
+  private trafficMat!: THREE.MeshStandardMaterial;
+  private marshalMat!: THREE.MeshStandardMaterial;
+  private serviceSignMat!: THREE.MeshBasicMaterial;
+  private ambientOn = true;
   private readonly wetMats: Array<{ mat: THREE.MeshStandardMaterial; rough: number; color: THREE.Color }> = [];
   private wetness = -1;
   private nightLevel = -1;
@@ -400,6 +426,94 @@ export class EndlessRoad {
       this.signGeo,
       this.signPostGeo,
       this.stripGeo,
+    );
+
+    // ---- Endless scenery upgrade prototypes ----
+    const houseTex = makeTexture(128, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, w, h);
+      for (let j = 0; j < 2; j++) {
+        for (let i = 0; i < 2; i++) {
+          ctx.fillStyle = (i + j) % 2 === 0 ? '#ffd894' : '#ffefc8';
+          ctx.fillRect(14 + i * 62, 18 + j * 56, 34, 30);
+        }
+      }
+    });
+    const serviceTex = makeTexture(512, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#0f5a36';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#f2f5f2';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(8, 8, w - 16, h - 16);
+      ctx.fillStyle = '#f2f5f2';
+      ctx.font = 'bold 66px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('SERVICES', w / 2, h / 2 - 16);
+      ctx.font = 'bold 34px Arial, sans-serif';
+      ctx.fillText('FUEL · FOOD · REST', w / 2, h / 2 + 36);
+    });
+    this.serviceSignMat = new THREE.MeshBasicMaterial({ map: serviceTex, side: THREE.DoubleSide, fog: true });
+    this.soundMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.85, metalness: 0.1, side: THREE.DoubleSide });
+    this.serviceMat = new THREE.MeshStandardMaterial({ color: 0xb0b2b4, roughness: 0.92 });
+    this.houseWallMat = new THREE.MeshStandardMaterial({
+      map: houseTex,
+      color: 0xd8d2c4,
+      roughness: 0.9,
+      emissiveMap: houseTex,
+      emissive: 0xffd9a0,
+      emissiveIntensity: 0.12,
+    });
+    this.houseRoofMat = new THREE.MeshStandardMaterial({ color: 0x8a3a2c, roughness: 0.9 });
+    this.birdMat = new THREE.MeshBasicMaterial({ color: 0x262b30, side: THREE.DoubleSide, fog: true });
+    this.boatMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
+    this.trafficMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.2 });
+    this.marshalMat = new THREE.MeshStandardMaterial({ color: 0xe0ddd4, roughness: 0.85 });
+    this.unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+    {
+      const bg = new THREE.BufferGeometry();
+      bg.setAttribute('position', new THREE.Float32BufferAttribute([
+        -0.55, 0.12, 0, 0, 0, 0.22, 0.55, 0.12, 0,
+        -0.55, 0.12, 0, 0, 0, -0.22, 0.55, 0.12, 0,
+      ], 3));
+      bg.computeVertexNormals();
+      this.birdGeo = bg;
+      // small sailing boat: hull + sail (merged, vertex colours)
+      const hull = new THREE.BoxGeometry(1.8, 0.7, 5.2);
+      hull.translate(0, 0.35, 0);
+      const sail = new THREE.BufferGeometry();
+      sail.setAttribute('position', new THREE.Float32BufferAttribute([0, 0.8, -1.8, 0, 6.6, 0.2, 0, 0.8, 1.9], 3));
+      sail.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 0.5, 1, 1, 0], 2));
+      sail.computeVertexNormals();
+      const hullCol = new Float32Array(hull.getAttribute('position').count * 3);
+      for (let i = 0; i < hullCol.length; i += 3) { hullCol[i] = 0.92; hullCol[i + 1] = 0.91; hullCol[i + 2] = 0.88; }
+      hull.setAttribute('color', new THREE.BufferAttribute(hullCol, 3));
+      const sailCol = new Float32Array(9);
+      for (let i = 0; i < 9; i += 3) { sailCol[i] = 0.97; sailCol[i + 1] = 0.96; sailCol[i + 2] = 0.93; }
+      sail.setAttribute('color', new THREE.BufferAttribute(sailCol, 3));
+      const hullNI = hull.toNonIndexed();
+      this.boatGeo = mergeGeometries([hullNI, sail], false) ?? hullNI;
+      hullNI.dispose();
+      hull.dispose();
+      sail.dispose();
+      // Low-poly distant car (body + cabin, about 24 triangles): reads as a car at far-lane distance
+      // without paying for a full civilian body mesh on every chunk
+      const tb = new THREE.BoxGeometry(1.75, 0.62, 4.1);
+      tb.translate(0, 0.52, 0);
+      const tc = new THREE.BoxGeometry(1.5, 0.52, 2.0);
+      tc.translate(0, 1.08, -0.1);
+      const tbn = tb.toNonIndexed();
+      const tcn = tc.toNonIndexed();
+      this.trafficGeo = mergeGeometries([tbn, tcn], false) ?? tbn;
+      tb.dispose();
+      tc.dispose();
+      tbn.dispose();
+      tcn.dispose();
+    }
+    this.disposables.push(
+      houseTex, serviceTex, this.serviceSignMat, this.soundMat, this.serviceMat, this.houseWallMat,
+      this.houseRoofMat, this.birdMat, this.boatMat, this.trafficMat, this.marshalMat, this.unitBoxGeo,
+      this.birdGeo, this.boatGeo, this.trafficGeo,
     );
 
     // Water plane for the scenic coast stretches
@@ -661,6 +775,7 @@ export class EndlessRoad {
     this.buildTerrain(chunk, i0, i1);
     this.buildTunnelAndOverpass(chunk, i0, i1);
     this.buildScenery(chunk, i0, i1);
+    this.buildChunkAmbient(chunk, i0, i1, mulberry32(0x9e37 + k * 4409));
     this.buildColliders(chunk, i0, i1);
     this.chunksBuilt++;
   }
@@ -1128,6 +1243,7 @@ export class EndlessRoad {
       }
       this.addInstanced(chunk, this.bushGeo, this.bushMat, bushes);
       this.addInstanced(chunk, this.rockGeo, this.rockMat, rocks);
+      this.buildHighwayExtras(chunk, i0, i1, rng);
       return;
     }
 
@@ -1198,6 +1314,7 @@ export class EndlessRoad {
         this.addInstanced(chunk, this.peakGeo, this.peakRockMat, bases);
         this.addInstanced(chunk, this.peakGeo, this.peakSnowMat, caps);
       }
+      this.buildMountainExtras(chunk, i0, i1, rng);
       return;
     }
 
@@ -1283,6 +1400,554 @@ export class EndlessRoad {
         hills.push({ x, y: s.y - 8, z, yaw: rng() * 6, sx: w, sy: h, sz: w * (0.7 + rng() * 0.5) });
       }
       this.addInstanced(chunk, this.hillGeo, this.hillMat, hills);
+    }
+    this.buildScenicExtras(chunk, i0, i1, rng);
+  }
+
+  // =============================================================================================
+  // Endless scenery upgrades (motorway, mountain and countryside detail) and ambient life
+  // =============================================================================================
+
+  /** Ribbon whose vertices follow the terrain surface (or the road plane) with texture UVs. */
+  private surfaceRibbon(i0: number, i1: number, latA: number, latB: number, useTerrain: boolean, yOff: number, vScale: number): THREE.BufferGeometry {
+    const rows = i1 - i0 + 1;
+    const positions = new Float32Array(rows * 2 * 3);
+    const uvs = new Float32Array(rows * 2 * 2);
+    const indices: number[] = [];
+    for (let r = 0; r < rows; r++) {
+      const s = this.samples[i0 + r];
+      for (let k = 0; k < 2; k++) {
+        const lat = k === 0 ? latA : latB;
+        const x = s.x + s.rx * lat;
+        const z = s.z + s.rz * lat;
+        const y = useTerrain ? this.terrainY(s, lat) + yOff : s.y + lat * s.bank + yOff;
+        const p = (r * 2 + k) * 3;
+        positions[p] = x;
+        positions[p + 1] = y;
+        positions[p + 2] = z;
+        const q = (r * 2 + k) * 2;
+        uvs[q] = lat / 6;
+        uvs[q + 1] = s.s / vScale;
+      }
+      if (r < rows - 1) {
+        const a = r * 2;
+        indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    g.setIndex(indices);
+    g.computeVertexNormals();
+    return g;
+  }
+
+  /** Vertical panel wall that follows the barrier line (sound barriers on the motorway). */
+  private panelWall(i0: number, i1: number, side: number, latOff: number, yBase: number, height: number): THREE.BufferGeometry {
+    const rows = i1 - i0 + 1;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const lat = side * (this.barrierOffset + this.barrierThickness + latOff);
+    for (let r = 0; r < rows; r++) {
+      const s = this.samples[i0 + r];
+      const x = s.x + s.rx * lat;
+      const z = s.z + s.rz * lat;
+      const yb = s.y + lat * s.bank - 0.04 + yBase;
+      positions.push(x, yb, z, x, yb + height, z);
+      const u = s.s / 3.2;
+      uvs.push(u, 0, u, height / 2.4);
+      if (r < rows - 1) {
+        const a = r * 2;
+        if (side > 0) indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        else indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(indices);
+    g.computeVertexNormals();
+    return g;
+  }
+
+  private buildHighwayExtras(chunk: Chunk, i0: number, i1: number, rng: () => number): void {
+    const bo = this.barrierOffset;
+    const bt = this.barrierThickness;
+    const hasTunnel = this.samples[i0].tunnel || this.samples[i1].tunnel;
+    // ---- Sound barriers along both verges (2.5 m panel wall on the barrier) ----
+    if (!hasTunnel) {
+      // Sound barrier on the +1 verge only: the -1 verge stays open so the parallel carriageway
+      // and its distant traffic are visible from the cockpit and chase camera.
+      const hL = 2.5;
+      this.addMesh(chunk, this.panelWall(i0, i1, 1, 0.18, this.barrierHeight, hL), this.soundMat, { cast: true, receive: true });
+      const posts: InstanceItem[] = [];
+      for (let i = i0; i <= i1; i += 4) {
+        const s = this.samples[i];
+        const lat = bo + bt + 0.16;
+        posts.push({
+          x: s.x + s.rx * lat, y: s.y + lat * s.bank - 0.04 + this.barrierHeight + hL * 0.5, z: s.z + s.rz * lat,
+          yaw: Math.atan2(-s.tx, -s.tz), sx: 0.18, sy: hL + 0.16, sz: 0.18,
+        });
+      }
+      this.addInstanced(chunk, this.unitBoxGeo, this.poleMat, posts);
+    }
+
+    // ---- Overhead sign gantries every third chunk ----
+    if (chunk.k % 3 === 1) {
+      const i = Math.round((i0 + i1) / 2);
+      const s = this.samples[i];
+      const yaw = Math.atan2(-s.tx, -s.tz);
+      const span = (bo + 1.4) * 2;
+      const items: InstanceItem[] = [];
+      for (const side of [-1, 1]) {
+        const lat = side * (bo + 1.4);
+        items.push({ x: s.x + s.rx * lat, y: s.y + 3.5, z: s.z + s.rz * lat, yaw, sx: 0.42, sy: 7.2, sz: 0.42 });
+      }
+      items.push({ x: s.x, y: s.y + 6.9, z: s.z, yaw, sx: span + 0.5, sy: 0.55, sz: 0.45 });
+      items.push({ x: s.x, y: s.y + 6.1, z: s.z, yaw, sx: span, sy: 0.28, sz: 0.28 });
+      this.addInstanced(chunk, this.unitBoxGeo, this.poleMat, items, true);
+      for (const lat of [-2.0, 2.0]) {
+        const sign = new THREE.Mesh(this.signGeo, this.signMats[(chunk.k + (lat > 0 ? 1 : 0)) % this.signMats.length]);
+        sign.position.set(s.x + s.rx * lat, s.y + 5.6, s.z + s.rz * lat);
+        sign.rotation.y = yaw;
+        sign.scale.set(0.72, 0.61, 1);
+        chunk.group.add(sign);
+        chunk.meshes.push(sign);
+      }
+    }
+
+    // ---- Service areas (apron, building, fuel canopy and a totem sign) every seventh chunk ----
+    if (chunk.k % 7 === 3) {
+      const i = Math.round((i0 + i1) / 2);
+      const s = this.samples[i];
+      const side = Math.floor(chunk.k / 7) % 2 === 0 ? 1 : -1;
+      const yaw = Math.atan2(-s.tz, s.tx);
+      const y0 = s.y - 0.32;
+      const conc: InstanceItem[] = [];
+      const wall: InstanceItem[] = [];
+      const roof: InstanceItem[] = [];
+      const pole: InstanceItem[] = [];
+      const put = (arr: InstanceItem[], w: number, h: number, d: number, lat: number, up: number) => {
+        arr.push({
+          x: s.x + s.rx * (side * lat), y: y0 + up, z: s.z + s.rz * (side * lat),
+          yaw, sx: w, sy: h, sz: d,
+        });
+      };
+      put(conc, 30, 0.26, 24, bo + 16, 0.13);
+      put(wall, 11, 4.4, 8, bo + 21, 2.2);
+      put(roof, 12, 0.45, 9, bo + 21, 4.6);
+      put(conc, 12, 0.35, 7, bo + 10.5, 5.0);
+      for (const dx of [-4.6, 4.6]) {
+        for (const dz of [-2.4, 2.4]) {
+          pole.push({
+            x: s.x + s.tx * dx + s.rx * (side * (bo + 10.5 + dz)), y: y0 + 2.5,
+            z: s.z + s.tz * dx + s.rz * (side * (bo + 10.5 + dz)), yaw, sx: 0.32, sy: 5.0, sz: 0.32,
+          });
+        }
+      }
+      put(pole, 0.3, 4.4, 0.3, bo + 5.0, 2.2);
+      this.addInstanced(chunk, this.unitBoxGeo, this.concreteMat, conc, true);
+      this.addInstanced(chunk, this.unitBoxGeo, this.houseWallMat, wall, true);
+      this.addInstanced(chunk, this.unitBoxGeo, this.houseRoofMat, roof, true);
+      this.addInstanced(chunk, this.unitBoxGeo, this.poleMat, pole);
+      const totem = new THREE.Mesh(this.signGeo, this.serviceSignMat);
+      totem.position.set(s.x + s.rx * (side * (bo + 5.0)), y0 + 4.9, s.z + s.rz * (side * (bo + 5.0)));
+      totem.rotation.y = Math.atan2(-s.tx, -s.tz);
+      totem.scale.set(0.85, 0.72, 1);
+      chunk.group.add(totem);
+      chunk.meshes.push(totem);
+    }
+
+    // ---- Parallel carriageway on the far side with distant traffic (ambient mesh moves on it) ----
+    {
+      const strip = this.surfaceRibbon(i0, i1, -(bo + 4.2), -(bo + 10.6), true, 0.07, 6);
+      this.addMesh(chunk, strip, this.asphaltMat, { receive: true });
+      const edge = this.surfaceRibbon(i0, i1, -(bo + 4.25), -(bo + 4.4), true, 0.09, 4);
+      this.addMesh(chunk, edge, this.lineMat);
+    }
+
+    // ---- Hills on the horizon ----
+    {
+      const hills: InstanceItem[] = [];
+      const i = Math.round((i0 + i1) / 2);
+      const s = this.samples[i];
+      for (const side of [-1, 1]) {
+        for (let n = 0; n < 2; n++) {
+          const lat = side * (150 + rng() * 110);
+          const w = 120 + rng() * 90;
+          const h = 26 + rng() * 34;
+          hills.push({
+            x: s.x + s.rx * lat + (rng() - 0.5) * 40,
+            y: s.y - 10,
+            z: s.z + s.rz * lat + (rng() - 0.5) * 40,
+            yaw: rng() * 6, sx: w, sy: h, sz: w * (0.7 + rng() * 0.5),
+          });
+        }
+      }
+      this.addInstanced(chunk, this.hillGeo, this.hillMat, hills);
+    }
+  }
+
+  private buildMountainExtras(chunk: Chunk, i0: number, i1: number, rng: () => number): void {
+    const bo = this.barrierOffset;
+    // ---- Rock faces on the uphill side: big instanced boulders forming a cliff wall ----
+    const rocks: InstanceItem[] = [];
+    for (let i = i0; i < i1; i += 2) {
+      const s = this.samples[i];
+      const lat = -(bo + 2.5 + rng() * 5.5);
+      const x = s.x + s.rx * lat + (rng() - 0.5) * 1.5;
+      const z = s.z + s.rz * lat + (rng() - 0.5) * 1.5;
+      const y = this.terrainY(s, lat);
+      const sy = 5 + rng() * 8;
+      rocks.push({ x, y: y + sy * 0.18, z, yaw: rng() * 6, sx: 3.4 + rng() * 4.4, sy, sz: 2.6 + rng() * 3.2 });
+    }
+    this.addInstanced(chunk, this.rockGeo, this.rockMat, rocks, true);
+
+    // ---- Valley-side marker posts (red snow poles) ----
+    const posts: InstanceItem[] = [];
+    for (let i = i0; i <= i1; i += 5) {
+      const s = this.samples[i];
+      const lat = bo + 1.1;
+      posts.push({ x: s.x + s.rx * lat, y: s.y + lat * s.bank + 0.35, z: s.z + s.rz * lat, yaw: 0, sx: 0.12, sy: 1.3, sz: 0.12 });
+    }
+    this.addInstanced(chunk, this.unitBoxGeo, this.houseRoofMat, posts);
+
+    // ---- Marshal posts every third chunk on the valley side ----
+    if (chunk.k % 3 === 1) {
+      const i = Math.round((i0 + i1) / 2);
+      const s = this.samples[i];
+      const lat = bo + 2.2;
+      const x = s.x + s.rx * lat;
+      const z = s.z + s.rz * lat;
+      const y = this.terrainY(s, lat) - 0.35;
+      const yaw = Math.atan2(-s.tz, s.tx);
+      this.addInstanced(chunk, this.unitBoxGeo, this.marshalMat, [
+        { x, y: y + 0.2, z, yaw, sx: 2.0, sy: 0.4, sz: 1.7 },
+        { x, y: y + 1.4, z, yaw, sx: 1.7, sy: 2.0, sz: 1.4 },
+      ], true);
+      this.addInstanced(chunk, this.unitBoxGeo, this.houseRoofMat, [
+        { x, y: y + 2.56, z, yaw, sx: 2.1, sy: 0.14, sz: 1.8 },
+      ]);
+      this.addInstanced(chunk, this.unitBoxGeo, this.poleMat, [
+        { x: x + s.tx * 0.9, y: y + 3.6, z: z + s.tz * 0.9, yaw, sx: 0.09, sy: 4.2, sz: 0.09 },
+      ]);
+    }
+
+    // ---- Extra peaks across the valley for depth ----
+    if (chunk.k % 2 === 0) {
+      const i = Math.round((i0 + i1) / 2);
+      const s = this.samples[i];
+      const bases: InstanceItem[] = [];
+      const caps: InstanceItem[] = [];
+      for (let n = 0; n < 2; n++) {
+        const lat = bo + 120 + rng() * 140;
+        const x = s.x + s.rx * lat + (rng() - 0.5) * 50;
+        const z = s.z + s.rz * lat + (rng() - 0.5) * 50;
+        let minD = 1e9;
+        for (let j = 0; j < this.samples.length; j += 2) {
+          const q = this.samples[j];
+          minD = Math.min(minD, Math.hypot(q.x - x, q.z - z));
+        }
+        const w = 46 + rng() * 40;
+        if (minD < w + 20) continue;
+        const h = 80 + rng() * 70;
+        bases.push({ x, y: s.y - 60, z, yaw: rng() * 6, sx: w, sy: h, sz: w });
+        caps.push({ x, y: s.y - 60 + h * 0.68, z, yaw: rng() * 6, sx: w * 0.32, sy: h * 0.32 + 0.5, sz: w * 0.32 });
+      }
+      this.addInstanced(chunk, this.peakGeo, this.peakRockMat, bases);
+      this.addInstanced(chunk, this.peakGeo, this.peakSnowMat, caps);
+    }
+  }
+
+  private buildScenicExtras(chunk: Chunk, i0: number, i1: number, rng: () => number): void {
+    const bo = this.barrierOffset;
+    const waterY = this.def.waterY ?? -10;
+    const iM = Math.round((i0 + i1) / 2);
+    const sm = this.samples[iM];
+
+    // ---- Rural lane beside the road for distant traffic ----
+    {
+      const strip = this.surfaceRibbon(i0, i1, -(bo + 3.0), -(bo + 7.0), true, 0.06, 6);
+      this.addMesh(chunk, strip, this.shoulderMat, { receive: true });
+    }
+
+    // ---- Hedgerows along the field boundaries ----
+    const hedges: InstanceItem[] = [];
+    for (let n = 0; n < 5; n++) {
+      const i = i0 + Math.floor(rng() * (i1 - i0));
+      const s = this.samples[i];
+      const lat = -(bo + 10 + rng() * 34);
+      const x = s.x + s.rx * lat;
+      const z = s.z + s.rz * lat;
+      const y = this.terrainY(s, lat);
+      if (y < waterY + 1.2) continue;
+      hedges.push({ x, y: y + 0.55, z, yaw: rng() * 6, sx: 2.6 + rng() * 1.8, sy: 0.9 + rng() * 0.4, sz: 1.2 + rng() * 0.6 });
+    }
+    if (hedges.length) this.addInstanced(chunk, this.bushGeo, this.bushMat, hedges);
+
+    // ---- Shore rocks on coastal stretches ----
+    let maxCoast = 0;
+    for (let i = i0; i <= i1; i++) maxCoast = Math.max(maxCoast, this.samples[i].coastK);
+    if (maxCoast > 0.35) {
+      const rocks: InstanceItem[] = [];
+      for (let n = 0; n < 5; n++) {
+        const i = i0 + Math.floor(rng() * (i1 - i0));
+        const s = this.samples[i];
+        const lat = bo + 26 + rng() * 70;
+        const y = this.terrainY(s, lat);
+        if (y > waterY + 2.5) continue;
+        rocks.push({
+          x: s.x + s.rx * lat, y: Math.max(y, waterY - 0.4) + 0.5, z: s.z + s.rz * lat,
+          yaw: rng() * 6, sx: 1.4 + rng() * 2.6, sy: 1.0 + rng() * 1.8, sz: 1.4 + rng() * 2.6,
+        });
+      }
+      if (rocks.length) this.addInstanced(chunk, this.rockGeo, this.rockMat, rocks, true);
+    }
+
+    // ---- Villages: a cluster of cottages with a small church tower every fifth chunk ----
+    if (chunk.k % 5 === 2) {
+      const side = -1;
+      const yaw0 = Math.atan2(-sm.tz, sm.tx);
+      const count = 4 + Math.floor(rng() * 3);
+      const placeHouse = (latOff: number, along: number, w: number, d: number, h: number) => {
+        const lat = side * (bo + latOff);
+        const x = sm.x + sm.rx * lat + sm.tx * along;
+        const z = sm.z + sm.rz * lat + sm.tz * along;
+        const y = this.terrainY(sm, lat) - 0.15;
+        if (y < waterY + 1.4) return;
+        const yaw = yaw0 + (rng() - 0.5) * 0.7;
+        const body = new THREE.Mesh(this.barnBodyGeo, this.houseWallMat);
+        body.position.set(x, y, z);
+        body.rotation.y = yaw;
+        body.scale.set(w, h, d);
+        body.castShadow = true;
+        chunk.group.add(body);
+        chunk.meshes.push(body);
+        const rf = new THREE.Mesh(this.barnRoofGeo, this.houseRoofMat);
+        rf.position.set(x, y + h, z);
+        rf.rotation.y = yaw + Math.PI / 4;
+        rf.scale.set(w * 1.08, 2.6 + rng() * 1.2, d * 1.08);
+        rf.castShadow = true;
+        chunk.group.add(rf);
+        chunk.meshes.push(rf);
+      };
+      for (let n = 0; n < count; n++) {
+        placeHouse(24 + rng() * 30, (rng() - 0.5) * 16, 7 + rng() * 3, 5.5 + rng() * 2, 3.2 + rng() * 1.4);
+      }
+      const tLat = side * (bo + 40);
+      const tx = sm.x + sm.rx * tLat;
+      const tz = sm.z + sm.rz * tLat;
+      const ty = this.terrainY(sm, tLat) - 0.15;
+      if (ty > waterY + 1.6) {
+        const tower = new THREE.Mesh(this.barnBodyGeo, this.marshalMat);
+        tower.position.set(tx, ty, tz);
+        tower.rotation.y = yaw0;
+        tower.scale.set(4.2, 11, 4.2);
+        tower.castShadow = true;
+        chunk.group.add(tower);
+        chunk.meshes.push(tower);
+        const spire = new THREE.Mesh(this.barnRoofGeo, this.houseRoofMat);
+        spire.position.set(tx, ty + 11, tz);
+        spire.rotation.y = yaw0 + Math.PI / 4;
+        spire.scale.set(4.6, 6.5, 4.6);
+        spire.castShadow = true;
+        chunk.group.add(spire);
+        chunk.meshes.push(spire);
+      }
+    }
+  }
+
+  // ---- Per-chunk ambient life: birds on every mode, distant traffic on a parallel lane, boats on water ----
+
+  private trafficLaneLat(lane: number): number {
+    const bo = this.barrierOffset;
+    if (this.def.id === 'highway') return -(bo + (lane === 0 ? 5.3 : 9.4));
+    if (this.def.id === 'mountain') return -(bo + (lane === 0 ? 4.3 : 6.0));
+    return -(bo + (lane === 0 ? 3.6 : 5.4));
+  }
+
+  private buildChunkAmbient(chunk: Chunk, i0: number, i1: number, rng: () => number): void {
+    const C = i1 - i0;
+    const mid = Math.round((i0 + i1) / 2);
+    const sm = this.samples[mid];
+    const amb: ChunkAmbient = { i0, C };
+
+    // Birds: a small flock circling above the chunk (all three modes)
+    {
+      const n = 6;
+      const mesh = new THREE.InstancedMesh(this.birdGeo, this.birdMat, n);
+      mesh.frustumCulled = false;
+      mesh.name = 'endlessBirds';
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      chunk.group.add(mesh);
+      chunk.instanced.push(mesh);
+      amb.birds = { mesh, cx: sm.x, cy: sm.y + 24 + rng() * 8, cz: sm.z, n, seed: rng() * 6.28, radius: 9 + rng() * 9 };
+    }
+
+    // Distant traffic: cars moving along the parallel lane (never on the race road)
+    {
+      const items: Array<{ u: number; speed: number; dir: number; lat: number }> = [];
+      const baseSpeed = this.def.id === 'highway' ? 22 : this.def.id === 'mountain' ? 11 : 15;
+      for (let lane = 0; lane < 2; lane++) {
+        const lat = this.trafficLaneLat(lane);
+        for (let k = 0; k < 2; k++) {
+          items.push({ u: (k / 2 + rng() * 0.3) % 1, speed: baseSpeed + rng() * 8, dir: lane === 0 ? 1 : -1, lat });
+        }
+      }
+      const mesh = new THREE.InstancedMesh(this.trafficGeo, this.trafficMat, items.length);
+      mesh.frustumCulled = false;
+      mesh.name = 'endlessTraffic';
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      const cols = [0xc0392b, 0x2c3e50, 0xd9d9d9, 0x2980b9, 0x7f8c8d, 0xe0b53d];
+      for (let k = 0; k < items.length; k++) mesh.setColorAt(k, new THREE.Color(cols[(chunk.k + k) % cols.length]));
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      chunk.group.add(mesh);
+      chunk.instanced.push(mesh);
+      amb.traffic = { mesh, items };
+    }
+
+    // Boats: only on scenic coastal stretches, out on the water away from the shore
+    if (this.def.id === 'scenic' && this.def.waterY !== undefined) {
+      let maxCoast = 0;
+      let iCoast = mid;
+      for (let i = i0; i <= i1; i++) {
+        if (this.samples[i].coastK > maxCoast) {
+          maxCoast = this.samples[i].coastK;
+          iCoast = i;
+        }
+      }
+      if (maxCoast > 0.3) {
+        const waterY = this.def.waterY;
+        const sc = this.samples[iCoast];
+        const items: Array<{ x: number; z: number; yaw: number; phase: number; speed: number; tx: number; tz: number }> = [];
+        for (let k = 0; k < 2; k++) {
+          const lat = this.barrierOffset + 55 + k * 38 + rng() * 24;
+          const y = this.terrainY(sc, lat);
+          if (y > waterY - 0.6) continue;
+          items.push({
+            x: sc.x + sc.rx * lat,
+            z: sc.z + sc.rz * lat,
+            yaw: Math.atan2(sc.tx, sc.tz) + (rng() - 0.5) * 1.2,
+            phase: rng() * 6.28,
+            speed: 0.6 + rng() * 1.2,
+            tx: sc.tx,
+            tz: sc.tz,
+          });
+        }
+        if (items.length) {
+          const mesh = new THREE.InstancedMesh(this.boatGeo, this.boatMat, items.length);
+          mesh.frustumCulled = false;
+          mesh.name = 'endlessBoats';
+          mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          chunk.group.add(mesh);
+          chunk.instanced.push(mesh);
+          amb.boats = { mesh, items };
+        }
+      }
+    }
+    chunk.ambient = amb;
+  }
+
+  /** Toggle endless ambient life (graphics preset / user setting). */
+  setAmbient(on: boolean): void {
+    this.ambientOn = on;
+    for (const ch of this.chunks.values()) {
+      const a = ch.ambient;
+      if (!a) continue;
+      if (a.birds) a.birds.mesh.visible = on;
+      if (a.traffic) a.traffic.mesh.visible = on;
+      if (a.boats) a.boats.mesh.visible = on;
+    }
+  }
+
+  /**
+   * Animate the ambient life of the live chunks (birds, distant traffic, boats). Only chunks that
+   * exist are touched; unloaded chunks and their ambient meshes are gone, so it stops cleanly.
+   */
+  animate(dt: number, time: number, carPos?: THREE.Vector3): void {
+    if (!this.ambientOn) return;
+    const step = Math.min(0.05, dt);
+    const m = _em;
+    const q = _eq;
+    const p = _ep;
+    const sc = _es;
+    const e = _ee;
+    const qe = _eqe;
+    const up = _eup;
+    for (const ch of this.chunks.values()) {
+      const a = ch.ambient;
+      if (!a) continue;
+      if (carPos) {
+        const sm = this.samples[a.i0 + Math.round(a.C / 2)];
+        const dx = sm.x - carPos.x;
+        const dz = sm.z - carPos.z;
+        if (dx * dx + dz * dz > 420 * 420) continue;
+      }
+      if (a.birds) {
+        const b = a.birds;
+        for (let i = 0; i < b.n; i++) {
+          const ang = b.seed + i * 0.9 + time * (0.22 + (i % 3) * 0.04) * (i % 2 === 0 ? 1 : -1);
+          const r = b.radius * (0.7 + (i % 4) * 0.14);
+          p.set(b.cx + Math.cos(ang) * r, b.cy + Math.sin(ang * 2.1 + i) * 1.6, b.cz + Math.sin(ang) * r);
+          e.set(0, -ang + Math.PI, Math.sin(time * 6 + i) * 0.25, 'YXZ');
+          q.setFromEuler(e);
+          sc.set(0.75 + 0.25 * Math.sin(time * 7 + i * 1.3), 1, 1);
+          m.compose(p, q, sc);
+          b.mesh.setMatrixAt(i, m);
+        }
+        b.mesh.instanceMatrix.needsUpdate = true;
+      }
+      if (a.traffic) {
+        const tr = a.traffic;
+        const mode = this.def.id;
+        const chunkLen = a.C * this.spacing;
+        for (let i = 0; i < tr.items.length; i++) {
+          const c = tr.items[i];
+          c.u += (c.dir * c.speed * step) / chunkLen;
+          if (c.u > 1) c.u -= 1;
+          if (c.u < 0) c.u += 1;
+          const fi = c.u * a.C;
+          const r0 = Math.floor(fi);
+          const f = fi - r0;
+          const ia = Math.min(this.samples.length - 1, a.i0 + r0);
+          const ib = Math.min(this.samples.length - 1, ia + 1);
+          const sa = this.samples[ia];
+          const sb = this.samples[ib];
+          const ax = sa.x + sa.rx * c.lat;
+          const az = sa.z + sa.rz * c.lat;
+          const bx = sb.x + sb.rx * c.lat;
+          const bz = sb.z + sb.rz * c.lat;
+          const x = ax + (bx - ax) * f;
+          const z = az + (bz - az) * f;
+          const ya = mode === 'mountain' ? sa.y + c.lat * sa.bank - 0.24 : this.terrainY(sa, c.lat) + 0.08;
+          const yb = mode === 'mountain' ? sb.y + c.lat * sb.bank - 0.24 : this.terrainY(sb, c.lat) + 0.08;
+          p.set(x, ya + (yb - ya) * f, z);
+          q.setFromAxisAngle(up, Math.atan2(ax - bx, az - bz) + (c.dir < 0 ? Math.PI : 0));
+          sc.set(1, 1, 1);
+          m.compose(p, q, sc);
+          tr.mesh.setMatrixAt(i, m);
+        }
+        tr.mesh.instanceMatrix.needsUpdate = true;
+      }
+      if (a.boats && this.def.waterY !== undefined) {
+        const waterY = this.def.waterY;
+        const b = a.boats;
+        for (let i = 0; i < b.items.length; i++) {
+          const it = b.items[i];
+          it.x += it.tx * it.speed * step;
+          it.z += it.tz * it.speed * step;
+          p.set(it.x, waterY + 0.22 + Math.sin(time * 1.3 + it.phase) * 0.16, it.z);
+          q.setFromAxisAngle(up, it.yaw + Math.sin(time * 0.12 + it.phase) * 0.3);
+          e.set(Math.sin(time * 1.1 + it.phase) * 0.05, 0, Math.sin(time * 1.5 + it.phase) * 0.08, 'YXZ');
+          qe.setFromEuler(e);
+          q.multiply(qe);
+          sc.set(1, 1, 1);
+          m.compose(p, q, sc);
+          b.mesh.setMatrixAt(i, m);
+        }
+        b.mesh.instanceMatrix.needsUpdate = true;
+      }
     }
   }
 
@@ -1441,6 +2106,7 @@ export class EndlessRoad {
     this.nightLevel = k;
     this.bulbMat.color.setHex(0x6f6a5c).lerp(this._lampOn, k);
     this.stripMat.color.setHex(0x6b675c).lerp(this._lampOn, k);
+    if (this.houseWallMat) this.houseWallMat.emissiveIntensity = 0.06 + 1.3 * k;
   }
 
   /** 0..1 wetness: glossy, darker road; 0 restores the dry look. */
@@ -1467,3 +2133,11 @@ export class EndlessRoad {
 }
 
 export type { RoadFeature };
+
+const _em = new THREE.Matrix4();
+const _eq = new THREE.Quaternion();
+const _eqe = new THREE.Quaternion();
+const _ee = new THREE.Euler();
+const _ep = new THREE.Vector3();
+const _es = new THREE.Vector3(1, 1, 1);
+const _eup = new THREE.Vector3(0, 1, 0);

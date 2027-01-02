@@ -29,6 +29,7 @@ const BIRD_N = 16;
 const BOAT_N = 4;
 const FOAM_N = 22;
 const TRAFFIC_N = 6;
+const PED_N = 24;
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -79,6 +80,10 @@ export class AmbientLife {
   private birdMesh: THREE.InstancedMesh | null = null;
   private flockCentre = new THREE.Vector3();
   private flockT = 0;
+  /** Urban pedestrians walking the pavements (outside the barrier, away from the racing line). */
+  private peds: Array<{ idx: number; side: number; lat: number; speed: number; dir: number; phase: number }> = [];
+  private pedMesh: THREE.InstancedMesh | null = null;
+  private urban = false;
 
   private boats: Array<{ x: number; z: number; yaw: number; speed: number; phase: number; baseYaw: number }> = [];
   private hullMesh: THREE.InstancedMesh | null = null;
@@ -243,6 +248,47 @@ export class AmbientLife {
     this.disposables.push(wheelGeo, wheelMat, wheels);
   }
 
+  /** Urban pedestrians on the pavements: one small instanced draw, animated along the sidewalk. */
+  private buildUrbanPeds(t: AmbientTrack): void {
+    const N = t.sampleCount;
+    // Simple person: torso, head and two legs merged into one geometry; clothing colour per instance
+    const parts: THREE.BufferGeometry[] = [];
+    const push = (g: THREE.BufferGeometry, x: number, y: number, z: number) => {
+      g.translate(x, y, z);
+      parts.push(g);
+    };
+    push(new THREE.BoxGeometry(0.42, 0.62, 0.24), 0, 1.16, 0);
+    push(new THREE.SphereGeometry(0.13, 8, 6), 0, 1.62, 0);
+    push(new THREE.BoxGeometry(0.15, 0.8, 0.17), -0.11, 0.42, 0);
+    push(new THREE.BoxGeometry(0.15, 0.8, 0.17), 0.11, 0.42, 0);
+    push(new THREE.BoxGeometry(0.12, 0.58, 0.14), -0.3, 1.14, 0);
+    push(new THREE.BoxGeometry(0.12, 0.58, 0.14), 0.3, 1.14, 0);
+    const geo = mergeGeometries(parts, false)!;
+    for (const p of parts) p.dispose();
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.0 });
+    const mesh = new THREE.InstancedMesh(geo, mat, PED_N);
+    mesh.frustumCulled = false;
+    mesh.name = 'pedestrians';
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const cols = [0x3b4a63, 0x7a3b3b, 0x2f5a45, 0x8a7a5a, 0x4a4f58, 0x9a5a3c, 0x5a4a7a, 0xb0a898];
+    for (let i = 0; i < PED_N; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      this.peds.push({
+        idx: ((i * 0.618 + 0.11) % 1) * N,
+        side,
+        lat: side * (t.barrierOffset + 2.0 + ((i * 0.37) % 1) * 3.4),
+        speed: 1.05 + ((i * 0.29) % 1) * 0.65,
+        dir: i % 3 === 0 ? -1 : 1,
+        phase: i * 1.7,
+      });
+      mesh.setColorAt(i, new THREE.Color(cols[i % cols.length]));
+    }
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    this.group.add(mesh);
+    this.pedMesh = mesh;
+    this.disposables.push(geo, mat, mesh);
+  }
+
   /** Parked civilian vehicles: one merged, vertex-coloured mesh for the whole scene. */
   private buildCivilians(t: AmbientTrack): void {
     const N = t.sampleCount;
@@ -252,6 +298,7 @@ export class AmbientLife {
     const slots: Slot[] = [];
     let k = 0;
     const coast = t.theme === 'coast';
+    const urban = t.theme === 'urban';
     for (const [kind, want] of plan) {
       let kept = 0;
       for (let i = 0; i < want; i++, k++) {
@@ -260,7 +307,31 @@ export class AmbientLife {
         const s2 = t.samples[(idx + 3) % N];
         // Pacific Coastal Highway: sea is on positive lateral, land is negative lateral.
         // Park in a single row on the shelf outside the highway, never on the road or water.
+        // Urban: kerb-side parking bays beyond the pavement, clear of the roadworks bays.
         // Other circuits: two rows behind the barrier, alternating sides.
+        if (urban) {
+          let ui = Math.floor(((k * 0.618 + 0.07) % 1) * N) % N;
+          // avoid the crosswalk / roadworks samples so cars never sit in a work zone
+          for (let tries = 0; tries < 6; tries++) {
+            const fr = ui / N;
+            if (![0.06, 0.14, 0.22, 0.3, 0.41, 0.48, 0.56, 0.61, 0.79, 0.83, 0.9, 0.93].some((f) => Math.abs(fr - f) < 0.015)) break;
+            ui = (ui + Math.round(9 / t.spacing)) % N;
+          }
+          const us = t.samples[ui];
+          const us2 = t.samples[(ui + 3) % N];
+          const uside = k % 2 === 0 ? 1 : -1;
+          const ulat = uside * (t.barrierOffset + 8.15);
+          const ux = us.x + us.rx * ulat;
+          const uz = us.z + us.rz * ulat;
+          const uy = t.groundYAt ? t.groundYAt(ux, uz) : us.y;
+          if (!isFinite(uy) || Math.abs(uy - us.y) > 2.5) continue;
+          const uyaw = Math.atan2(us2.x - us.x, us2.z - us.z) + (uside > 0 ? 0 : Math.PI);
+          const ulow = kept < (lowPlan[kind] ?? 0);
+          kept++;
+          k++;
+          slots.push({ kind, x: ux, y: uy + 0.02, z: uz, yaw: uyaw, col: CIVILIAN_COLOURS[k % CIVILIAN_COLOURS.length], low: ulow });
+          continue;
+        }
         const side = coast ? -1 : k % 2 === 0 ? 1 : -1;
         const lat = coast
           ? -(t.barrierOffset + 10.2)
@@ -366,17 +437,21 @@ export class AmbientLife {
     this.foamMat = null;
     this.trafficMesh = null;
     this.trafficWheels = null;
+    this.pedMesh = null;
     this.boats = [];
     this.foams = [];
     this.traffic = [];
+    this.peds = [];
   }
 
   setTrack(track: AmbientTrack | null): void {
     this.clearCoast();
     this.track = track;
     this.coast = !!track && track.theme === 'coast';
+    this.urban = !!track && track.theme === 'urban';
     this.clearCivilians();
     if (track && this.coast) this.buildCoast(track);
+    if (track && this.urban) this.buildUrbanPeds(track);
     if (track) this.buildCivilians(track);
     this.applyVisibility();
     if (track && this.birdMesh) {
@@ -405,7 +480,7 @@ export class AmbientLife {
     const on = this.enabled && !!this.track;
     this.group.visible = on;
     const full = on && this.presetOn;
-    for (const m of [this.birdMesh, this.hullMesh, this.sailMesh, this.foamMesh, this.trafficMesh, this.trafficWheels]) {
+    for (const m of [this.birdMesh, this.hullMesh, this.sailMesh, this.foamMesh, this.trafficMesh, this.trafficWheels, this.pedMesh]) {
       if (m) m.visible = full;
     }
     // Parked civilians: one merged draw either way; Low uses the smaller merged mesh
@@ -450,6 +525,40 @@ export class AmbientLife {
         this.birdMesh.setMatrixAt(i, _m);
       }
       this.birdMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (this.urban) {
+      // ---- Pedestrians: walk along the pavement on both sides, outside the barrier ----
+      if (this.pedMesh && this.peds.length) {
+        const t = this.track!;
+        const N = t.sampleCount;
+        const sp = Math.max(0.5, t.spacing);
+        for (let i = 0; i < this.peds.length; i++) {
+          const p = this.peds[i];
+          p.idx += (p.dir * p.speed * step) / sp;
+          if (p.idx >= N) p.idx -= N;
+          if (p.idx < 0) p.idx += N;
+          const i0 = Math.floor(p.idx) % N;
+          const i1 = (i0 + 1) % N;
+          const f = p.idx - Math.floor(p.idx);
+          const a = t.samples[i0];
+          const b = t.samples[i1];
+          const ax = a.x + a.rx * p.lat;
+          const az = a.z + a.rz * p.lat;
+          const bx = b.x + b.rx * p.lat;
+          const bz = b.z + b.rz * p.lat;
+          const x = ax + (bx - ax) * f;
+          const z = az + (bz - az) * f;
+          const y = a.y + (b.y - a.y) * f + 0.16 + Math.abs(Math.sin(time * 5.2 * p.speed + p.phase)) * 0.035;
+          const yaw = Math.atan2((bx - ax) * p.dir, (bz - az) * p.dir);
+          _p.set(x, y, z);
+          _q.setFromAxisAngle(_up, yaw);
+          _s.set(1, 1, 1);
+          _m.compose(_p, _q, _s);
+          this.pedMesh.setMatrixAt(i, _m);
+        }
+        this.pedMesh.instanceMatrix.needsUpdate = true;
+      }
+      return;
     }
     if (!this.coast) return;
     const waterY = this.track!.waterY;
@@ -572,6 +681,8 @@ export class AmbientLife {
       boats: this.boats.length,
       foam: this.foams.length,
       traffic: this.traffic.length,
+      urban: this.urban,
+      pedestrians: this.pedMesh ? PED_N : 0,
       civilians: this.presetOn ? this.civFullN : this.civLowN,
     };
   }
@@ -592,6 +703,7 @@ export class AmbientLife {
     this.foamMesh = null;
     this.trafficMesh = null;
     this.trafficWheels = null;
+    this.pedMesh = null;
     this.civMesh = null;
     this.civLowMesh = null;
   }

@@ -115,6 +115,7 @@ const SKY_FRAG = /* glsl */ `
   uniform vec3 physSunDir;
   uniform float rayStrength;
   uniform float haze;
+  uniform float nightK;
   ${NOISE_GLSL}
   float hash21(vec2 p) { return vHash21(p); }
   float vnoise(vec2 p) { return vNoise(p); }
@@ -124,6 +125,7 @@ const SKY_FRAG = /* glsl */ `
     float h = d.y;
     vec3 col = mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55));
     col = mix(col, bottomColor, smoothstep(0.0, -0.22, h));
+    vec3 gradCol = col;
     // Physical Rayleigh / Mie sky (Medium and up): sun height drives the colour, so dawn and
     // dusk warm up, the horizon glows and blue hour falls off into a deep twilight blue.
     if (phys > 0.5) {
@@ -152,7 +154,10 @@ const SKY_FRAG = /* glsl */ `
       float hz = haze * (pow(max(mu, 0.0), 8.0) * 0.6 + pow(max(mu, 0.0), 48.0) * 0.9);
       physCol += sunCol * hz * 0.018 * sunUp;
       if (h < 0.0) physCol = mix(physCol, bottomColor * (0.25 + 0.75 * sunUp), smoothstep(0.0, -0.22, h));
-      col = physCol;
+      // The physical sun is clamped above the horizon for the day look, so fade the Rayleigh
+      // sky into the palette night gradient as night falls: endless modes and circuits share the
+      // same dark night sky and fog instead of a bright blue night.
+      col = mix(physCol, gradCol, clamp(nightK, 0.0, 1.0));
     }
     // Stars (night)
     if (starPower > 0.01 && h > 0.02) {
@@ -459,6 +464,7 @@ export class DriveSession {
         physSunDir: { value: new THREE.Vector3(0, 1, 0) },
         rayStrength: { value: 0 },
         haze: { value: 0.35 },
+        nightK: { value: 0 },
       },
     });
     const skyGeo = new THREE.SphereGeometry(2600, 32, 16);
@@ -763,13 +769,20 @@ export class DriveSession {
     (u.physSunDir.value as THREE.Vector3).copy(this.physSunDir);
     u.rayStrength.value = this.gfxDef.godRays * (0.35 + 0.65 * clamp01((1 - wx.fogScale) * 1.6 + cloud * 0.5));
     u.haze.value = 0.3 + 0.5 * (1 - wx.fogScale) + cloud * 0.25;
+    u.nightK.value = nightK;
 
     // ---- Fog ----
     this._c1.copy(this.nightFogC).lerp(this.baseFog, dayK);
     this.fogNow.copy(this._c1).lerp(this._c4.setHex(0xa9b2ba).multiplyScalar(0.14 + 0.86 * dayK), cloud * 0.7);
     const vis = wx.fogScale * (0.9 + 0.1 * dayK);
-    this.fogNearNow = Math.max(8, this.baseFogNear * vis);
-    this.fogFarNow = Math.max(this.fogNearNow + 60, this.baseFogFar * vis);
+    // At night the fog tightens to the night-circuit values (near 80, far 520) on every mode, so
+    // endless modes match the circuits instead of showing a bright, far horizon at night.
+    // Only the endless modes are pulled to the circuit night values, so circuit night looks do not change.
+    const endNight = this.road ? nightK : 0;
+    const baseNearN = this.baseFogNear + (80 - this.baseFogNear) * endNight;
+    const baseFarN = this.baseFogFar + (520 - this.baseFogFar) * endNight;
+    this.fogNearNow = Math.max(8, baseNearN * vis);
+    this.fogFarNow = Math.max(this.fogNearNow + 60, baseFarN * vis);
     const fog = this.scene.fog as THREE.Fog;
     fog.color.copy(this.fogNow);
     fog.near = this.fogNearNow;
@@ -905,6 +918,7 @@ export class DriveSession {
       this.circuitLive = false;
     }
     this.road = new EndlessRoad(this.world, def.id);
+    this.road.setAmbient(this.envUser.ambientLife && this.gfxDef.ambient);
     this.scene.add(this.road.group);
     this.run = new EndlessRun(def);
     this.roadFx.setTrack(null, null);
@@ -2097,6 +2111,7 @@ export class DriveSession {
       if (this.circuitLive && this.track) this.track.setSway(this.simTime, this.carPos, this._vel, this.gfxDef.sway);
       this.windscreen.update(frameDt, this.wx.rain, speedKmh, cockpit);
       this.ambient.update(frameDt, this.simTime, this.carPos);
+      if (this.road) this.road.animate(frameDt, this.simTime, this.carPos);
       const w0 = this.car.wheels[0];
       this.roadFx.update(
         frameDt,
@@ -2136,9 +2151,11 @@ export class DriveSession {
     perf.postCalls = 0;
     perf.totalMs = 0;
     {
-      const cockpit = mode === 2 && !this.road;
+      // Mirrors draw in cockpit view on circuits AND endless modes: the centre mirror always shows
+      // the live road behind (in chase view no mirror glass is on screen, so no pass is needed).
+      const cockpit = mode === 2;
       let tMark = performance.now();
-      const mirrorMode: MirrorQuality = cockpit && this.circuitLive ? this.mirrorCap() : 'off';
+      const mirrorMode: MirrorQuality = cockpit && (this.circuitLive || this.road) ? this.mirrorCap() : 'off';
       if (mirrorMode !== 'off') {
         const c0 = info.render.calls;
         const t0 = info.render.triangles;
@@ -2289,6 +2306,7 @@ export class DriveSession {
     this.roadFx.setPreset(g);
     this.ambient.setEnabled(this.envUser.ambientLife);
     this.ambient.setPreset(g.ambient);
+    this.road?.setAmbient(this.envUser.ambientLife && g.ambient);
     if (this.circuitLive && this.track) {
       this.track.setReflections(g.reflections);
       this.track.setWetness(this.wx.wetness);

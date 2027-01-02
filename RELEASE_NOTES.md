@@ -1,5 +1,56 @@
 # Velocity — Release notes (GT3 cockpits, live gauges, bodies, aero, wheels, liveries)
 
+## Urban and endless-mode scenery to the coast standard (turn 25)
+
+Scope: scenery only. Physics, engine audio, car bodies, cockpit interiors, HUD layout and race
+logic are untouched; the racing surface, kerbs, barriers, run-off and collider surfaces are
+exactly as they were. See `docs/CHECKLIST.md` section 16 for the full tables.
+
+- **Urban circuit rebuilt** (`src/fx/UrbanScenery.ts`, new): city blocks with four facade styles
+  and window grids, floor bands, ledges, cornices, roof plant and towers; 4.2 m ground floors
+  with glazed shopfronts, lit interiors, awnings and readable signs (CAFE, NOODLES, PHARMACY,
+  BOOKS, MARKET, GARAGE, RAMEN, HOTEL); sidewalks with kerbs, lamp posts and light pools,
+  pedestrian railings, traffic lights, road paint, crosswalks, gutters, manholes, drain covers,
+  bus stops, planters, pavement trees, coned roadworks, billboards, a pedestrian overpass and a
+  distant skyline. Urban now uses the Coast road builder, terrain splat and gantry; its
+  verge/gravel/terrain colours were darkened for a city. Parked civilian cars (hatch, saloon,
+  van, truck, bus) sit in painted kerb bays outside the barrier, never on the road, pavement or
+  inside a barrier. 24 pedestrians walk the pavements away from the racing line; lamps and
+  windows are on at dusk; birds remain.
+- **Endless Highway**: sound barrier with posts, gantries with green signs, lighting columns,
+  parallel far-lane carriageway, service areas with canopy and pumps, horizon hills.
+- **Endless Mountain**: rock faces and cliff slabs, snow peaks, valley peaks, guard rails, snow
+  marker posts, marshal posts, galleries and valley drops.
+- **Endless Scenic**: rural lane and hedges, shore rocks, villages with lit windows and a church
+  tower, coastal water and fields.
+- **Endless ambient life**: per-chunk birds (6), distant low-poly traffic (4 cars on the
+  parallel/far lane, never on the racing lane) and boats (2 on Scenic coastal chunks). Stored on
+  `Chunk.ambient`, funnelled through `chunk.instanced` and disposed with the chunk on unload.
+  `EndlessRoad.animate` runs from `DriveSession.render`; `setAmbient` follows the ambient
+  setting and graphics preset.
+- **Endless centre mirror**: now renders a real road-behind image in cockpit view (verified in
+  `endless_highway_cockpit.png`). The chase camera has no mirror plane on screen, so there is no
+  mirror to fill there.
+- **Endless night sky / fog**: fixed the bright night sky (physical Rayleigh sky clamped the sun
+  above the horizon) by mixing to the palette night gradient with a `nightK` uniform; endless
+  night fog is tightened to near 80 / far 520. Circuit night look is unchanged.
+- **Measured cost** (SwiftShader, CPU submit + exact counters): Urban High 181 draw calls /
+  529,432 triangles (old Urban: 80 / 68,762; Low 152 / 283,647). Highway 244–247 calls /
+  76–77 k triangles / 31–33 textures (old: 209–232 / 41 k / 11). Endless ambient adds 16 draw
+  calls and 864 triangles for 8 chunks (Highway on vs off ~+1.0 to +2.6 ms CPU submit).
+  Streaming over 4.5 km per mode: chunks constant 10/10/9, built/unloaded 53/43, 83/73, 59/50,
+  textures flat. Chunk build became heavier: median 5.8 / 1.8 / 3.3 ms, p95 17.5 / 8.3 / 10.2 ms,
+  max 23.2 / 16.2 / 20.4 ms (old baseline median 1.0–1.1 ms, max 10–11 ms); outliers above one
+  60 Hz frame can hitch at a chunk boundary and deserve a real-GPU check.
+- **Verification**: `npm run typecheck`, `npm run build`; Coast AI harness unchanged (50.458–
+  50.708 s best per car, 0 resets, 0 off-track); Coast 2-lap race winner R. VEGA, 0 DNF, spread
+  4.325 s; shots re-read for Urban, all three endless modes and night views.
+- **Weak spots**: near urban facades read as dark slabs at speed; distant endless traffic boxes
+  look blocky at the roadside; mountain rock faces are pale flat slabs up close; Urban tri count
+  is 7× the old one at High; chunk-build outliers on the software VM; scripted endless drive
+  triggers the safety-net rescue 1–3 times per 20 s (the car stays above the road, no missing
+  chunks).
+
 ## GT3 physics and handling overhaul (turn 24)
 
 Scope: vehicle physics and handling for all eight GT3 cars, plus the small supporting changes
