@@ -251,7 +251,7 @@ export class AmbientLife {
         // Other circuits: two rows behind the barrier, alternating sides.
         const side = coast ? -1 : k % 2 === 0 ? 1 : -1;
         const lat = coast
-          ? -(t.barrierOffset + 11.9)
+          ? -(t.barrierOffset + 10.2)
           : side * (t.barrierOffset + 2.9 + (k % 2) * 2.9);
         const x = s.x + s.rx * lat;
         const z = s.z + s.rz * lat;

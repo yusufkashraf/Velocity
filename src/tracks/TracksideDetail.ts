@@ -1,16 +1,23 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d';
 import type { CenterSample } from './centerline';
+import {
+  makeChainLinkTexture,
+  makeConcretePanelTexture,
+  makeGravelTexture,
+} from '../fx/procTextures';
 
 /**
  * Trackside detail that reads as a real circuit:
- *  - braking boards ("100", "50") before the corners, distance markers along the start straight
- *  - marshal posts with a yellow flag
+ *  - braking boards ("100", "50"), distance markers and readable sponsor boards at real scale
+ *  - marshal posts with a cabin, flag, mast and extinguisher
  *  - tyre walls on the outside of tight corners
- *  - gravel traps on the outside of corners: a trimesh collider with its own low-grip, high-drag
- *    surface, so running wide is slow and costs time
- *  - grandstands with a simple seated crowd near the start line
- *  - readable sponsor boards at the start line (all names invented)
+ *  - gravel traps (trimesh collider with its own surface) on the outside of corners
+ *  - modelled grandstands: stepped tiers, bucket seats, roof, trusses, back wall, and a crowd of
+ *    instanced seated people (no crowd texture anywhere)
+ *  - coastal circuits (`coastal`): W-beam armco with posts and bolts, a concrete retaining wall
+ *    with panel joints and stains, catch fencing around the start straight, extra sponsor boards
+ *    and a lattice start-line gantry with light pods.
  *
  * Geometry is merged per material, so the whole kit costs a small, fixed number of draw calls.
  */
@@ -18,15 +25,20 @@ import type { CenterSample } from './centerline';
 export interface TracksideTrack {
   id: string;
   theme: string;
+  coastal: boolean;
+  name: string;
   halfWidth: number;
   kerbWidth: number;
   barrierOffset: number;
   barrierHeight: number;
+  barrierThickness: number;
   sampleCount: number;
   spacing: number;
+  length: number;
   gridSample: number;
   samples: CenterSample[];
   offSurface: string;
+  bridges?: Array<[number, number]>;
 }
 
 interface Corner {
@@ -45,6 +57,9 @@ const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
 const _v = new THREE.Vector3();
 const _s = new THREE.Vector3(1, 1, 1);
+const _x = new THREE.Vector3();
+const _y = new THREE.Vector3(0, 1, 0);
+const _z = new THREE.Vector3();
 
 function placed(geo: THREE.BufferGeometry, x: number, y: number, z: number, yaw: number, pitch = 0, sx = 1, sy = 1, sz = 1): Part {
   _e.set(pitch, yaw, 0, 'YXZ');
@@ -52,6 +67,26 @@ function placed(geo: THREE.BufferGeometry, x: number, y: number, z: number, yaw:
   _v.set(x, y, z);
   _s.set(sx, sy, sz);
   _m.compose(_v, _q, _s);
+  return { geo, matrix: _m.clone() };
+}
+
+/** Right-handed basis: local +x = (ex, 0, ez), local +z = (-ez, 0, ex) (the track tangent). */
+function basisQuat(ex: number, ez: number): THREE.Quaternion {
+  _x.set(ex, 0, ez).normalize();
+  _z.set(-ez, 0, ex).normalize();
+  _m.makeBasis(_x, _y, _z);
+  return new THREE.Quaternion().setFromRotationMatrix(_m);
+}
+
+/** Quaternion for a box whose local +z faces (dx, dz). */
+function facingQuat(dx: number, dz: number): THREE.Quaternion {
+  return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(dx, dz));
+}
+
+function placedQ(geo: THREE.BufferGeometry, x: number, y: number, z: number, q: THREE.Quaternion, sx = 1, sy = 1, sz = 1): Part {
+  _v.set(x, y, z);
+  _s.set(sx, sy, sz);
+  _m.compose(_v, q, _s);
   return { geo, matrix: _m.clone() };
 }
 
@@ -101,7 +136,9 @@ function mergeParts(parts: Part[]): THREE.BufferGeometry {
   return out;
 }
 
-function textTexture(text: string, bg: string, fg: string, w = 256, h = 128, border = true): THREE.CanvasTexture {
+const FONT = '"Arial Black", "Barlow Semi Condensed", Impact, "Liberation Sans", "DejaVu Sans", sans-serif';
+
+function textTexture(text: string, bg: string, fg: string, w = 512, h = 128, border = true, sub?: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -116,51 +153,38 @@ function textTexture(text: string, bg: string, fg: string, w = 256, h = 128, bor
   ctx.fillStyle = fg;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const size = Math.floor(h * (text.length > 8 ? 0.4 : 0.62));
-  ctx.font = `900 ${size}px Impact, "Arial Black", sans-serif`;
-  ctx.fillText(text, w / 2, h / 2 + size * 0.04);
-  const t = new THREE.CanvasTexture(c);
-  t.anisotropy = 4;
-  t.needsUpdate = true;
-  return t;
-}
-
-function crowdTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 64;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#3c4248';
-  ctx.fillRect(0, 0, 256, 64);
-  let seed = 0xc0ffee;
-  const rnd = (): number => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
+  // Fit the text to 86 % of the board width so every name is fully readable
+  let size = Math.floor(h * (sub ? 0.5 : 0.66));
+  const fit = (): void => {
+    ctx.font = `900 ${size}px ${FONT}`;
   };
-  const cols = ['#c9463d', '#3d6fc9', '#e0b53d', '#4dc96b', '#e8e4dc', '#b05fd1', '#e2793a'];
-  for (let row = 0; row < 4; row++) {
-    for (let i = 0; i < 26; i++) {
-      if (rnd() < 0.16) continue;
-      ctx.fillStyle = cols[Math.floor(rnd() * cols.length)];
-      ctx.beginPath();
-      ctx.arc(4 + i * 9.7 + rnd() * 2, 11 + row * 15 + rnd() * 2, 3.4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#e3b795';
-      ctx.beginPath();
-      ctx.arc(4 + i * 9.7 + rnd() * 2, 9.5 + row * 15, 2.0, 0, Math.PI * 2);
-      ctx.fill();
+  fit();
+  while (ctx.measureText(text).width > w * 0.86 && size > 8) {
+    size -= 2;
+    fit();
+  }
+  ctx.fillText(text, w / 2, sub ? h * 0.4 : h / 2 + size * 0.04);
+  if (sub) {
+    let s2 = Math.floor(h * 0.22);
+    ctx.font = `700 ${s2}px ${FONT}`;
+    while (ctx.measureText(sub).width > w * 0.8 && s2 > 8) {
+      s2 -= 1;
+      ctx.font = `700 ${s2}px ${FONT}`;
     }
+    ctx.fillText(sub, w / 2, h * 0.78);
   }
   const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
   t.needsUpdate = true;
   return t;
 }
 
-export const SPONSOR_NAMES: Array<{ name: string; bg: string; fg: string }> = [
-  { name: 'NORTHWIND', bg: '#e8e6df', fg: '#17324d' },
-  { name: 'VECTRA OIL', bg: '#0e1b2a', fg: '#f2c230' },
+export const SPONSOR_NAMES: Array<{ name: string; sub?: string; bg: string; fg: string }> = [
+  { name: 'NORTHWIND', sub: 'ENERGY', bg: '#e8e6df', fg: '#17324d' },
+  { name: 'VECTRA OIL', sub: 'LUBRICANTS', bg: '#0e1b2a', fg: '#f2c230' },
   { name: 'BLUEFIN AERO', bg: '#0f5c8c', fg: '#eef6fb' },
-  { name: 'MONTARA', bg: '#8c1c1c', fg: '#f6e7c8' },
+  { name: 'MONTARA', sub: 'TYRES', bg: '#8c1c1c', fg: '#f6e7c8' },
   { name: 'HERON FUEL', bg: '#f2efe6', fg: '#1f6b3a' },
   { name: 'SOLIS TYRES', bg: '#1a1a1a', fg: '#e4782b' },
 ];
@@ -170,12 +194,25 @@ const CORNER_GRAVEL_K = 0.011;
 const CORNER_TYRE_K = 0.014;
 const TYRE_MAX = 330;
 
+interface InstItem {
+  x: number;
+  y: number;
+  z: number;
+  q: THREE.Quaternion;
+  sx?: number;
+  sy?: number;
+  sz?: number;
+  color?: THREE.Color;
+}
+
 export class TracksideDetail {
   readonly group = new THREE.Group();
+  /** Coast-only heavy detail (crowd, catch fence, bolts): toggled by the graphics preset (Medium+). */
+  readonly detailGroup = new THREE.Group();
   readonly corners: Corner[] = [];
   readonly gravelRanges: Array<{ from: number; len: number; side: number }> = [];
   private readonly disposables: Array<{ dispose(): void }> = [];
-  private readonly texCache = new Map<string, THREE.CanvasTexture>();
+  private readonly texCache = new Map<string, THREE.Texture>();
   private counts = {
     brakingBoards: 0,
     distanceMarkers: 0,
@@ -184,7 +221,11 @@ export class TracksideDetail {
     tyreWalls: 0,
     tyreInstances: 0,
     grandstands: 0,
+    grandstandSeats: 0,
+    crowdPeople: 0,
     gravelTraps: 0,
+    armcoPosts: 0,
+    fencePanels: 0,
     draws: 0,
   };
 
@@ -195,10 +236,16 @@ export class TracksideDetail {
     private readonly registerSurface: (handle: number, id: string) => void,
   ) {
     this.group.name = 'trackside';
+    this.detailGroup.name = 'tracksideDetail';
+    this.group.add(this.detailGroup);
   }
 
   stats() {
     return { ...this.counts, groupChildren: this.group.children.length };
+  }
+
+  setDetail(on: boolean): void {
+    this.detailGroup.visible = on;
   }
 
   build(): void {
@@ -209,6 +256,7 @@ export class TracksideDetail {
     this.buildMarshalPosts();
     this.buildGrandstands();
     this.buildSponsors();
+    if (this.t.coastal) this.buildCoastal();
     this.counts.draws = this.group.children.length;
   }
 
@@ -248,23 +296,47 @@ export class TracksideDetail {
     return this.t.samples[((i % N) + N) % N];
   }
 
-  private tex(key: string, make: () => THREE.CanvasTexture): THREE.CanvasTexture {
+  private tex<T extends THREE.Texture>(key: string, make: () => T): T {
     let t = this.texCache.get(key);
     if (!t) {
       t = make();
       this.texCache.set(key, t);
       this.disposables.push(t);
     }
-    return t;
+    return t as T;
   }
 
-  private addMesh(parts: Part[], mat: THREE.Material, name: string): THREE.Mesh | null {
+  private addMesh(parts: Part[], mat: THREE.Material, name: string, parent: THREE.Group = this.group): THREE.Mesh | null {
     if (parts.length === 0) return null;
     const geo = mergeParts(parts);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = name;
     mesh.frustumCulled = true;
-    this.group.add(mesh);
+    mesh.castShadow = false;
+    parent.add(mesh);
+    this.disposables.push(geo, mat);
+    return mesh;
+  }
+
+  private addInst(geo: THREE.BufferGeometry, mat: THREE.Material, items: InstItem[], name: string, castShadow = false, parent: THREE.Group = this.group): THREE.InstancedMesh | null {
+    if (items.length === 0) return null;
+    const mesh = new THREE.InstancedMesh(geo, mat, items.length);
+    const d = new THREE.Object3D();
+    items.forEach((it, i) => {
+      d.position.set(it.x, it.y, it.z);
+      d.quaternion.copy(it.q);
+      d.scale.set(it.sx ?? 1, it.sy ?? 1, it.sz ?? 1);
+      d.updateMatrix();
+      mesh.setMatrixAt(i, d.matrix);
+      if (it.color) mesh.setColorAt(i, it.color);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = false;
+    mesh.name = name;
+    mesh.frustumCulled = false;
+    parent.add(mesh);
     this.disposables.push(geo, mat);
     return mesh;
   }
@@ -280,10 +352,9 @@ export class TracksideDetail {
     const ranges: Array<{ from: number; len: number; side: number }> = [];
     for (const c of this.corners) {
       if (Math.abs(c.k) < CORNER_GRAVEL_K) continue;
-      const side = c.k > 0 ? -1 : 1; // outside of the turn (left for a right-hander)
+      const side = c.k > 0 ? -1 : 1; // outside of the turn
       const from = (((c.from - pad) % N) + N) % N;
       const len = c.len + pad * 2;
-      // Skip if it would overlap the previous trap on the same side
       const prev = ranges[ranges.length - 1];
       if (prev && prev.side === side) {
         const gap = ((from - (prev.from + prev.len)) % N + N) % N;
@@ -295,6 +366,7 @@ export class TracksideDetail {
     this.gravelRanges.push(...ranges);
 
     const pos: number[] = [];
+    const uv: number[] = [];
     const idx: number[] = [];
     const cpos: number[] = [];
     const cidx: number[] = [];
@@ -307,7 +379,7 @@ export class TracksideDetail {
         const yIn = s.y + inner * s.bank + 0.035;
         const yOut = s.y + outer * s.bank + 0.055;
         pos.push(s.x + s.rx * inner, yIn, s.z + s.rz * inner, s.x + s.rx * outer, yOut, s.z + s.rz * outer);
-        // Collider sits 4 cm above the visual run-off so the wheel lands on gravel, not grass
+        uv.push(s.dist / 3.2, 0, s.dist / 3.2, 1.2);
         cpos.push(s.x + s.rx * inner, yIn + 0.04, s.z + s.rz * inner, s.x + s.rx * outer, yOut + 0.04, s.z + s.rz * outer);
         if (n < r.len) {
           const a = base + n * 2;
@@ -319,9 +391,11 @@ export class TracksideDetail {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({ color: 0xb9a377, roughness: 1, metalness: 0 });
+    const gravelTex = this.tex('gravelTrap', () => makeGravelTexture(74));
+    const mat = new THREE.MeshStandardMaterial({ map: gravelTex, roughness: 1, metalness: 0 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     mesh.name = 'gravelTraps';
@@ -344,9 +418,10 @@ export class TracksideDetail {
   // ------------------------------------------------------------------------------------------
 
   private buildTyres(): void {
-    const items: Array<{ x: number; y: number; z: number }> = [];
+    const items: InstItem[] = [];
     const step = Math.max(1, Math.round(1.25 / this.t.spacing));
     const pad = Math.round(2 / this.t.spacing);
+    const q = new THREE.Quaternion();
     for (const c of this.corners) {
       if (Math.abs(c.k) < CORNER_TYRE_K) continue;
       const side = c.k > 0 ? -1 : 1;
@@ -357,29 +432,15 @@ export class TracksideDetail {
         const x = s.x + s.rx * lat;
         const z = s.z + s.rz * lat;
         const y = s.y + lat * s.bank;
-        for (let h = 0; h < 3; h++) items.push({ x, y: y + 0.13 + h * 0.27, z });
+        for (let h = 0; h < 4; h++) items.push({ x, y: y + 0.13 + h * 0.25, z, q });
         stations++;
       }
       if (stations > 0) this.counts.tyreWalls++;
     }
     if (items.length === 0) return;
-    const geo = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 10);
-    const mat = new THREE.MeshStandardMaterial({ color: 0x131415, roughness: 0.95 });
-    const mesh = new THREE.InstancedMesh(geo, mat, items.length);
-    const dummy = new THREE.Object3D();
-    items.forEach((it, i) => {
-      dummy.position.set(it.x, it.y, it.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = true;
-    mesh.name = 'tyreWalls';
-    mesh.frustumCulled = false;
-    this.group.add(mesh);
-    this.disposables.push(geo, mat, mesh);
+    const geo = new THREE.CylinderGeometry(0.36, 0.36, 0.25, 12);
+    const mat = new THREE.MeshStandardMaterial({ color: 0x161718, roughness: 0.95 });
+    this.addInst(geo, mat, items, 'tyreWalls', true);
     this.counts.tyreInstances = items.length;
   }
 
@@ -392,48 +453,74 @@ export class TracksideDetail {
     return { x: s.x + s.rx * lat, y: s.y + lat * s.bank + up, z: s.z + s.rz * lat, yaw: Math.atan2(s.tx, s.tz) + Math.PI };
   }
 
-  private addBoards(list: Array<{ x: number; y: number; z: number; yaw: number; w: number; h: number }>, texKey: string, makeTex: () => THREE.CanvasTexture, backParts: Part[], postParts: Part[]): void {
-    const mat = new THREE.MeshBasicMaterial({ map: this.tex(texKey, makeTex), fog: true });
-    const parts: Part[] = [];
+  private addBoards(
+    list: Array<{ x: number; y: number; z: number; yaw: number; w: number; h: number }>,
+    texKey: string,
+    makeTex: () => THREE.CanvasTexture,
+    backParts: Part[],
+    postParts: Part[],
+    faceParts: Part[],
+  ): void {
+    const mat = new THREE.MeshStandardMaterial({ map: this.tex(texKey, makeTex), roughness: 0.6, metalness: 0.05 });
+    mat.name = 'boardFace_' + texKey;
+    // Store the face material per texture so each board label keeps its own map
+    const faceMat = mat;
     const plane = new THREE.PlaneGeometry(1, 1);
-    const back = new THREE.BoxGeometry(1, 1, 0.07);
-    const post = new THREE.BoxGeometry(0.09, 1, 0.09);
+    const back = new THREE.BoxGeometry(1, 1, 0.06);
+    const frame = new THREE.BoxGeometry(1, 1, 0.09);
+    const post = new THREE.BoxGeometry(0.08, 1, 0.08);
+    const local: Part[] = [];
     for (const b of list) {
-      // Face of the board (slightly in front of its backing board)
-      parts.push(placed(plane, b.x - Math.sin(b.yaw) * 0.05, b.y, b.z - Math.cos(b.yaw) * 0.05, b.yaw, 0, b.w, b.h, 1));
-      backParts.push(placed(back, b.x, b.y, b.z, b.yaw, 0, b.w + 0.08, b.h + 0.08, 1));
-      // Two short legs under the board
+      const nx = Math.sin(b.yaw);
+      const nz = Math.cos(b.yaw);
+      // Face: front of the board, toward oncoming traffic (the board's yaw already faces it)
+      local.push(placed(plane, b.x + nx * 0.056, b.y, b.z + nz * 0.056, b.yaw, 0, b.w, b.h, 1));
+      backParts.push(placed(back, b.x + nx * 0.012, b.y, b.z + nz * 0.012, b.yaw, 0, b.w + 0.1, b.h + 0.1, 1));
+      // Two legs under the board
       for (const sx of [-0.32, 0.32]) {
         const ox = Math.cos(b.yaw) * sx * b.w;
         const oz = -Math.sin(b.yaw) * sx * b.w;
-        postParts.push(placed(post, b.x + ox, b.y - b.h / 2 - 0.32, b.z + oz, b.yaw, 0, 1, 0.7, 1));
+        postParts.push(placed(post, b.x + ox, b.y - b.h / 2 - 0.35, b.z + oz, b.yaw, 0, 1, 0.7, 1));
       }
     }
+    void frame;
     plane.dispose();
     back.dispose();
+    frame.dispose();
     post.dispose();
-    this.addMesh(parts, mat, 'board_' + texKey);
+    // Face mesh with its own textured material (kept separate per label)
+    if (local.length > 0) {
+      const geo = mergeParts(local);
+      const mesh = new THREE.Mesh(geo, faceMat);
+      mesh.name = 'board_' + texKey;
+      this.group.add(mesh);
+      this.disposables.push(geo, faceMat);
+      faceParts.push(...local);
+    } else {
+      this.disposables.push(faceMat);
+    }
   }
 
   private buildBoards(): void {
     const sp = this.t.spacing;
     const backParts: Part[] = [];
     const postParts: Part[] = [];
+    const faceParts: Part[] = [];
     const byLabel = new Map<string, Array<{ x: number; y: number; z: number; yaw: number; w: number; h: number }>>();
-    const push = (label: string, b: { x: number; y: number; z: number; yaw: number }): void => {
+    const push = (label: string, b: { x: number; y: number; z: number; yaw: number }, w: number, h: number): void => {
       const arr = byLabel.get(label) ?? [];
-      arr.push({ ...b, w: 1.05, h: 0.78 });
+      arr.push({ ...b, w, h });
       byLabel.set(label, arr);
     };
     // Braking boards 100 m and 50 m before the corner, on top of the barrier on the outside
-    const up = this.t.barrierHeight + 0.52;
+    const up = this.t.barrierHeight + 0.62;
     for (const c of this.corners) {
       const side = c.k > 0 ? -1 : 1;
-      const lat = side * (this.t.barrierOffset + 0.22);
+      const lat = side * (this.t.barrierOffset + 0.25);
       for (const dist of [100, 50]) {
         const i = c.from - Math.round(dist / sp);
-        const b = this.boardPlacement(i, lat, up, 1.05, 0.78);
-        push(String(dist), b);
+        const b = this.boardPlacement(i, lat, up, 1.2, 0.9);
+        push(String(dist), b, 1.2, 0.9);
         this.counts.brakingBoards++;
       }
     }
@@ -443,9 +530,9 @@ export class TracksideDetail {
     for (const dist of [50, 100, 150, 200]) {
       const i = g - Math.round(dist / sp);
       const side = k++ % 2 === 0 ? 1 : -1;
-      const lat = side * (this.t.barrierOffset + 0.22);
-      const b = this.boardPlacement(i, lat, up, 0.95, 0.62);
-      push('m' + dist, b);
+      const lat = side * (this.t.barrierOffset + 0.25);
+      const b = this.boardPlacement(i, lat, up, 1.0, 0.72);
+      push('m' + dist, b, 1.0, 0.72);
       this.counts.distanceMarkers++;
     }
     for (const [label, list] of byLabel) {
@@ -457,9 +544,9 @@ export class TracksideDetail {
         () => textTexture(text, blue ? '#1b4c8a' : '#f4f3ee', blue ? '#f4f6fa' : '#121418'),
         backParts,
         postParts,
+        faceParts,
       );
     }
-    // Backing boards and legs in one shared pair of materials
     this.addMesh(backParts, new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.8 }), 'boardBacks');
     this.addMesh(postParts, new THREE.MeshStandardMaterial({ color: 0x4a4f55, roughness: 0.8 }), 'boardPosts');
   }
@@ -473,50 +560,55 @@ export class TracksideDetail {
     const count = 6;
     const bodyParts: Part[] = [];
     const roofParts: Part[] = [];
-    const poleParts: Part[] = [];
+    const postParts: Part[] = [];
     const flagParts: Part[] = [];
+    const glassParts: Part[] = [];
     const box = new THREE.BoxGeometry(1, 1, 1);
-    const pole = new THREE.CylinderGeometry(0.05, 0.05, 1, 6);
-    const flag = new THREE.PlaneGeometry(0.62, 0.4);
+    const pole = new THREE.CylinderGeometry(0.045, 0.045, 1, 6);
+    const flag = new THREE.PlaneGeometry(0.72, 0.46);
     for (let k = 0; k < count; k++) {
       const i = Math.round(((k + 0.5) / count) * N);
-      const side = this.t.theme === 'coast' ? 1 : k % 2 === 0 ? 1 : -1;
+      const side = this.t.coastal ? 1 : k % 2 === 0 ? 1 : -1;
       const s = this.sampleAt(i);
-      const lat = side * (this.t.barrierOffset + 1.0);
+      // Coastal: hut stands on the sea-side terrace behind the grandstand line
+      const lat = side * (this.t.barrierOffset + (this.t.coastal ? 2.2 : 1.0));
       const x = s.x + s.rx * lat;
       const z = s.z + s.rz * lat;
-      const y = s.y + lat * s.bank;
+      const y = this.t.coastal ? s.y - 0.36 : s.y + lat * s.bank;
       const yaw = Math.atan2(s.tx, s.tz);
-      // Hut behind the barrier (local +x is the "right" side of the track)
-      bodyParts.push(placed(box, x, y + 0.95, z, yaw, 0, 1.5, 1.9, 1.3));
-      roofParts.push(placed(box, x, y + 1.96, z, yaw, 0, 1.8, 0.12, 1.6));
-      // Pole and flag: local offset toward the track a little
-      const px = x - s.rx * side * 0.95;
-      const pz = z - s.rz * side * 0.95;
-      poleParts.push(placed(pole, px, y + 2.9, pz, 0, 0, 1, 3.8, 1));
-      flagParts.push(placed(flag, px + s.tx * 0.34, y + 4.45, pz + s.tz * 0.34, yaw + Math.PI / 2));
+      // Cabin on a concrete plinth, observation window facing the track
+      bodyParts.push(placed(box, x, y + 0.18, z, yaw, 0, 1.9, 0.36, 1.6));
+      bodyParts.push(placed(box, x, y + 1.35, z, yaw, 0, 1.6, 2.0, 1.3));
+      glassParts.push(placed(box, x - s.rx * side * 0.78, y + 1.72, z - s.rz * side * 0.78, yaw, 0, 1.0, 0.72, 1.08));
+      roofParts.push(placed(box, x, y + 2.45, z, yaw, 0, 1.95, 0.12, 1.65));
+      // Mast with a yellow flag toward the track
+      const px = x - s.rx * side * 1.05;
+      const pz = z - s.rz * side * 1.05;
+      postParts.push(placed(pole, px, y + 3.35, pz, 0, 0, 1, 4.1, 1));
+      flagParts.push(placed(flag, px + s.tx * 0.38, y + 4.95, pz + s.tz * 0.38, yaw + Math.PI / 2));
       this.counts.marshalPosts++;
     }
     box.dispose();
     pole.dispose();
     flag.dispose();
-    this.addMesh(bodyParts, new THREE.MeshStandardMaterial({ color: 0xdad7cf, roughness: 0.85 }), 'marshalHuts');
+    this.addMesh(bodyParts, new THREE.MeshStandardMaterial({ color: 0xd8d4ca, roughness: 0.85 }), 'marshalHuts');
     this.addMesh(roofParts, new THREE.MeshStandardMaterial({ color: 0xc2452c, roughness: 0.7 }), 'marshalRoofs');
-    this.addMesh(poleParts, new THREE.MeshStandardMaterial({ color: 0x30343a, roughness: 0.6 }), 'marshalPoles');
+    this.addMesh(glassParts, new THREE.MeshStandardMaterial({ color: 0x1b2833, roughness: 0.15, metalness: 0.5 }), 'marshalWindows');
+    this.addMesh(postParts, new THREE.MeshStandardMaterial({ color: 0x30343a, roughness: 0.6 }), 'marshalPoles');
     this.addMesh(flagParts, new THREE.MeshBasicMaterial({ color: 0xf2c81f, side: THREE.DoubleSide, fog: true }), 'marshalFlags');
   }
 
   // ------------------------------------------------------------------------------------------
-  // Grandstands near the start line
+  // Grandstands: modelled tiers, seats, roof and trusses, with an instanced seated crowd
   // ------------------------------------------------------------------------------------------
 
   private buildGrandstands(): void {
     const sp = this.t.spacing;
-    const concrete: Part[] = [];
-    const crowd: Part[] = [];
+    const concreteParts: Part[] = [];
+    const steelParts: Part[] = [];
+    const roofParts: Part[] = [];
     const box = new THREE.BoxGeometry(1, 1, 1);
-    const plane = new THREE.PlaneGeometry(1, 1);
-    const coast = this.t.theme === 'coast';
+    const coast = this.t.coastal;
     const stands: Array<{ at: number; side: number }> = [
       { at: this.t.gridSample - Math.round(16 / sp), side: 1 },
       // On the coastal circuit the land side carries the parallel highway, so both
@@ -524,79 +616,557 @@ export class TracksideDetail {
       { at: this.t.gridSample + Math.round(26 / sp), side: coast ? 1 : -1 },
     ];
     const L = 30;
+    const ROWS = 10;
+    const ROW_D = 0.95;
+    const ROW_RISE = 0.42;
+    const FRONT_X = 0.9;
+    const seatItems: InstItem[] = [];
+    const peopleBody: InstItem[] = [];
+    const peopleHead: InstItem[] = [];
+    const shirtCols = [0x2d3e57, 0x6b7280, 0xd9d4c8, 0x7c2f2f, 0x3f5d3a, 0xa08a3e, 0x4a5d73, 0x6a4a5c, 0x24313d, 0xbdb7a8, 0x5c6b4a, 0x8a5a3a, 0x39506b, 0x8f969c];
+    const skinCols = [0xe7b99a, 0xc98a63, 0x8d5a3b, 0xf0cdb4, 0x6b452c, 0xd9a380];
+    let seed = 0x51a7d;
+    const rnd = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
     for (const st of stands) {
       const s = this.sampleAt(st.at);
-      const lat = st.side * (this.t.barrierOffset + 6.0);
-      const x = s.x + s.rx * lat;
-      const z = s.z + s.rz * lat;
-      const y = s.y + lat * s.bank - 0.6;
-      const yaw = Math.atan2(s.tx, s.tz);
-      // Local +x is track-right. Stand block, upper tier, back wall and roof.
-      const cx = (lx: number): number => x + Math.cos(yaw) * lx;
-      const cz = (lx: number): number => z - Math.sin(yaw) * lx;
-      // Note: with yaw aligned to the tangent, local +x points to the track-right vector = (cos yaw, 0, -sin yaw)
-      concrete.push(placed(box, cx(0), y + 1.7, cz(0), yaw, 0, 5.6, 3.4, L));
-      concrete.push(placed(box, cx(st.side * 2.2), y + 4.4, cz(st.side * 2.2), yaw, 0, 4.6, 2.4, L));
-      concrete.push(placed(box, cx(st.side * 0.1), y + 7.4, cz(st.side * 0.1), yaw, 0, 8.4, 0.28, L + 0.6));
-      // Roof posts
-      for (const oz of [-L / 2 + 1, 0, L / 2 - 1]) {
-        for (const lx of [st.side * -0.55, st.side * 4.0]) {
-          const px = cx(lx) + s.tx * oz;
-          const pz = cz(lx) + s.tz * oz;
-          concrete.push(placed(box, px, y + 5.4, pz, yaw, 0, 0.22, 4.0, 0.22));
+      const lat = st.side * (this.t.barrierOffset + (coast ? 1.15 : 1.4));
+      const cx = s.x + s.rx * lat;
+      const cz = s.z + s.rz * lat;
+      const y = coast ? s.y - 0.47 : s.y + lat * s.bank - 0.6;
+      const ex = s.rx * st.side;
+      const ez = s.rz * st.side;
+      const ax = -ez;
+      const az = ex;
+      const q = basisQuat(ex, ez);
+      // Local (lx = away from track, lz = along the stand) -> world
+      const P = (lx: number, ly: number, lz: number): [number, number, number] => [cx + ex * lx + ax * lz, y + ly, cz + ez * lx + az * lz];
+      const put = (arr: Part[], g: THREE.BufferGeometry, lx: number, ly: number, lz: number, sx: number, sy: number, sz: number): void => {
+        const [wx, wy, wz] = P(lx, ly, lz);
+        arr.push(placedQ(g, wx, wy, wz, q, sx, sy, sz));
+      };
+      // Front wall and steps up to the first row
+      put(concreteParts, box, 0.16, 0.75, 0, 0.32, 1.5, L);
+      // Stepped terrace rows (solid concrete blocks up to each row top)
+      for (let r = 0; r < ROWS; r++) {
+        const top = 0.9 + r * ROW_RISE;
+        put(concreteParts, box, FRONT_X + r * ROW_D, top / 2, 0, ROW_D + 0.02, top, L - 0.3);
+        // Seat pan and backrest on every row (instanced bucket seats)
+        const rowTop = top;
+        for (let z = -L / 2 + 0.6; z <= L / 2 - 0.6; z += 0.56) {
+          // Aisles at z = ±L/4
+          if (Math.abs(Math.abs(z) - L / 4) < 0.5) continue;
+          const [wx, wy, wz] = P(FRONT_X + r * ROW_D + 0.1, rowTop + 0.44, z);
+          seatItems.push({ x: wx, y: wy, z: wz, q, color: new THREE.Color().setHSL(0.58, 0.45, 0.32 + (r % 2) * 0.04) });
+          // Crowd: most seats filled, some rows sparse
+          const fill = r < 2 ? 0.62 : 0.86;
+          if (rnd() > fill) continue;
+          const [px, py, pz] = P(FRONT_X + r * ROW_D + 0.1, rowTop + 0.02, z + (rnd() - 0.5) * 0.06);
+          // Face the track: track is at local -x, so facing direction is (-ex, -ez)
+          const pq = facingQuat(-ex, -ez);
+          const scale = 0.92 + rnd() * 0.16;
+          peopleBody.push({ x: px, y: py, z: pz, q: pq, sx: scale, sy: scale, sz: scale, color: new THREE.Color(shirtCols[Math.floor(rnd() * shirtCols.length)]) });
+          peopleHead.push({ x: px, y: py + 1.19 * scale, z: pz, q: pq, sx: scale, sy: scale, sz: scale, color: new THREE.Color(skinCols[Math.floor(rnd() * skinCols.length)]) });
         }
       }
-      // Crowd faces the track: on the front face of the block and on the upper tier
-      const yawFace = yaw + st.side * -Math.PI / 2;
-      const nx = Math.sin(yawFace);
-      const nz = Math.cos(yawFace);
-      crowd.push(placed(plane, cx(st.side * -2.86), y + 2.3, cz(st.side * -2.86), yawFace, 0, L - 0.4, 3.2, 1));
-      crowd.push(placed(plane, cx(st.side * -0.15), y + 4.9, cz(st.side * -0.15), yawFace, 0, L - 0.4, 2.1, 1));
-      void nx;
-      void nz;
+      // Concrete aisles (two stair channels) and side walls
+      for (const az2 of [-L / 4, L / 4]) {
+        put(concreteParts, box, FRONT_X + (ROWS * ROW_D) / 2 - 0.2, 1.6, az2, ROWS * ROW_D + 0.6, 3.2, 0.9);
+      }
+      for (const sz of [-L / 2, L / 2]) {
+        put(concreteParts, box, FRONT_X + (ROWS * ROW_D) / 2, 3.6, sz, ROWS * ROW_D + 0.4, 7.2, 0.32);
+      }
+      const backX = FRONT_X + ROWS * ROW_D;
+      const topRow = 0.9 + (ROWS - 1) * ROW_RISE;
+      // Back wall (tall, behind the top row)
+      put(concreteParts, box, backX + 0.2, (topRow + 3.6) / 2, 0, 0.36, topRow + 3.6, L);
+      // Roof: slab with a small overhang forward of the front wall
+      const roofY = topRow + 3.5;
+      put(roofParts, box, (backX - 0.6) / 2, roofY, 0, backX + 0.8, 0.22, L + 0.8);
+      // Roof fascia beam
+      put(steelParts, box, -0.5, roofY - 0.18, 0, 0.26, 0.46, L + 0.8);
+      // Roof columns at the back and a steel truss along the front edge
+      for (let z = -L / 2 + 0.8; z <= L / 2 - 0.8 + 0.01; z += L / 4) {
+        put(steelParts, box, backX + 0.05, (topRow + roofY) / 2, z, 0.24, roofY - topRow + 0.6, 0.24);
+      }
+      // Front truss: top and bottom chords with diagonal webs
+      put(steelParts, box, -0.5, roofY - 0.9, 0, 0.16, 0.16, L + 0.6);
+      for (let z = -L / 2; z < L / 2; z += 1.25) {
+        const diag = new THREE.Matrix4().compose(
+          new THREE.Vector3(...P(-0.5, roofY - 0.45, z + 0.625)),
+          q,
+          new THREE.Vector3(0.1, 0.1, 1.62),
+        );
+        const g = box.clone();
+        const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.74);
+        _m.copy(diag).multiply(new THREE.Matrix4().makeRotationFromQuaternion(tilt));
+        steelParts.push({ geo: g, matrix: _m.clone() });
+      }
+      // Truss hangers from the roof slab down to the front chord
+      for (let z = -L / 2 + 0.8; z <= L / 2 - 0.8 + 0.01; z += L / 4) {
+        put(steelParts, box, -0.5, roofY - 0.45, z, 0.14, 0.95, 0.14);
+      }
       this.counts.grandstands++;
     }
     box.dispose();
-    plane.dispose();
-    this.addMesh(concrete, new THREE.MeshStandardMaterial({ color: 0x9a9b98, roughness: 0.9 }), 'grandstandConcrete');
-    const crowdMat = new THREE.MeshBasicMaterial({ map: this.tex('crowd', crowdTexture), fog: true, side: THREE.DoubleSide });
-    this.addMesh(crowd, crowdMat, 'grandstandCrowd');
+    const concMat = new THREE.MeshStandardMaterial({ map: this.tex('concStand', () => makeConcretePanelTexture(37)), roughness: 0.92, metalness: 0 });
+    this.addMesh(concreteParts, concMat, 'grandstandConcrete');
+    this.addMesh(steelParts, new THREE.MeshStandardMaterial({ color: 0x3a4046, roughness: 0.55, metalness: 0.55 }), 'grandstandSteel');
+    this.addMesh(roofParts, new THREE.MeshStandardMaterial({ color: 0x606a72, roughness: 0.7, metalness: 0.25, side: THREE.DoubleSide }), 'grandstandRoofs');
+
+    // Bucket seats (instanced)
+    const seatParts: Part[] = [];
+    const pan = new THREE.BoxGeometry(0.46, 0.06, 0.42);
+    const backr = new THREE.BoxGeometry(0.46, 0.42, 0.05);
+    const localQ = new THREE.Quaternion();
+    const tmpGeo = mergeParts([
+      placed(pan, 0, 0, 0.02, 0),
+      placed(backr, 0, 0.2, -0.2, 0, -0.12),
+    ]);
+    pan.dispose();
+    backr.dispose();
+    void seatParts;
+    void localQ;
+    // Seat instances need the facing rotation: reuse seatItems quaternion (stand basis); the seat
+    // geometry faces local +z which points along the stand, so rotate it to face the track.
+    for (const it of seatItems) {
+      const ex = _x.set(1, 0, 0).applyQuaternion(it.q);
+      it.q = facingQuat(-ex.x, -ex.z);
+    }
+    const seatMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.05 });
+    this.addInst(tmpGeo, seatMat, seatItems, 'grandstandSeats', false);
+    this.counts.grandstandSeats = seatItems.length;
+
+    // Seated people: torso + arms + legs in one geometry (instance-coloured shirt), head separate
+    const bodyParts: THREE.BufferGeometry[] = [];
+    const b = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      g.translate(x, y, z);
+      return g;
+    };
+    bodyParts.push(b(0.40, 0.56, 0.25, 0, 0.80, 0));
+    bodyParts.push(b(0.10, 0.44, 0.11, -0.245, 0.78, 0.04));
+    bodyParts.push(b(0.10, 0.44, 0.11, 0.245, 0.78, 0.04));
+    bodyParts.push(b(0.36, 0.14, 0.42, 0, 0.50, 0.18));
+    bodyParts.push(b(0.30, 0.36, 0.12, 0, 0.26, 0.36));
+    const bodyGeo = mergeParts(bodyParts.map((g) => ({ geo: g, matrix: new THREE.Matrix4() })));
+    const head = new THREE.IcosahedronGeometry(0.115, 1);
+    head.scale(0.95, 1.12, 1.0);
+    const crowdBodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+    const crowdHeadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
+    this.addInst(bodyGeo, crowdBodyMat, peopleBody, 'crowdBodies', false, this.detailGroup);
+    this.addInst(head, crowdHeadMat, peopleHead, 'crowdHeads', false, this.detailGroup);
+    this.counts.crowdPeople = peopleBody.length;
   }
 
   // ------------------------------------------------------------------------------------------
-  // Sponsor boards at the start line (invented names)
+  // Sponsor boards at the start line (invented names), readable at real scale
   // ------------------------------------------------------------------------------------------
 
   private buildSponsors(): void {
     const sp = this.t.spacing;
     const g = this.t.gridSample;
     const off = (this.t.id.charCodeAt(0) + this.t.id.length * 3) % SPONSOR_NAMES.length;
-    const spots: Array<{ at: number; side: number }> = [
-      { at: g + Math.round(12 / sp), side: 1 },
-      { at: g + Math.round(22 / sp), side: -1 },
-      { at: g - Math.round(8 / sp), side: -1 },
-      { at: g - Math.round(18 / sp), side: 1 },
+    const spots: Array<{ at: number; side: number; dist: number }> = [
+      { at: g + Math.round(12 / sp), side: 1, dist: 0.2 },
+      { at: g + Math.round(22 / sp), side: -1, dist: 0.2 },
+      { at: g - Math.round(8 / sp), side: -1, dist: 0.2 },
+      { at: g - Math.round(18 / sp), side: 1, dist: 0.2 },
     ];
+    if (this.t.coastal) {
+      // Extra boards along the start straight and the first sweep on the sea-side fence line
+      for (const at of [g + Math.round(38 / sp), g - Math.round(32 / sp), g + Math.round(56 / sp), g - Math.round(52 / sp), g + Math.round(78 / sp)]) {
+        spots.push({ at, side: 1, dist: 0.9 });
+      }
+      spots.push({ at: g + Math.round(44 / sp), side: -1, dist: 0.35 });
+    }
+    const byName = new Map<string, Array<{ x: number; y: number; z: number; yaw: number; w: number; h: number }>>();
     const backParts: Part[] = [];
     const postParts: Part[] = [];
-    const up = this.t.barrierHeight + 0.62;
+    const faceParts: Part[] = [];
+    const up = this.t.barrierHeight + (this.t.coastal ? 0.55 : 0.62);
+    const W = 5.0;
+    const H = 1.1;
     spots.forEach((sp2, k) => {
-      const s = this.sampleAt(sp2.at);
-      const lat = sp2.side * (this.t.barrierOffset + 0.2);
-      const b = this.boardPlacement(sp2.at, lat, up + 0.35, 4.6, 1.05);
+      const lat = sp2.side * (this.t.barrierOffset + sp2.dist);
+      const b = this.boardPlacement(sp2.at, lat, up + H / 2 + 0.15, W, H);
       const spn = SPONSOR_NAMES[(off + k) % SPONSOR_NAMES.length];
-      this.addBoards(
-        [{ ...b, w: 4.6, h: 1.05 }],
-        'sp_' + spn.name,
-        () => textTexture(spn.name, spn.bg, spn.fg, 512, 128),
-        backParts,
-        postParts,
-      );
-      void s;
+      const arr = byName.get(spn.name) ?? [];
+      arr.push({ ...b, w: W, h: H });
+      byName.set(spn.name, arr);
       this.counts.sponsorBoards++;
     });
+    for (const spn of SPONSOR_NAMES) {
+      const list = byName.get(spn.name);
+      if (!list) continue;
+      this.addBoards(
+        list,
+        'sp_' + spn.name,
+        () => textTexture(spn.name, spn.bg, spn.fg, 1024, 224, true, spn.sub),
+        backParts,
+        postParts,
+        faceParts,
+      );
+    }
     this.addMesh(backParts, new THREE.MeshStandardMaterial({ color: 0x24282d, roughness: 0.8 }), 'sponsorBacks');
     this.addMesh(postParts, new THREE.MeshStandardMaterial({ color: 0x4a4f55, roughness: 0.8 }), 'sponsorPosts');
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Coastal extras: armco, concrete retaining wall, catch fencing, gantry
+  // ------------------------------------------------------------------------------------------
+
+  private buildCoastal(): void {
+    this.buildArmco();
+    this.buildRetainingWall();
+    this.buildCatchFence();
+    this.buildCoastGantry();
+  }
+
+  /** W-beam Armco barrier with posts and bolts along both sides (visual; the barrier collider is unchanged). */
+  private buildArmco(): void {
+    const N = this.t.sampleCount;
+    const profile: Array<[number, number]> = [
+      [0.0, 0.46],
+      [0.075, 0.535],
+      [0.015, 0.61],
+      [0.08, 0.685],
+      [0.015, 0.76],
+      [0.07, 0.8],
+    ];
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const col: number[] = [];
+    const idx: number[] = [];
+    for (const side of [-1, 1]) {
+      const base = pos.length / 3;
+      const cols = profile.length;
+      for (let i = 0; i <= N; i++) {
+        const s = this.sampleAt(i % N);
+        const d = i === N ? this.t.length : s.dist;
+        for (let k = 0; k < cols; k++) {
+          const [bump, h] = profile[k];
+          const lat = side * (this.t.barrierOffset - bump);
+          pos.push(s.x + s.rx * lat, s.y + lat * s.bank + h - 0.02, s.z + s.rz * lat);
+          uv.push(d / 1.6, k / (cols - 1));
+          // Galvanised steel with occasional rust / dirt tone per station
+          const rust = Math.max(0, Math.sin(d * 0.137 + side * 2.1) * Math.sin(d * 0.041 + 0.7)) * 0.55;
+          const g = 0.62 - rust * 0.18;
+          col.push(g + rust * 0.14, g - rust * 0.02, g - rust * 0.12);
+        }
+        if (i < N) {
+          for (let k = 0; k < cols - 1; k++) {
+            const a = base + i * cols + k;
+            const b = a + cols;
+            idx.push(a, b, a + 1, a + 1, b, b + 1);
+          }
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const railMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.44, metalness: 0.55, side: THREE.DoubleSide });
+    const rail = new THREE.Mesh(geo, railMat);
+    rail.name = 'armcoRail';
+    rail.castShadow = true;
+    this.group.add(rail);
+    this.disposables.push(geo, railMat);
+
+    // Posts: every ~2 m on both sides, planted in the ground just behind the rail
+    const step = Math.max(1, Math.round(2.0 / this.t.spacing));
+    const posts: InstItem[] = [];
+    const bolts: InstItem[] = [];
+    const postGeo = new THREE.BoxGeometry(0.12, 0.92, 0.14);
+    const boltGeo = new THREE.BoxGeometry(0.035, 0.05, 0.06);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < N; i += step) {
+        const s = this.sampleAt(i);
+        const lat = side * (this.t.barrierOffset + 0.12);
+        const x = s.x + s.rx * lat;
+        const z = s.z + s.rz * lat;
+        const y = s.y + lat * s.bank;
+        const q = facingQuat(s.tx, s.tz);
+        posts.push({ x, y: y + 0.35, z, q });
+        // Two rail bolts on the track face at each post
+        for (const bh of [0.575, 0.72]) {
+          const bl = side * (this.t.barrierOffset - 0.085);
+          bolts.push({ x: s.x + s.rx * bl, y: y + bh, z: s.z + s.rz * bl, q });
+        }
+      }
+    }
+    this.addInst(postGeo, new THREE.MeshStandardMaterial({ color: 0x6f7478, roughness: 0.55, metalness: 0.55 }), posts, 'armcoPosts', true);
+    this.addInst(boltGeo, new THREE.MeshStandardMaterial({ color: 0x9aa0a4, roughness: 0.4, metalness: 0.7 }), bolts, 'armcoBolts', false, this.detailGroup);
+    this.counts.armcoPosts = posts.length;
+  }
+
+  /** Concrete retaining wall with panel joints and stains, on the cliff side above the coast highway. */
+  private buildRetainingWall(): void {
+    const N = this.t.sampleCount;
+    const latMag = this.t.barrierOffset + 12.8;
+    const H = 1.7;
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    let vbase = 0;
+    let runStart = -1;
+    const flush = (from: number, to: number): void => {
+      if (to - from < 2) return;
+      for (let i = from; i <= to; i++) {
+        const s = this.sampleAt(i % N);
+        const lat = -latMag;
+        const x = s.x + s.rx * lat;
+        const z = s.z + s.rz * lat;
+        const y = s.y - 0.35;
+        const d = s.dist + (i === N ? this.t.length : 0);
+        // Front face (toward the road)
+        pos.push(x, y - 0.4, z, x, y + H, z);
+        uv.push(d / 3.0, 0, d / 3.0, 1);
+        if (i < to) {
+          const a = vbase + (i - from) * 2;
+          idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+        }
+      }
+      // Top coping: a thin strip from the wall face back 0.35 m
+      const topBase = pos.length / 3;
+      for (let i = from; i <= to; i++) {
+        const s = this.sampleAt(i % N);
+        const d = s.dist + (i === N ? this.t.length : 0);
+        const l1 = -latMag;
+        const l2 = -(latMag + 0.35);
+        const y = s.y - 0.35 + H;
+        pos.push(s.x + s.rx * l1, y, s.z + s.rz * l1, s.x + s.rx * l2, y + 0.04, s.z + s.rz * l2);
+        uv.push(d / 3.0, 0.94, d / 3.0, 1);
+        if (i < to) {
+          const a = topBase + (i - from) * 2;
+          idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+        }
+      }
+      vbase = pos.length / 3;
+    };
+    const bridges = this.t.bridges;
+    for (let i = 0; i <= N; i++) {
+      const frac = (i % N) / N;
+      let inside = false;
+      if (bridges) {
+        for (const [a, b] of bridges) if (frac >= a - 0.01 && frac <= b + 0.01) inside = true;
+      }
+      const ok = !inside;
+      if (ok && runStart < 0) runStart = i;
+      if ((!ok || i === N) && runStart >= 0) {
+        flush(runStart, i - 1);
+        runStart = -1;
+      }
+    }
+    if (pos.length === 0) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ map: this.tex('concreteWall', () => makeConcretePanelTexture(37)), roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = 'retainingWall';
+    mesh.receiveShadow = true;
+    mesh.castShadow = true;
+    this.group.add(mesh);
+    this.disposables.push(geo, mat);
+  }
+
+  /** Catch fencing around the start straight: posts, upright mesh panels and a leaning top section. */
+  private buildCatchFence(): void {
+    const sp = this.t.spacing;
+    const g = this.t.gridSample;
+    const from = g - Math.round(75 / sp);
+    const to = g + Math.round(105 / sp);
+    const side = 1;
+    const lat = side * (this.t.barrierOffset + 0.5);
+    const H0 = 0.86;
+    const H1 = 3.5;
+    const H2 = 4.6;
+    const lean = 0.9;
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    for (let i = from; i <= to; i++) {
+      const s = this.sampleAt(i);
+      const d = s.dist;
+      const x = s.x + s.rx * lat;
+      const z = s.z + s.rz * lat;
+      const y = s.y + lat * s.bank;
+      const xl = s.x + s.rx * (lat - side * lean);
+      const zl = s.z + s.rz * (lat - side * lean);
+      pos.push(x, y + H0, z, x, y + H1, z, xl, y + H2, zl);
+      uv.push(d / 1.15, 0, d / 1.15, 2.1, d / 1.15, 3.0);
+      if (i < to) {
+        const a = (i - from) * 3;
+        // Upright panel
+        idx.push(a, a + 3, a + 1, a + 1, a + 3, a + 4);
+        // Leaning top
+        idx.push(a + 1, a + 4, a + 2, a + 2, a + 4, a + 5);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const chain = this.tex('chain', () => makeChainLinkTexture(91));
+    const mat = new THREE.MeshStandardMaterial({
+      map: chain,
+      alphaMap: chain,
+      transparent: false,
+      alphaTest: 0.28,
+      side: THREE.DoubleSide,
+      roughness: 0.5,
+      metalness: 0.5,
+      color: 0xdfe4e8,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = 'catchFence';
+    mesh.castShadow = false;
+    this.detailGroup.add(mesh);
+    this.disposables.push(geo, mat);
+
+    // Posts every ~2.9 m, with a leaning arm to the top wire
+    const postStep = Math.max(1, Math.round(2.9 / sp));
+    const postParts: Part[] = [];
+    const post = new THREE.BoxGeometry(0.09, H1 - H0 + 0.2, 0.09);
+    const arm = new THREE.BoxGeometry(0.07, 1.35, 0.07);
+    for (let i = from; i <= to; i += postStep) {
+      const s = this.sampleAt(i);
+      const x = s.x + s.rx * lat;
+      const z = s.z + s.rz * lat;
+      const y = s.y + lat * s.bank;
+      const yaw = Math.atan2(s.tx, s.tz);
+      postParts.push(placed(post, x, y + (H0 + H1) / 2, z, yaw));
+      const xm = s.x + s.rx * (lat - side * lean * 0.5);
+      const zm = s.z + s.rz * (lat - side * lean * 0.5);
+      // Leaning arm: tilt in the plane across the track
+      const q = basisQuat(s.rx * side, s.rz * side);
+      q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -0.62));
+      postParts.push(placedQ(arm, xm, y + H1 + 0.5, zm, q));
+      this.counts.fencePanels++;
+    }
+    post.dispose();
+    arm.dispose();
+    const metal = new THREE.MeshStandardMaterial({ color: 0x8a9096, roughness: 0.5, metalness: 0.55 });
+    this.addMesh(postParts, metal, 'catchFencePosts', this.detailGroup);
+  }
+
+  /** Start-line gantry: lattice towers, truss beam, light pods and a readable banner. */
+  private buildCoastGantry(): void {
+    const s = this.sampleAt(0);
+    const ex = s.rx;
+    const ez = s.rz;
+    const ax = s.tx;
+    const az = s.tz;
+    const P = (lx: number, ly: number, lz: number): [number, number, number] => [s.x + ex * lx + ax * lz, s.y + ly, s.z + ez * lx + az * lz];
+    const q = basisQuat(ex, ez);
+    const span = this.t.barrierOffset + 1.0;
+    const H = 6.2;
+    const steel: Part[] = [];
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const put = (lx: number, ly: number, lz: number, sx: number, sy: number, sz: number): void => {
+      const [wx, wy, wz] = P(lx, ly, lz);
+      steel.push(placedQ(box, wx, wy, wz, q, sx, sy, sz));
+    };
+    // Two lattice towers (4 chords + horizontal and diagonal bracing) each side
+    const towerW = 0.62;
+    for (const side of [-1, 1]) {
+      const tx = side * span;
+      for (const dx of [-towerW / 2, towerW / 2]) {
+        for (const dz of [-towerW / 2, towerW / 2]) {
+          put(tx + dx, H / 2, dz, 0.12, H, 0.12);
+        }
+      }
+      for (let y = 0.8; y < H; y += 1.1) {
+        put(tx, y, -towerW / 2, towerW, 0.09, 0.09);
+        put(tx, y, towerW / 2, towerW, 0.09, 0.09);
+        put(tx - towerW / 2, y, 0, 0.09, 0.09, towerW);
+        put(tx + towerW / 2, y, 0, 0.09, 0.09, towerW);
+      }
+      // Concrete footing
+      const [fx, fy, fz] = P(tx, 0.2, 0);
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.5, 1.3), new THREE.MeshStandardMaterial({ color: 0x8f8d86, roughness: 0.95 }));
+      foot.position.set(fx, fy, fz);
+      foot.rotation.y = Math.atan2(-ez, ex);
+      foot.castShadow = true;
+      this.group.add(foot);
+      this.disposables.push(foot.geometry, foot.material as THREE.Material);
+    }
+    // Truss beam: top and bottom chords, vertical posts and zig-zag diagonals
+    const beamY = H - 0.55;
+    const halfW = span + towerW / 2;
+    for (const dz of [-towerW / 2, towerW / 2]) {
+      put(0, beamY + 0.5, dz, halfW * 2, 0.14, 0.14);
+      put(0, beamY - 0.5, dz, halfW * 2, 0.14, 0.14);
+    }
+    for (let x = -halfW + 0.6; x <= halfW - 0.6; x += 1.5) {
+      for (const dz of [-towerW / 2, towerW / 2]) {
+        put(x, beamY, dz, 0.1, 1.0, 0.1);
+        const diag = new THREE.Matrix4().compose(
+          new THREE.Vector3(...P(x + 0.75, beamY, dz)),
+          q,
+          new THREE.Vector3(1.75, 0.09, 0.09),
+        );
+        const tilt = new THREE.Matrix4().makeRotationZ(0.52 * ((Math.round((x + halfW) / 1.5) % 2) === 0 ? 1 : -1));
+        _m.copy(diag).multiply(tilt);
+        steel.push({ geo: box.clone(), matrix: _m.clone() });
+      }
+      put(x, beamY, 0, 0.1, 0.09, towerW);
+    }
+    box.dispose();
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x2a2f35, roughness: 0.5, metalness: 0.6 });
+    this.addMesh(steel, steelMat, 'gantrySteel');
+
+    // Banner with the circuit name on both faces
+    const bannerTex = textTexture(this.t.name.toUpperCase(), '#0b0e13', '#f2f5f8', 1024, 112, false);
+    bannerTex.wrapS = THREE.ClampToEdgeWrapping;
+    bannerTex.wrapT = THREE.ClampToEdgeWrapping;
+    const bannerMat = new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.6, emissive: 0x111111, emissiveIntensity: 0.2 });
+    const bannerGeo = new THREE.PlaneGeometry(span * 2 * 0.86, 0.72);
+      const [bx, by, bz] = P(0, beamY, 0);
+    void bx;
+    void by;
+    void bz;
+    for (const dir of [-1, 1]) {
+      const b = new THREE.Mesh(bannerGeo, bannerMat);
+      b.position.set(bx + ax * dir * (towerW / 2 + 0.1), by, bz + az * dir * (towerW / 2 + 0.1));
+      b.quaternion.copy(facingQuat(ax * dir, az * dir));
+      this.group.add(b);
+    }
+    // Start light pods: five dark housings with red lamps hanging under the beam
+    const podMat = new THREE.MeshStandardMaterial({ color: 0x14171a, roughness: 0.6, metalness: 0.3 });
+    const lampMat = new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xd21414, emissiveIntensity: 1.4, roughness: 0.3 });
+    const podGeo = new THREE.BoxGeometry(0.72, 0.5, 0.34);
+    const lampGeo = new THREE.CylinderGeometry(0.13, 0.13, 0.06, 12);
+    lampGeo.rotateX(Math.PI / 2);
+    const podParts: Part[] = [];
+    const lampParts: Part[] = [];
+    for (let k = 0; k < 5; k++) {
+      const lx = (k - 2) * 0.9;
+      const [px, py, pz] = P(lx, beamY - 2.05, 0);
+      for (const dir of [-1, 1]) {
+        const fq = facingQuat(ex * dir, ez * dir);
+        const ox = ex * dir * 0.2;
+        const oz = ez * dir * 0.2;
+        podParts.push(placedQ(podGeo, px + ox, py, pz + oz, fq));
+        lampParts.push(placedQ(lampGeo, px + ox * 1.12, py + 0.05, pz + oz * 1.12, fq));
+      }
+      // Hanger rod from the beam down to the pod
+      const rod = new THREE.BoxGeometry(0.06, 1.4, 0.06);
+      const [rx, ry, rz] = P(lx, beamY - 1.0, 0);
+      podParts.push(placedQ(rod, rx, ry, rz, q));
+    }
+    this.addMesh(podParts, podMat, 'gantryPods');
+    this.addMesh(lampParts, lampMat, 'gantryLamps');
+    this.disposables.push(podGeo, lampGeo, podMat, lampMat);
   }
 
   dispose(): void {

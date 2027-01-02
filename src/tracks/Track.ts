@@ -6,6 +6,37 @@ import { getCircuitDef, type TrackDef } from './circuits';
 import { buildCenterline, type CenterSample } from './centerline';
 import { TracksideDetail } from './TracksideDetail';
 import { fbm2D, NOISE_GLSL } from '../fx/noise';
+import {
+  makeAsphaltBumpTexture,
+  makeAsphaltGrainTexture,
+  makeDirtTexture,
+  makeFrondTexture,
+  makeGrassTexture,
+  makeGravelTexture,
+  makeKerbBlockTexture,
+  makeRockTexture,
+  makeSandTexture,
+  makeWoodTexture,
+  makeWornLineTexture,
+  makeConcretePanelTexture,
+} from '../fx/procTextures';
+import {
+  Sea,
+  buildDistantTerrain,
+  makeHeightTexture,
+  makeRockGeometry,
+  type SeaHeightField,
+} from '../fx/CoastScenery';
+import {
+  makeBushGeometry,
+  makeCypressGeometries,
+  makeGrassTuftGeometry,
+  makeGrassTuftTexture,
+  makeLeafBlobMaterial,
+  makeOakGeometries,
+  makePalmGeometries,
+  makePineGeometries,
+} from './vegetation';
 
 export { type CenterSample };
 
@@ -129,6 +160,14 @@ export class Track {
     sunDir: { value: new THREE.Vector3(0, 1, 0) },
     sunK: { value: 1 },
   };
+  /** Pacific Coast living sea + distant terrain (coast only) */
+  private sea: Sea | null = null;
+  private coastSunDir = new THREE.Vector3(0.42, 0.72, 0.4);
+  private coastSunColor = new THREE.Color(0xfff3dd);
+  private coastSky = new THREE.Color(0x1d5fc4);
+  private coastHaze = new THREE.Color(0xc6e0f2);
+  private coastDayK = 1;
+  private roadDetailU: { value: number } | null = null;
   trackside: TracksideDetail | null = null;
   private readonly fixedBodies: RAPIER.RigidBody[] = [];
   private readonly terrainCell: number;
@@ -160,8 +199,12 @@ export class Track {
     this.waterY = this.def.waterY ?? -50;
     this.bounds = { minX: cl.minX, maxX: cl.maxX, minZ: cl.minZ, maxZ: cl.maxZ, minY: cl.minY, maxY: cl.maxY };
 
-    // Terrain grid dimensions
-    this.terrainCell = Math.max(8, Math.min(14, Math.max(cl.maxX - cl.minX, cl.maxZ - cl.minZ) / 62));
+    // Terrain grid dimensions (the coast uses a finer grid so cliffs and beaches read clearly)
+    const spanT = Math.max(cl.maxX - cl.minX, cl.maxZ - cl.minZ);
+    this.terrainCell =
+      this.def.theme === 'coast'
+        ? Math.max(4, Math.min(7, spanT / 100))
+        : Math.max(8, Math.min(14, spanT / 62));
     this.tx0 = cl.minX - this.terrainMargin;
     this.tz0 = cl.minZ - this.terrainMargin;
     this.tnx = Math.ceil((cl.maxX - cl.minX + this.terrainMargin * 2) / this.terrainCell) + 1;
@@ -194,15 +237,20 @@ export class Track {
       {
         id: this.id,
         theme: this.def.theme,
+        coastal: this.def.theme === 'coast',
+        name: this.name,
         halfWidth: this.halfWidth,
         kerbWidth: this.kerbWidth,
         barrierOffset: this.barrierOffset,
         barrierHeight: this.barrierHeight,
+        barrierThickness: this.barrierThickness,
         sampleCount: this.sampleCount,
         spacing: this.spacing,
+        length: this.length,
         gridSample: this.gridSample,
         samples: this.samples,
         offSurface: this.def.palette.offSurface,
+        bridges: this.def.bridges,
       },
       this.world,
       (body) => this.fixedBodies.push(body),
@@ -229,27 +277,15 @@ export class Track {
   private profileHeight(s: CenterSample, idx: number, lat: number, x: number, z: number): number {
     const frac = idx / this.sampleCount;
     const theme = this.def.theme;
-    // Pacific Coast: the land side (inside the lap) has a wider flat shelf to hold the
-    // coastal highway and a parking strip outside the circuit barrier.
-    const flatRadius = this.barrierOffset + this.barrierCell() + (theme === 'coast' && lat < 0 ? 5.5 : 0);
-    const d = Math.abs(lat) - flatRadius;
     const shelf = s.y - 0.35;
+    if (theme === 'coast') return this.coastProfile(idx, lat, x, z, shelf, frac);
+    // Other themes: a flat shelf to hold the barriers and run-off.
+    const flatRadius = this.barrierOffset + this.barrierCell();
+    const d = Math.abs(lat) - flatRadius;
     if (d <= 0) return theme === 'urban' ? s.y - 0.02 : shelf;
     const blend = clamp01(d / 9);
     const n = vnoise(x * 0.045, z * 0.045) - 0.5;
     let prof: number;
-    if (theme === 'coast') {
-      if (lat > 0) {
-        // Sea side (left of the clockwise lap): drops into the ocean, also under the bridges
-        const bridge = this.inRange(frac, this.def.bridges);
-        const drop = bridge ? 1 : clamp01(d / 26);
-        prof = shelf - smooth(drop) * (shelf - (this.waterY - 3));
-        return shelf + (prof - shelf) * Math.min(1, d / 4) * blend;
-      }
-      // Cliff side (inside the lap): rock climbs inland
-      prof = shelf + Math.min(d * 0.72, 40) + n * 4.5;
-      return shelf + (prof - shelf) * blend;
-    }
     if (theme === 'alpine') {
       prof = shelf + Math.min(d * 0.5, 46) + n * 5;
     } else if (theme === 'forest') {
@@ -260,6 +296,60 @@ export class Track {
       prof = s.y - 0.02 + n * 0.04;
     }
     return shelf + (prof - shelf) * blend;
+  }
+
+  /**
+   * Pacific Coastal profile: the highway sits on a cliff-top bench. Sea side (positive lateral):
+   * a terrace for the grandstands, then a rock cliff down to a beach and the waterline. Land side:
+   * a bench for the coastal highway and parking strip, then a cliff with strata and green hills.
+   */
+  private coastProfile(idx: number, lat: number, x: number, z: number, shelf: number, frac: number): number {
+    const wY = this.waterY;
+    const inBridge = this.inRange(frac, this.def.bridges);
+    if (lat >= 0) {
+      const terraceEnd = this.barrierOffset + 12.0;
+      if (lat <= terraceEnd) return shelf;
+      const d = lat - terraceEnd;
+      const varA = vnoise(idx * 0.05 + 2.3, 4.1);
+      const varB = vnoise(x * 0.02 + 7.7, z * 0.02 + 1.3);
+      if (inBridge) {
+        // Bridge over a sea inlet: rock drops straight from the deck to the water
+        const t = smooth(clamp01(d / 7.5));
+        const rocky = (vnoise(x * 0.4, z * 0.4) - 0.5) * 1.7;
+        return shelf + (wY - 4.0 - shelf) * t + rocky * Math.sin(t * Math.PI);
+      }
+      const beachTopY = wY + 1.5 + varB * 1.2;
+      const cliffRun = 5.0 + varA * 6.5;
+      if (d < cliffRun) {
+        const t = smooth(d / cliffRun);
+        const rocky = (vnoise(x * 0.35, z * 0.35) - 0.5) * 2.0 + (vnoise(x * 0.9 + 3.3, z * 0.9) - 0.5) * 0.6;
+        return shelf + (beachTopY - shelf) * t + rocky * Math.sin(t * Math.PI) * (0.45 + varA * 1.2);
+      }
+      const d2 = d - cliffRun;
+      const beachRun = 13.0 + varB * 13.0;
+      const beachLow = wY - 2.4;
+      if (d2 < beachRun) {
+        const t = d2 / beachRun;
+        const s2 = t * t * (3 - 2 * t) * 0.55 + t * 0.45;
+        return beachTopY + (beachLow - beachTopY) * s2 + Math.sin(t * Math.PI) * 0.35 * (vnoise(x * 0.15, z * 0.15) - 0.25);
+      }
+      return beachLow - Math.min(28, (d2 - beachRun) * 0.16);
+    }
+    // Land side: bench for the highway and parking strip, then a cliff and rolling hills
+    const flatLand = this.barrierOffset + 12.0;
+    const d = -lat - flatLand;
+    if (d <= 0) return shelf;
+    const n = vnoise(x * 0.045, z * 0.045) - 0.5;
+    const cliffW = 6.5 + this.terrainCell * 0.7;
+    const hillTop = shelf + 15 + n * 4.5;
+    if (d < cliffW) {
+      const t = smooth(d / cliffW);
+      const ledges = (vnoise(x * 0.45, z * 0.45) - 0.5) * 1.5;
+      return shelf + (hillTop - shelf) * t + ledges * Math.sin(t * Math.PI);
+    }
+    const d2 = d - cliffW;
+    const hills = Math.min(d2 * 0.34, 36) + (vnoise(x * 0.03 + 4.4, z * 0.03) - 0.5) * 10 * smooth(clamp01(d2 / 30));
+    return hillTop + hills;
   }
 
   private barrierCell(): number {
@@ -378,6 +468,10 @@ export class Track {
   }
 
   private buildSurface(): void {
+    if (this.def.theme === 'coast') {
+      this.buildCoastSurface();
+      return;
+    }
     const pal = this.def.palette;
     const N = this.sampleCount;
 
@@ -522,6 +616,254 @@ export class Track {
     void N;
   }
 
+  // =============================================================================================
+  // Pacific Coast surface: asphalt material, crowned road, raised kerbs, worn lines, gravel + verge
+  // =============================================================================================
+
+  /** Road ribbon with a slight crown (centre 0, edges 4.5 cm lower; visual only, physics stays flat). */
+  private coastRoadGeometry(): THREE.BufferGeometry {
+    const N = this.sampleCount;
+    const hw = this.halfWidth;
+    const cross: Array<[number, number]> = [
+      [-1, -0.045],
+      [-0.5, -0.012],
+      [0, 0],
+      [0.5, -0.012],
+      [1, -0.045],
+    ];
+    const cols = cross.length;
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    for (let i = 0; i <= N; i++) {
+      const s = this.samples[i % N];
+      const d = i === N ? this.length : s.dist;
+      for (let k = 0; k < cols; k++) {
+        const lat = cross[k][0] * hw;
+        pos.push(s.x + s.rx * lat, s.y + lat * s.bank + cross[k][1], s.z + s.rz * lat);
+        uv.push(d / 6, k / (cols - 1));
+      }
+      if (i < N) {
+        for (let k = 0; k < cols - 1; k++) {
+          const a = i * cols + k;
+          const b = a + cols;
+          idx.push(a, b, a + 1, a + 1, b, b + 1);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  /** Raised kerb blocks: chamfered profile above the road edge on both sides. */
+  private coastKerbGeometry(): THREE.BufferGeometry {
+    const N = this.sampleCount;
+    const hw = this.halfWidth;
+    const kw = this.kerbWidth;
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    const profile: Array<[number, number, number]> = [
+      [hw, 0.0, 0.02],
+      [hw + 0.03, 0.075, 0.065],
+      [hw + kw - 0.04, 0.07, 0.175],
+      [hw + kw, 0.004, 0.22],
+    ];
+    const cols = profile.length;
+    for (const side of [-1, 1]) {
+      const base = pos.length / 3;
+      for (let i = 0; i <= N; i++) {
+        const s = this.samples[i % N];
+        const d = i === N ? this.length : s.dist;
+        for (let k = 0; k < cols; k++) {
+          const lat = side * profile[k][0];
+          pos.push(s.x + s.rx * lat, s.y + lat * s.bank + profile[k][1], s.z + s.rz * lat);
+          uv.push(d / 2.0, profile[k][2]);
+        }
+        if (i < N) {
+          for (let k = 0; k < cols - 1; k++) {
+            const a = base + i * cols + k;
+            const b = a + cols;
+            if (side > 0) idx.push(a, b, a + 1, a + 1, b, b + 1);
+            else idx.push(a, a + 1, b, a + 1, b + 1, b);
+          }
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  private buildCoastSurface(): void {
+    const pal = this.def.palette;
+    // ---- Materials ----
+    const asphaltMap = makeAsphaltGrainTexture();
+    const asphaltBump = makeAsphaltBumpTexture();
+    const roadDetailU = { value: 1 };
+    this.roadDetailU = roadDetailU;
+    const asphaltMat = new THREE.MeshStandardMaterial({
+      map: asphaltMap,
+      bumpMap: asphaltBump,
+      bumpScale: 0.7,
+      color: 0xc9cdd2,
+      roughness: 0.9,
+      metalness: 0.0,
+    });
+    asphaltMat.customProgramCacheKey = () => 'velocity-coast-asphalt';
+    asphaltMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uRoadDetail = roadDetailU;
+      shader.fragmentShader = 'uniform float uRoadDetail;\n' + NOISE_GLSL + shader.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n' + COAST_ROAD_GLSL);
+    };
+    const kerbTex = makeKerbBlockTexture('#c8232a', '#eeeee8');
+    const kerbMat = new THREE.MeshStandardMaterial({ map: kerbTex, roughness: 0.62, side: THREE.DoubleSide });
+    const lineTex = makeWornLineTexture();
+    const lineMat = new THREE.MeshStandardMaterial({ map: lineTex, color: pal.lineColor, roughness: 0.62, side: THREE.DoubleSide });
+    const gravelTex = makeGravelTexture();
+    const gravelMat = new THREE.MeshStandardMaterial({ map: gravelTex, color: 0xd8d2c6, roughness: 1.0, side: THREE.DoubleSide });
+    const grassTex = makeGrassTexture();
+    const vergeMat = new THREE.MeshStandardMaterial({ map: grassTex, color: 0xc8d8b8, roughness: 1.0, side: THREE.DoubleSide });
+    const startTex = makeTexture(256, 32, (ctx, w, h) => {
+      const cols = 16;
+      const rows = 2;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          ctx.fillStyle = (r + c) % 2 === 0 ? '#f4f4f2' : '#15171a';
+          ctx.fillRect((c * w) / cols, (r * h) / rows, w / cols, (h + 1) / rows);
+        }
+      }
+    });
+    const startMat = new THREE.MeshStandardMaterial({ map: startTex, roughness: 0.7, side: THREE.DoubleSide });
+    this.disposables.push(asphaltMap, asphaltBump, kerbTex, lineTex, gravelTex, grassTex, startTex, asphaltMat, kerbMat, lineMat, gravelMat, vergeMat, startMat);
+    this.wetMats.push(
+      { mat: asphaltMat, rough: 0.9, color: new THREE.Color(0xc9cdd2) },
+      { mat: kerbMat, rough: 0.62, color: new THREE.Color(0xffffff) },
+      { mat: gravelMat, rough: 1.0, color: new THREE.Color(0xd8d2c6) },
+    );
+
+    // ---- Road ----
+    const roadGeo = this.coastRoadGeometry();
+    const road = new THREE.Mesh(roadGeo, asphaltMat);
+    road.receiveShadow = true;
+    road.name = 'road';
+    this.group.add(road);
+    this.disposables.push(roadGeo);
+
+    // ---- Painted edge lines (worn paint) ----
+    const edgeParts: RibbonArrays[] = [];
+    for (const side of [-1, 1]) {
+      const a = side > 0 ? this.halfWidth - 0.3 : -this.halfWidth + 0.14;
+      const b = side > 0 ? this.halfWidth - 0.14 : -this.halfWidth + 0.3;
+      edgeParts.push(this.ribbonData(a, b, 0.014, 2.4));
+    }
+    const lineGeo = this.mergedRibbon(edgeParts);
+    const line = new THREE.Mesh(lineGeo, lineMat);
+    line.name = 'edgeLines';
+    this.group.add(line);
+    this.disposables.push(lineGeo);
+
+    // ---- Raised kerbs both sides ----
+    const kerbGeo = this.coastKerbGeometry();
+    const kerb = new THREE.Mesh(kerbGeo, kerbMat);
+    kerb.receiveShadow = true;
+    kerb.castShadow = true;
+    kerb.name = 'kerbs';
+    this.group.add(kerb);
+    this.disposables.push(kerbGeo);
+
+    // ---- Run-off: gravel strip + grass verge (collider surface unchanged) ----
+    const runParts: RibbonArrays[] = [];
+    const vergeParts: RibbonArrays[] = [];
+    const gravelW = 2.1;
+    for (const side of [-1, 1]) {
+      const innerA = this.halfWidth + this.kerbWidth;
+      const innerB = innerA + gravelW;
+      const outer = this.barrierOffset;
+      if (side > 0) {
+        runParts.push(this.ribbonData(innerA, innerB, -0.01, 3.0));
+        vergeParts.push(this.ribbonData(innerB, outer, -0.012, 2.0));
+      } else {
+        runParts.push(this.ribbonData(-innerB, -innerA, -0.01, 3.0));
+        vergeParts.push(this.ribbonData(-outer, -innerB, -0.012, 2.0));
+      }
+    }
+    const runGeo = this.mergedRibbon(runParts);
+    const run = new THREE.Mesh(runGeo, gravelMat);
+    run.receiveShadow = true;
+    run.name = 'gravelRunoff';
+    this.group.add(run);
+    this.disposables.push(runGeo);
+    const vergeGeo = this.mergedRibbon(vergeParts);
+    const verge = new THREE.Mesh(vergeGeo, vergeMat);
+    verge.receiveShadow = true;
+    verge.name = 'grassVerge';
+    this.group.add(verge);
+    this.disposables.push(vergeGeo);
+
+    // ---- Start / finish line ----
+    {
+      const s = this.samples[0];
+      const halfLen = 0.9;
+      const hw = this.halfWidth;
+      const corner = (lat: number, along: number): [number, number, number] => [
+        s.x + s.rx * lat + s.tx * along,
+        s.y + lat * s.bank + 0.02,
+        s.z + s.rz * lat + s.tz * along,
+      ];
+      const A0 = corner(-hw, halfLen);
+      const B0 = corner(hw, halfLen);
+      const A1 = corner(-hw, -halfLen);
+      const B1 = corner(hw, -halfLen);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute([...A0, ...B0, ...A1, ...B1], 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 0, 0, 1, 0], 2));
+      geo.setIndex([0, 2, 1, 1, 2, 3]);
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, startMat);
+      m.name = 'startLine';
+      this.group.add(m);
+      this.disposables.push(geo);
+    }
+    // The barrier visuals on the coast are the modelled Armco in TracksideDetail (colliders unchanged).
+  }
+
+  /** Texture splatting for the coast terrain: real sampled grass / sand / dirt / gravel / rock. */
+  private applyCoastSplat(mat: THREE.MeshStandardMaterial, detailU: { value: number }): void {
+    const grassTex = makeGrassTexture(41);
+    const sandTex = makeSandTexture(63);
+    const dirtTex = makeDirtTexture(52);
+    const gravelTex = makeGravelTexture(74);
+    const rockTex = makeRockTexture(87);
+    this.disposables.push(grassTex, sandTex, dirtTex, gravelTex, rockTex);
+    mat.customProgramCacheKey = () => 'velocity-terrain-coast-splat';
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uSplat = detailU;
+      shader.uniforms.uWaterY = { value: this.waterY };
+      shader.uniforms.uGrass = { value: grassTex };
+      shader.uniforms.uSand = { value: sandTex };
+      shader.uniforms.uDirt = { value: dirtTex };
+      shader.uniforms.uGravel = { value: gravelTex };
+      shader.uniforms.uRock = { value: rockTex };
+      shader.vertexShader =
+        'attribute float aSediment; attribute float aSlope; varying vec3 vWPos; varying float vSed; varying float vSlope;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vSed = aSediment; vSlope = aSlope;',
+        );
+      shader.fragmentShader =
+        'uniform float uSplat; uniform float uWaterY; uniform sampler2D uGrass; uniform sampler2D uSand; uniform sampler2D uDirt; uniform sampler2D uGravel; uniform sampler2D uRock; varying vec3 vWPos; varying float vSed; varying float vSlope;\n' +
+        NOISE_GLSL +
+        shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + COAST_SPLAT_GLSL);
+    };
+  }
+
   private buildBarrierGeometry(side: number): THREE.BufferGeometry {
     const N = this.sampleCount;
     const rows = N + 1;
@@ -597,10 +939,12 @@ export class Track {
     roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUv, 2));
     roadGeo.setIndex(roadIdx);
     roadGeo.computeVertexNormals();
-    const roadMat = new THREE.MeshStandardMaterial({ color: 0x34383e, roughness: 0.93 });
+    const hwyMap = makeAsphaltGrainTexture(19);
+    const roadMat = new THREE.MeshStandardMaterial({ map: hwyMap, color: 0xb4b8bd, roughness: 0.9 });
     const road = new THREE.Mesh(roadGeo, roadMat);
     road.receiveShadow = true;
     road.name = 'coastHighway';
+    this.disposables.push(hwyMap);
     this.group.add(road);
     this.disposables.push(roadGeo, roadMat);
 
@@ -794,7 +1138,7 @@ export class Track {
         posEroded[p + 1] = h + d;
         posEroded[p + 2] = z;
         p += 3;
-        slopeAttr[k] = clamp01(slope * 2.2);
+        slopeAttr[k] = clamp01(slope * (this.def.theme === 'coast' ? 1.0 : 2.2));
         sediment[k] = clamp01(sedMap[k] * 1.6 + Math.max(0, -d) * 0.9);
 
         const noise = vnoise(x * 0.08, z * 0.08);
@@ -836,7 +1180,8 @@ export class Track {
     this.terrainPosEroded = posEroded;
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1.0, metalness: 0.0 });
     const detailU = this.terrainDetailU;
-    mat.customProgramCacheKey = () => 'velocity-terrain-splat';
+    if (this.def.theme === 'coast') this.applyCoastSplat(mat, detailU);
+    mat.customProgramCacheKey = this.def.theme === 'coast' ? () => 'velocity-terrain-coast-splat' : () => 'velocity-terrain-splat';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uSplat = detailU;
       shader.vertexShader =
@@ -875,8 +1220,11 @@ export class Track {
           }`,
         );
     };
+    // Coast: replace the generic splat hook with the sampled grass / dirt / sand / gravel / rock set
+    if (this.def.theme === 'coast') this.applyCoastSplat(mat, detailU);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
+    mesh.name = 'terrain';
     this.group.add(mesh);
     this.terrainGeo = geo;
     this.disposables.push(geo, mat);
@@ -903,6 +1251,8 @@ export class Track {
       }
     }
     this.terrainDetailU.value = on ? 1 : 0;
+    this.trackside?.setDetail(on);
+    if (this.roadDetailU) this.roadDetailU.value = on ? 1 : 0;
   }
 
   /** Subsurface wrap lighting base level for foliage materials (0 = off). */
@@ -914,6 +1264,12 @@ export class Track {
   setSunForSss(dir: THREE.Vector3, dayK: number, cloud: number): void {
     this.sssU.sunDir.value.copy(dir);
     this.sssU.sunK.value = (0.12 + 0.88 * dayK) * (1 - cloud * 0.45);
+    // Sea lighting follows the same sun, time of day and weather as the sky
+    this.coastDayK = dayK * (1 - cloud * 0.55) + 0.06;
+    this.coastSunDir.copy(dir);
+    this.coastSunColor.setHex(this.def.palette.sunColor).multiplyScalar(0.35 + 0.85 * dayK * (1 - cloud * 0.6));
+    this.coastSky.setHex(this.def.palette.skyTop);
+    this.coastHaze.setHex(this.def.palette.fogColor);
   }
 
   private buildTerrainCollider(): void {
@@ -1160,58 +1516,220 @@ export class Track {
   }
 
   private sceneryCoast(rng: () => number): void {
-    // Palms along the cliff side (left = -1)
-    const coastClear = this.barrierOffset + 12.5;
-    const pts = this.scatter(rng, 150, { minClear: coastClear, maxSpread: 30, radius: 3, side: -1 });
-    const trunkGeo = new THREE.CylinderGeometry(0.14, 0.24, 5.6, 6);
-    trunkGeo.translate(0, 2.8, 0);
-    const crownGeo = new THREE.ConeGeometry(2.6, 1.9, 7);
-    crownGeo.translate(0, 6.2, 0);
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7a5c3c, roughness: 0.95 });
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0x3d7a34, roughness: 0.9 })
-    crownMat.name = 'sway';
-    this.disposables.push(trunkGeo, crownGeo, trunkMat, crownMat);
-    const items = pts.map((p) => ({ x: p.x, y: p.y - 0.1, z: p.z, yaw: rng() * Math.PI * 2, sx: 1, sy: 0.85 + rng() * 0.45, sz: 1 }));
-    this.addInstanced(trunkGeo, trunkMat, items, true);
-    this.addInstanced(crownGeo, crownMat, items, true);
+    const centerX = (this.bounds.minX + this.bounds.maxX) / 2;
+    const centerZ = (this.bounds.minZ + this.bounds.maxZ) / 2;
+    const span = Math.max(this.bounds.maxX - this.bounds.minX, this.bounds.maxZ - this.bounds.minZ);
 
-    // Scrub and rocks on the cliff side
-    const bushy = this.scatter(rng, 150, { minClear: coastClear, maxSpread: 60, radius: 2, side: -1 });
-    const bushGeo = new THREE.IcosahedronGeometry(1.4, 0);
-    const bushMat = new THREE.MeshStandardMaterial({ color: 0x6f8a3e, roughness: 1, flatShading: true })
-    bushMat.name = 'sway';
+    // ---- Sea: moving wave surface, depth colour, shore foam, sun glint ----
+    const hf: SeaHeightField = {
+      texture: makeHeightTexture(this.terrainHeights, this.tnx, this.tnz),
+      originX: this.tx0,
+      originZ: this.tz0,
+      cell: this.terrainCell,
+      nx: this.tnx,
+      nz: this.tnz,
+    };
+    this.sea = new Sea(hf, centerX, centerZ, this.waterY, Math.max(2600, span * 4.4), 180);
+    this.group.add(this.sea.mesh);
+    this.disposables.push(hf.texture, this.sea);
+    const outer = this.sea.makeOuterOcean(Math.max(9000, span * 14));
+    outer.userData.sharedMat = false;
+    this.group.add(outer);
+    this.disposables.push(outer.geometry, outer.material as THREE.Material);
+
+    // ---- Distant terrain: headlands in the sea and inland ridges ----
+    const dist = buildDistantTerrain(centerX, centerZ, span, this.waterY);
+    this.group.add(dist.group);
+    dist.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) this.disposables.push(m.geometry);
+    });
+    this.disposables.push(dist.group.userData.mat as THREE.Material);
+
+    // ---- Bridge piers: tall concrete piers with a crosshead under each sea bridge ----
+    const bridgeSamples: number[] = [];
+    for (let i = 0; i < 4; i++) bridgeSamples.push(1);
+    bridgeSamples.length = 0;
+    for (let i = 0; i < this.sampleCount; i++) if (this.inRange(i / this.sampleCount, this.def.bridges)) bridgeSamples.push(i);
+    const concTex = makeConcretePanelTexture(39);
+    this.disposables.push(concTex);
+    const pierMat = new THREE.MeshStandardMaterial({ map: concTex, color: 0xb8b4aa, roughness: 0.92 });
+    const pierGeo = new THREE.BoxGeometry(2.4, 1, 2.4);
+    const headGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.disposables.push(pierGeo, pierMat, headGeo);
+    const piers: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
+    const heads: typeof piers = [];
+    const pierStep = Math.max(6, Math.round(bridgeSamples.length / 9));
+    for (let k = 0; k < bridgeSamples.length; k += pierStep) {
+      const idx = bridgeSamples[k];
+      const s = this.samples[idx];
+      const deckY = s.y - 1.1;
+      const baseY = this.waterY - 4;
+      const h = deckY - baseY - 0.5;
+      piers.push({ x: s.x, y: baseY + h / 2, z: s.z, yaw: Math.atan2(s.tx, s.tz), sx: 1, sy: h, sz: 1 });
+      heads.push({
+        x: s.x,
+        y: deckY - 0.55,
+        z: s.z,
+        yaw: Math.atan2(s.tx, s.tz),
+        sx: 1.3,
+        sy: 0.85,
+        sz: (this.barrierOffset + 2.2) * 2,
+      });
+    }
+    this.addInstanced(pierGeo, pierMat, piers, false);
+    this.addInstanced(headGeo, pierMat, heads, false);
+
+    // ---- Vegetation, bushes, grass tufts and rocks ----
+    this.coastVegetation(rng, centerX, centerZ, span);
+
+    // ---- Parked cars / traffic ground stays on the bench (AmbientLife uses groundYAt) ----
+  }
+
+  /** Scatter points on the coast, kept off the road corridor, highway bench and trenches. */
+  private scatterCoast(
+    rng: () => number,
+    count: number,
+    o: { side: -1 | 1; minLat: number; maxLat: number; radius: number; minY?: number; maxY?: number },
+  ): ScatterPoint[] {
+    const out: ScatterPoint[] = [];
+    const N = this.sampleCount;
+    let guard = 0;
+    while (out.length < count && guard < count * 16) {
+      guard++;
+      const idx = Math.floor(rng() * N);
+      const s = this.samples[idx];
+      const lat = o.side * (o.minLat + rng() * (o.maxLat - o.minLat));
+      const along = (rng() - 0.5) * 6;
+      const x = s.x + s.rx * lat + s.tx * along;
+      const z = s.z + s.rz * lat + s.tz * along;
+      const y = this.terrainHeightAt(x, z);
+      if (!isFinite(y)) continue;
+      if (o.minY !== undefined && y < o.minY) continue;
+      if (o.maxY !== undefined && y > o.maxY) continue;
+      const need = this.barrierOffset + 12.4 + o.radius;
+      let ok = true;
+      for (let j = 0; j < N; j += 2) {
+        const q = this.samples[j];
+        const dx = q.x - x;
+        const dz = q.z - z;
+        if (dx * dx + dz * dz < need * need) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
+      out.push({ x, y, z, idx, lat, dist: s.dist });
+    }
+    return out;
+  }
+
+  private coastVegetation(rng: () => number, _cx: number, _cz: number, _span: number): void {
+    const wY = this.waterY;
+    const bOff = this.barrierOffset;
+    // ---- Materials and species geometry ----
+    const frondTex = makeFrondTexture(59);
+    const frondMat = new THREE.MeshStandardMaterial({ map: frondTex, alphaTest: 0.32, side: THREE.DoubleSide, roughness: 0.85, color: 0xc8d2a4 });
+    frondMat.name = 'sway';
+    const woodTex = makeWoodTexture(43);
+    const palmTrunkMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0xa08e74, roughness: 0.95 });
+    const barkMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0x8c7a64, roughness: 0.95 });
+    const crownMat = makeLeafBlobMaterial();
+    const palm = makePalmGeometries(frondMat, palmTrunkMat);
+    const cypress = makeCypressGeometries();
+    const pine = makePineGeometries();
+    const oak = makeOakGeometries();
+    this.disposables.push(frondTex, frondMat, woodTex, palmTrunkMat, barkMat, crownMat, palm.trunk, palm.crown, cypress.trunk, cypress.crown, pine.trunk, pine.crown, oak.trunk, oak.crown);
+
+    const makeItems = (pts: ScatterPoint[], sMin: number, sMax: number, hMin: number, hMax: number): Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> =>
+      pts.map((p) => {
+        const sx = sMin + rng() * (sMax - sMin);
+        return { x: p.x, y: p.y - 0.25, z: p.z, yaw: rng() * Math.PI * 2, sx, sy: hMin + rng() * (hMax - hMin), sz: sx };
+      });
+
+    // Palms: the coast bluff and beach edge on the sea side, plus a grove on the land shelf edge
+    const palmSea = this.scatterCoast(rng, 200, { side: 1, minLat: bOff + 14, maxLat: 50, radius: 1.6, minY: wY + 1.1, maxY: wY + 15 });
+    const palmLand = this.scatterCoast(rng, 90, { side: -1, minLat: bOff + 14, maxLat: 38, radius: 1.8, minY: wY + 1.1 });
+    const palmPts = [...palmSea, ...palmLand];
+    this.addInstanced(palm.trunk, palm.trunkMat, makeItems(palmPts, 0.85, 1.25, 0.85, 1.25), true);
+    this.addInstanced(palm.crown, palm.frondMat, makeItems(palmPts, 0.85, 1.25, 0.85, 1.25), true);
+
+    // Cypress: dark wind-bent evergreens on the hills and the bluff
+    const cypPts = [...this.scatterCoast(rng, 190, { side: -1, minLat: bOff + 15, maxLat: 100, radius: 2.2 }), ...this.scatterCoast(rng, 60, { side: 1, minLat: bOff + 16, maxLat: 70, radius: 2.2, minY: wY + 1.6 })];
+    this.addInstanced(cypress.trunk, barkMat, makeItems(cypPts, 0.85, 1.3, 0.85, 1.35), true);
+    this.addInstanced(cypress.crown, crownMat, makeItems(cypPts, 0.85, 1.3, 0.85, 1.35), true);
+
+    // Coastal pines: umbrella crowns on the cliff tops inland
+    const pinePts = this.scatterCoast(rng, 230, { side: -1, minLat: bOff + 16, maxLat: 110, radius: 2.4 });
+    this.addInstanced(pine.trunk, barkMat, makeItems(pinePts, 0.85, 1.35, 0.85, 1.4), true);
+    this.addInstanced(pine.crown, crownMat, makeItems(pinePts, 0.85, 1.35, 0.85, 1.4), true);
+
+    // Broadleaf oaks: denser, rounder crowns in the sheltered gullies
+    const oakPts = this.scatterCoast(rng, 190, { side: -1, minLat: bOff + 15, maxLat: 90, radius: 2.4 });
+    this.addInstanced(oak.trunk, barkMat, makeItems(oakPts, 0.8, 1.25, 0.8, 1.3), true);
+    this.addInstanced(oak.crown, crownMat, makeItems(oakPts, 0.8, 1.25, 0.8, 1.3), true);
+
+    // Bushes: cliff tops, bluff and the strip behind the terrace
+    const bushGeo = makeBushGeometry();
+    const bushMat = makeLeafBlobMaterial();
     this.disposables.push(bushGeo, bushMat);
-    const cols = [new THREE.Color(0x8a7a5c), new THREE.Color(0x6f8a3e), new THREE.Color(0x9a8a6a)];
+    const bushPts = [...this.scatterCoast(rng, 300, { side: -1, minLat: bOff + 14, maxLat: 70, radius: 1.0, minY: wY + 8 }), ...this.scatterCoast(rng, 130, { side: 1, minLat: bOff + 15, maxLat: 55, radius: 1.0, minY: wY + 1.4 })];
     this.addInstanced(
       bushGeo,
       bushMat,
-      bushy.map((p) => ({ x: p.x, y: p.y + 0.5, z: p.z, yaw: rng() * 6, sx: 0.7 + rng() * 1.5, sy: 0.5 + rng() * 0.9, sz: 0.7 + rng() * 1.5, color: cols[Math.floor(rng() * 3)] })),
+      bushPts.map((p) => ({ x: p.x, y: p.y - 0.1, z: p.z, yaw: rng() * 6, sx: 0.7 + rng() * 1.0, sy: 0.55 + rng() * 0.85, sz: 0.7 + rng() * 1.0 })),
+      false,
     );
 
-    // Water plane
-    const waterGeo = new THREE.PlaneGeometry(5200, 5200);
-    waterGeo.rotateX(-Math.PI / 2);
-    const waterMat = new THREE.MeshStandardMaterial({ color: 0x1e6f9e, roughness: 0.18, metalness: 0.25, transparent: true, opacity: 0.94 });
-    const water = new THREE.Mesh(waterGeo, waterMat);
-    water.position.y = this.waterY;
-    this.group.add(water);
-    this.disposables.push(waterGeo, waterMat);
+    // Rocks: shore boulders in the surf and fallen blocks on the cliff slopes
+    const rockTex = makeRockTexture(87);
+    const rockMat = new THREE.MeshStandardMaterial({ map: rockTex, vertexColors: false, roughness: 1.0, flatShading: true, color: 0xb0a48f });
+    const rockGeo = makeRockGeometry(3, 1);
+    this.disposables.push(rockTex, rockMat, rockGeo);
+    const shoreRocks = this.scatterCoast(rng, 90, { side: 1, minLat: bOff + 22, maxLat: 80, radius: 1.2, minY: wY - 1.4, maxY: wY + 6 });
+    const cliffRocks = this.scatterCoast(rng, 50, { side: -1, minLat: bOff + 13.5, maxLat: 26, radius: 1.2, minY: wY + 6 });
+    this.addInstanced(
+      rockGeo,
+      rockMat,
+      [...shoreRocks, ...cliffRocks].map((p) => ({ x: p.x, y: p.y + 0.1, z: p.z, yaw: rng() * 6, sx: 0.8 + rng() * 2.4, sy: 0.6 + rng() * 1.6, sz: 0.8 + rng() * 2.4 })),
+      true,
+    );
 
-    this.scatterGrass(rng, 140, 26);
-
-    // Bridge piers
-    const bridgeSamples: number[] = [];
-    for (let i = 0; i < this.sampleCount; i++) if (this.inRange(i / this.sampleCount, this.def.bridges)) bridgeSamples.push(i);
-    const pierGeo = new THREE.BoxGeometry(1.9, 1, 1.9);
-    const pierMat = new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.9 });
-    this.disposables.push(pierGeo, pierMat);
-    const piers: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
-    for (let k = 0; k < bridgeSamples.length; k += Math.max(4, Math.floor(bridgeSamples.length / 12))) {
-      const s = this.samples[bridgeSamples[k]];
-      const h = s.y - this.waterY + 3;
-      piers.push({ x: s.x, y: this.waterY - 3 + h / 2, z: s.z, yaw: 0, sx: 1, sy: h, sz: 1 });
+    // Grass tufts close to the road: terrace strip on the sea side and the cliff top on the land side
+    const tuftGeo = makeGrassTuftGeometry();
+    const tuftTex = makeGrassTuftTexture();
+    const tuftMat = new THREE.MeshStandardMaterial({ map: tuftTex, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 1.0, color: 0xa8b890 });
+    tuftMat.name = 'sway';
+    this.disposables.push(tuftGeo, tuftTex, tuftMat);
+    const tufts: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
+    const g = this.gridSample;
+    const nearStart = (idx: number): number => {
+      let d = idx - g;
+      if (d > this.sampleCount / 2) d -= this.sampleCount;
+      if (d < -this.sampleCount / 2) d += this.sampleCount;
+      return d * this.spacing;
+    };
+    let guard = 0;
+    while (tufts.length < 900 && guard < 7000) {
+      guard++;
+      const idx = Math.floor(rng() * this.sampleCount);
+      const s = this.samples[idx];
+      const side = rng() < 0.42 ? 1 : -1;
+      const lat = side > 0 ? bOff + 1.0 + rng() * 10.4 : bOff + 13.2 + rng() * 24;
+      const along = (rng() - 0.5) * 3;
+      const x = s.x + s.rx * lat + s.tx * along;
+      const z = s.z + s.rz * lat + s.tz * along;
+      const y = this.terrainHeightAt(x, z);
+      if (y < wY + 1.4) continue;
+      // Keep the grandstand and catch-fence apron clear of tufts
+      if (side > 0) {
+        const dist = nearStart(idx);
+        if (dist > -34 && dist < 58) continue;
+      }
+      const sc = 0.7 + rng() * 0.9;
+      tufts.push({ x, y: y - 0.02, z, yaw: rng() * Math.PI, sx: sc, sy: sc * (0.75 + rng() * 0.7), sz: sc });
     }
-    this.addInstanced(pierGeo, pierMat, piers, false);
+    this.addInstanced(tuftGeo, tuftMat, tufts, false);
   }
 
   private sceneryAlpine(rng: () => number): void {
@@ -1529,6 +2047,8 @@ export class Track {
   }
 
   private buildGantry(): void {
+    // The coast uses the modelled lattice start gantry built in TracksideDetail.
+    if (this.def.theme === 'coast') return;
     const s = this.samples[0];
     const g = new THREE.Group();
     g.position.set(s.x, s.y, s.z);
@@ -1825,6 +2345,7 @@ export class Track {
     this.swayUniforms.carVel.value.copy(vel);
     const target = enabled ? 0.24 : 0.0;
     for (const a of this.swayAmps) a.value = target;
+    this.sea?.update(time, this.coastSunDir, this.coastSunColor, this.coastSky, this.coastHaze, Math.max(0, Math.min(1, this.coastDayK)));
   }
 
   swayStats(): { meshes: number; enabled: boolean } {
@@ -1847,6 +2368,75 @@ export class Track {
 }
 
 export { Track as Circuit };
+
+/** Procedural asphalt detail (patches, tar seams, racing-line rubber) added inside map_fragment. */
+const COAST_ROAD_GLSL = /* glsl */ `
+if (uRoadDetail > 0.001) {
+  float along = vMapUv.x * 6.0;
+  float across = vMapUv.y;
+  float macro = vFbm(vec2(along * 0.04, across * 1.4) + 3.0);
+  diffuseColor.rgb *= 0.84 + 0.32 * macro;
+  // Repair patches with straight edges
+  vec2 pp = vec2(along * 0.055, across * 2.2);
+  vec2 pid = floor(pp);
+  float ph = vHash21(pid + 7.0);
+  float pm = step(0.74, ph) * smoothstep(0.03, 0.06, fract(pp.x)) * smoothstep(0.10, 0.14, fract(pp.y)) * (1.0 - smoothstep(0.86, 0.90, fract(pp.y)));
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (ph > 0.88 ? 1.26 : 0.70), pm);
+  // Tar seams: one wandering longitudinal seam and transverse joints
+  float seamL = 1.0 - smoothstep(0.0, 0.005, abs(across - (0.52 + 0.07 * sin(along * 0.07))));
+  float seamT = 1.0 - smoothstep(0.0004, 0.0014, abs(fract(along / 43.0 + 0.5) - 0.5));
+  diffuseColor.rgb *= 1.0 - 0.5 * max(seamL, seamT);
+  // Faint tyre rubber in the racing line: wandering band with two wheel tracks
+  float line = 0.5 + 0.13 * sin(along * 0.03 + 1.7) + 0.05 * sin(along * 0.11);
+  float body = exp(-pow((across - line) / 0.12, 2.0));
+  float w1 = exp(-pow((across - line - 0.085) / 0.035, 2.0));
+  float w2 = exp(-pow((across - line + 0.085) / 0.035, 2.0));
+  float grain = 0.55 + 0.45 * vFbm(vec2(along * 0.9, across * 22.0));
+  float rubber = (body * 0.20 + (w1 + w2) * 0.10) * grain;
+  diffuseColor.rgb *= 1.0 - rubber;
+  diffuseColor.rgb *= 0.94 + 0.10 * vNoise(vec2(along * 0.15, across * 5.0));
+}
+`;
+
+/** Texture splatting for the coast ground: grass, dirt, sand, gravel and banded cliff rock. */
+const COAST_SPLAT_GLSL = /* glsl */ `
+if (uSplat > 0.001) {
+  vec2 wp = vWPos.xz;
+  float hAbove = vWPos.y - uWaterY;
+  float macro = vFbm(wp * 0.016 + 4.2);
+  float mid = vFbm(wp * 0.085 + 1.3);
+  float micro = vFbm(wp * 3.1 + 7.7);
+  float rockW = smoothstep(0.86, 1.0, vSlope + (mid - 0.5) * 0.12);
+  // Cliff rock: strata run along height, warped by noise so the bands are not ruler straight
+  vec2 ruv = vec2((wp.x + wp.y) * 0.045 + vFbm(wp * 0.03) * 0.1, vWPos.y * 0.085 + vFbm(wp * 0.045) * 0.22);
+  vec3 rock = texture2D(uRock, ruv).rgb * vec3(0.52, 0.47, 0.41);
+  rock *= 0.62 + 0.7 * texture2D(uRock, ruv * 1.7 + 0.37).g;
+  rock *= 0.66 + 0.55 * vFbm(wp * 0.9 + 3.3);
+  // Sand at the shore: low ground just above the sea and on gentle slopes
+  float sandW = (1.0 - smoothstep(1.2, 3.8 + macro * 2.2, hAbove + (mid - 0.5) * 1.4)) * (1.0 - rockW);
+  vec3 sand = texture2D(uSand, wp * 0.15).rgb * (0.62 + 0.5 * texture2D(uSand, wp * 0.52 + 0.3).g);
+  // Grass on the hills
+  vec3 grass = texture2D(uGrass, wp * 0.11).rgb * (0.55 + 0.6 * texture2D(uGrass, wp * 0.37 + 0.31).g);
+  // Dirt patches
+  float dirtW = smoothstep(0.5, 0.72, vFbm(wp * 0.035 + 8.1) + (mid - 0.5) * 0.3) * (1.0 - sandW);
+  vec3 dirt = texture2D(uDirt, wp * 0.13).rgb * (0.64 + 0.5 * texture2D(uDirt, wp * 0.5 + 0.2).g);
+  // Gravel patches
+  float gravelW = smoothstep(0.64, 0.80, vFbm(wp * 0.06 + 2.7)) * (1.0 - sandW) * (1.0 - rockW * 0.7);
+  vec3 gravel = texture2D(uGravel, wp * 0.19).rgb * (0.64 + 0.5 * texture2D(uGravel, wp * 0.71 + 0.5).g);
+  grass *= 0.82 + 0.36 * vFbm(wp * 0.55 + 6.1);
+  vec3 base = mix(grass, dirt, dirtW * 0.85);
+  base = mix(base, gravel, gravelW * 0.8);
+  base = mix(base, sand * 0.88, clamp(sandW, 0.0, 1.0));
+  base = mix(base, rock, rockW);
+  base *= 0.88 + 0.24 * micro;
+  // Wet dark band just above the waterline
+  float wet = 1.0 - smoothstep(0.1, 1.1, hAbove);
+  base *= 1.0 - 0.38 * wet;
+  // Keep a little of the track palette colour
+  base = mix(base, base * (diffuseColor.rgb * 2.2), 0.14);
+  diffuseColor.rgb = mix(diffuseColor.rgb, base, uSplat);
+}
+`;
 
 
 /** Vertex replacement: wind sway (world space) + push from a passing car. */

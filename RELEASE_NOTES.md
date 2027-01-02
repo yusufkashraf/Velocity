@@ -1,3 +1,15 @@
+# Velocity — Release notes (Pacific Coastal scenery rebuild)
+
+## Pacific Coastal scenery (shared systems, coast switched on)
+
+- **Ground materials (`src/fx/procTextures.ts`, `src/tracks/Track.ts`)**: procedural asphalt (fine grain + bump, repair patches, tar seams, racing-line rubber, slight road crown), and a sampled ground splat for the coast terrain: grass, dirt, sand, gravel and banded cliff rock, blended by slope, height above the sea and noise (textures tile at two scales). Medium+ preset; Low keeps the plain material.
+- **Kerbs and edges**: raised chamfered kerb blocks with worn red/white paint, worn painted edge lines, gravel run-off strip and grass verge with their own materials. Collider layout is unchanged.
+- **Trackside furniture (`src/tracks/TracksideDetail.ts`)**: W-beam Armco with posts and bolts, concrete retaining wall with panel joints and stains, catch fencing, modelled marshal posts, braking and distance boards and sponsor boards with readable text at real scale, and a lattice start gantry with light pods and a banner.
+- **Grandstands and crowd**: modelled tiers, bucket seats, roof, trusses and back wall, plus an instanced seated crowd (shirt / skin colours). The old crowd texture is removed for every circuit.
+- **Coast (`src/fx/CoastScenery.ts`, `Track.coastProfile`)**: cliff-top highway with a terrace, cliff, beach and rock shore; a sea shader with moving waves, depth colour, shore foam and sun glint driven by the existing time of day and weather; distant headlands and haze.
+- **Vegetation (`src/tracks/vegetation.ts`)**: modelled palms, cypress, coastal pines and oaks (trunk, branches, leaf crowns), bushes, grass tufts and rocks, instanced and swaying in the wind.
+- **Unchanged**: physics, AI, car handling, HUD, car models, other four circuits and the endless modes. Race harness: solo Coast expert 54.15 / 54.43 s, 0 resets; penalty test 2 penalties at 23.41 s; Coast 2-lap race winner R. VEGA, player P6, 0 DNF.
+
 # Velocity — Release notes (Stage 1 of the realism overhaul: wheels, car bodies, civilians)
 
 ## Stage 1 changes
