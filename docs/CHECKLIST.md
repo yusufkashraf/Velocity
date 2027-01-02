@@ -1,7 +1,40 @@
 # Velocity feature checklist
 
 Status values: **Done**, **Partial**, **Not started**.
-Last updated: GT3 engine audio turn (eight correct layouts, turbo/blow-off, gearbox whine, cockpit/exterior mix, master limiter, AI + ghost spatial engine audio, `npm run audio` probe and WAVs). See `docs/AUDIO.md`.
+Last updated: GT3 physics overhaul (real per-car engines, BoP weights, drivetrains, aero, grip, ESC fix, smoke threshold, road noise, cockpit FOV). See `docs/PHYSICS.md`.
+
+## 15. GT3 physics and handling overhaul
+
+Source data: `plans/gt3-specs.md`; gaps filled from published figures (Mustang torque/weight, weight
+splits, gear ratios, downforce/drag, suspension rates) are listed in `docs/PHYSICS.md`.
+
+| Item | Status | Where / result |
+| --- | --- | --- |
+| Engine and driveline per car | Done | `src/vehicles/cars.ts`: real torque curve, peak-power rpm, redline (Kestrel 9250, Hikari 7000, Sovereign 7000, Huracán/R8 8500, Mustang 7500, AMG 7800, McLaren 7500), 6-speed sequential ratios, final drive, shift times 55–60 ms. Turbo boost build in `Drivetrain.ts` (55 % → 100 % with lag; no anti-lag); NA cars keep a linear top end |
+| Mass and drivetrain | Done | FIA BoP minimum weights 1250 / 1270 / 1288 / 1300 / 1260 / 1265 / 1350 / 1250 kg and real weight splits (43/57, 40/60, 53/47, 53/47, 43/57, 51/49, 53/47, 42/58). Hikari and Zephyr are RWD (`layout: 'RWD'`), descriptions and classes updated |
+| Handling and aero | Done | Slick tyres (grip 1.53–1.57, load sensitivity 0.08), race springs/dampers/ARBs, CoG 0.32–0.35 m, speed-squared downforce 819–944 kg at 200 km/h with 40–44 % front share and CdA 1.26–1.45. ESC yaw cap now uses tyre grip + downforce instead of a fixed 0.95 g, so it no longer brakes the front wheels in every hard corner. Measured steer test (Aurelia): 1.35–1.44 g at 85 km/h, 1.66–1.82 g at 140 km/h, ESC off, neutral balance |
+| Tyre smoke | Done | `src/fx/Effects.ts`: smoke and skid marks only above ~12° slip angle or 24 % slip ratio (was ~4.8° / 21 %); no smoke in a normal corner |
+| Wheel-spin solver / ABS | Done | `src/vehicles/Car.ts`: restart from rolling speed deep in the force tail, no reverse rotation on a forward-moving car, ABS releases harder past threshold; fixes locked fronts dragging a car to a stop |
+| Balance of performance | Done | Solo Coast Expert seed 777: 50.517 / 50.592 / 50.600 / 50.708 / 50.542 / 50.667 / 50.667 / 50.458 s — spread 0.250 s (before 51.8–55.0 s across the six cars recorded, spread 3.2 s); all 0 resets, 0 off-track. Lap times are independent of graphics preset (fixed 120 Hz physics) |
+| AI and race results | Done | Coast 2-lap race: winner R. VEGA, 6 finishers, 0 DNF, 0 resets, spread 4.33 s; seed sweep 1/777/4242 spreads 9.4 / 3.3 / 4.1 s, 0 DNF. `RaceSession.ts`: no stopped-hazard flag in the 1.6 s launch window |
+| Sense of speed | Done | Speed-based FOV already on the chase camera; cockpit and hood cameras now add +5° / +6° with speed when dynamic FOV is on. Motion blur remains optional (High/Ultra + setting). Wind noise existed; added road/tyre noise rising with speed in `Audio.ts`. Subtle camera shake unchanged. HUD speed and dash gauges read true `speedAbs * 3.6` with no smoothing |
+| Not touched | Done | `EngineAudio.ts` voices, car body / cockpit geometry, `scripts/shots.mjs` |
+| Typecheck / build | Done | `npm run typecheck` pass, `npm run build` pass |
+| Penalty test (Forest) | Changed | 1 penalty (+1 s), first off-limit hit 13.74 s, car then stopped against the barrier at full throttle/no steering; still issues penalties and shows the flash (previously 2 penalties / 17.96 s) |
+| Shots | Done | Targeted `npm run shots` views after the build: cockpit drive/dash, coast chase and AI pack PNGs read |
+| Docs | Done | `docs/PHYSICS.md`, this section, `RELEASE_NOTES.md` |
+
+### Remaining faults / not verified
+
+- Baseline lap times for Aurelia and Kestrel were not recorded (the baseline harness output was
+  cut); all other six baseline times are listed in `docs/PHYSICS.md`.
+- Turbo boost build and the new road-noise layer were verified by physics/code inspection and the
+  harness, not by ear; the new redlines and engine sounds need a listening check.
+- Handling feel (planted, turn-in, ability to catch a slide) was measured with a steady-corner
+  test and AI laps, not driven by hand.
+- The full `npm run shots` set (garage/ortho/all circuits/endless) was not re-rendered this turn
+  because SwiftShader took ~30–40 s per PNG; only the targeted cockpit and coast views were
+  refreshed. Car bodies and cockpits did not change.
 
 ## 14. GT3 engine audio round
 

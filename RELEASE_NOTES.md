@@ -1,5 +1,35 @@
 # Velocity — Release notes (GT3 cockpits, live gauges, bodies, aero, wheels, liveries)
 
+## GT3 physics and handling overhaul (turn 24)
+
+Scope: vehicle physics and handling for all eight GT3 cars, plus the small supporting changes
+listed below. Bodies, cockpit geometry and the `EngineAudio.ts` voices are untouched.
+
+- **Real per-car engine and driveline** from `plans/gt3-specs.md`: torque curve, peak-power rpm,
+  redline (Kestrel 9250, Hikari 7000, Sovereign 7000, Huracán/R8 8500, Mustang 7500, AMG 7800,
+  McLaren 7500), 6-speed sequential ratios, final drive and 55–60 ms shift times. Turbo cars
+  (Hikari, Sovereign, McLaren) get a boost-build model with lag (55 % → 100 % torque, no
+  anti-lag); NA cars keep a linear top end.
+- **Real mass and drivetrain**: FIA BoP minimum weights (1250–1350 kg), real weight splits,
+  Hikari and Zephyr changed to rear-wheel drive.
+- **Handling and aero**: slick tyre grip (1.53–1.57) and lower load sensitivity, race spring /
+  damper / ARB rates, lower centre of gravity, speed-squared downforce (819–944 kg at 200 km/h)
+  with front/rear balance and realistic drag. Fixed the ESC yaw cap that braked the front wheels
+  in every corner above 0.95 g (main cause of understeer), and made the wheel-spin solve and ABS
+  recover from lock-ups. Smoke and skid marks now appear only on real slides (~12° slip angle).
+- **Balance of performance**: all eight cars within 0.250 s per lap on Coast (50.458–50.708 s,
+  0 resets, 0 off-track; before 51.8–55.0 s across six recorded cars). Race: 0 DNF, 0 resets,
+  close pack. Launch-hazard AI fix in `RaceSession.ts` keeps the grid together at the start.
+- **Sense of speed**: speed-based FOV on chase, cockpit and hood cameras; optional motion blur
+  (High/Ultra + setting); wind noise plus a new road/tyre noise layer that rises with speed;
+  subtle camera shake; true-speed speedometer and dash with no smoothing.
+- **Verification**: `npm run typecheck` and `npm run build` pass; race harness and targeted
+  `npm run shots` PNGs checked. Full shot set was not re-rendered (SwiftShader ~30–40 s/PNG).
+  See `docs/PHYSICS.md` for the per-car table and all measured numbers.
+- **Open items**: Mustang torque, weight splits, gear ratios and downforce/drag are filled from
+  published/typical GT3 figures (listed in `docs/PHYSICS.md`); need a listening check on the new
+  redlines / turbo build and a hands-on feel check.
+
 ## GT3 engine audio round (turn 23)
 
 Scope: engine and gearbox sound only (`src/systems/EngineAudio.ts`, `src/systems/Audio.ts`);
