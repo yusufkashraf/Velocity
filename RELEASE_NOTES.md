@@ -1,5 +1,51 @@
 # Velocity — Release notes (GT3 cockpits, live gauges, bodies, aero, wheels, liveries)
 
+## GT3 cockpit closing round (turn 22)
+
+Scope: cockpit display, rear-view mirror, cockpit HUD layout, interior shading, shots and docs only.
+Exterior bodies, aero, wheels, liveries, handling, physics constants, scenery and audio are
+unchanged.
+
+- **Digital cluster fully readable from the driver eye** (`src/vehicles/CarModel.ts`). The dash top
+  pad sits in front of the display plane, so from the eye only the top ~150 of the 256 canvas rows
+  were visible and the rpm bar (rows 188..214) was hidden behind it on all five digital cars
+  (Aurelia, Hikari, Zephyr, AMG, McLaren). The whole readout is now laid out inside rows 0..142:
+  GEAR box (x 8..126, rows 10..140), speed digits (92 px, baseline row 44), KM/H and the rpm
+  value + scale row at row 96, rpm bar rows 112..134 with the redline tick. The display plane, pod
+  and steering wheel are unchanged, so the wheel sits where the driver's hands are. Verified from
+  the eye point on all five digital cars (`cockpit_hikari_idle.png` / `cockpit_hikari_drive.png`
+  show gear, speed, KM/H, rpm number, scale and the full bar).
+- **Rear-view mirror reads like a mirror** (`src/fx/Mirrors.ts`, call in `src/game/DriveSession.ts`).
+  The old mirror sampled 28 % of a 3:1 target through a 30 degree vertical FOV (0.8:1 of picture
+  squeezed into a 3.71:1 mirror -> stretched kerbs and crowd), the camera sat at a fixed point
+  that was inside the roof on the full-dash cars, and the windscreen glass pass veiled the lower
+  part of the live image. New: 4:1 target (512x128 real, 256x64 low), 8 degree vertical FOV, the
+  rear-view mirror samples 92 % of the width (28.9 x 8 degrees = 3.68:1) and the door mirrors
+  26 % x 65 % (1.6:1); the camera sits above the roof trailing edge (`cabin.roofRear`) and above
+  the car's own wing, pitched 1.5 degrees down, with up following the car so the horizon stays
+  level; the mirror materials are transparent with depth test off so they draw in the transparent
+  pass after the windscreen glass; the image is flipped left/right like a real mirror.
+- **Cockpit HUD at the screen edges** (`src/ui/Hud.ts`, `src/style.css`). The HUD gets a
+  `hud-cockpit` class while the camera is "Cockpit". The lap / race / endless panel is scaled to
+  0.72 and pinned to the top-left corner; the speed / rpm / gear cluster (same elements) moves
+  under the minimap in the top-right corner and is shrunk (250 px wide, 46 px speed, 40 px gear
+  box). Nothing sits over the dash, switch panel, telltales, centre data screen or the door.
+  Chase and hood HUD are unchanged.
+- **Interior shading** (`src/vehicles/CarModel.ts`). Interior parts now receive the exterior
+  shell's sun shadow (roof, pillars, wing) but do not cast shadows themselves, so the cabin is
+  shaded and the under-dash and footwell areas go dark. No shadow acne stripes (those came from
+  interior self-shadowing).
+- **Telltale labels fit their cells**: long labels (ENGINE 55 %, HANDBRAKE) are measured and the
+  font shrinks if needed, so the strip never overlaps.
+- **Shots**: all 24 per-car cockpit shots re-rendered; new `cockpit_telltales.png` (TC OFF, ABS
+  OFF, PIT LIMIT, ENGINE 55 %, HANDBRAKE, gear N), `cockpit_night.png` (22:30 clear) and
+  `cockpit_rain.png` (10:30 heavy rain); `coast/alpine/forest/desert/urban_cockpit.png` and
+  `endless_highway/mountain/scenic_cockpit.png` re-rendered with the new interior. `scripts/shots.mjs`
+  has a `--cockpit-only` flag for the circuit/endless blocks.
+- **Checks**: `npm run typecheck` pass, `npm run build` pass, race harness identical to turn 21
+  (Sovereign 55.02 / 55.40 s, AMG 52.06 / 52.04 s, McLaren 51.87 / 51.81 s, race winner R. VEGA,
+  player P6, 0 DNF, spread 5.01 s).
+
 ## GT3 cockpit interiors and live gauges (turn 21)
 
 Scope: cockpit interior, instrument displays and the cockpit camera aim only. Exterior bodies, aero,

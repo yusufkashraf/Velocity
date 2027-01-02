@@ -34,11 +34,16 @@ npm run shots -- --only=coast      # one circuit (all its views)
 npm run shots -- --only=aurelia,sovereign   # one or more garage cars
 npm run shots -- --only=garage,forest,endless
 npm run shots -- --views=ortho,chase --only=amg,mclaren   # only ortho + chase views
+npm run shots -- --no-build --views=circuit --cockpit-only --only=coast,alpine,forest,desert,urban,highway,mountain,scenic
+                                    # re-render only the cockpit shot of the circuits / endless modes
 ```
 
 `--views=` takes any of `garage` (the four perspective garage views), `ortho`, `chase` and
 `cockpit`; the default is all four. The per-car ortho + chase run is the quick GT3 check;
-`--views=cockpit --only=<car>` re-renders the three cockpit shots of one car.
+`--views=cockpit --only=<car>` re-renders the three cockpit shots of one car. The first car
+picked in a cockpit run also renders `cockpit_telltales.png` (TC OFF, ABS OFF, PIT LIMIT, ENGINE
+55 %, HANDBRAKE, gear N), `cockpit_night.png` (22:30 clear) and `cockpit_rain.png` (10:30 heavy
+rain). `--cockpit-only` limits the circuit and endless blocks to their `_cockpit.png` shot.
 
 Each cockpit shot prints two log lines: the HUD telemetry (`g.drive.getTelemetry()`) and the
 values the model last painted on the dash (`model.cockpitState()`), so the gauge numbers in the

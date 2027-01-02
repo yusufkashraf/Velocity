@@ -2473,3 +2473,88 @@ McLaren 6322/7500 -> 5 green), HUD speed/gear equal the dash speed/gear.
 | Coast 2-lap race, player Sovereign GT | winner R. VEGA (Aurelia, 112.18 s), player P6 (117.19 s), 6 finishers, 0 DNF, spread 5.01 s, top 192 km/h |
 | Penalty test (Forest) | 2 penalties, +1 s each, flash shown, hit 13.99 s, 21.07 s run, max lateral 6.38 m, final 5 km/h |
 | Qualifying + points | order ai1, ai2, player, ai3, ai4, ai5 (player P3); points 10/8/6/5/4/3; race 2 order ai1..ai5, player P6 |
+
+## Turn 22 — GT3 cockpit closing round
+
+Scope: cockpit display layout, rear-view mirror, cockpit HUD layout, interior shading, shots and
+docs. Exterior bodies, aero, wheels, liveries, handling, physics, scenery and audio untouched.
+
+### Changes
+
+- `src/vehicles/CarModel.ts` (digital display): all readouts moved into canvas rows 0..142 (GEAR
+  box x 8..126 rows 10..140; speed 92 px baseline row 44 at right x 500; KM/H right x 500 row 96;
+  rpm text left x 136 row 96; scale right x 430 row 96; bar x 136..500 rows 112..134; redline
+  tick rows 106..140). Root cause of the hidden rpm bar: the dash top pad is 9 mm in front of the
+  display plane and its top edge is at `dispY - 0.005`, so from the eye everything below canvas
+  row ~150 was behind the pad (probe raycasts on Hikari: display plane hit only from rows 0..150).
+  Wheel rim, pod and plane unchanged.
+- `src/vehicles/CarModel.ts` (interior shading): interior meshes `castShadow = false`,
+  `receiveShadow = true` (they receive the exterior roof/pillar/wing shadow, no self-shadow acne).
+- `src/vehicles/CarModel.ts` (telltales): label font measured with `measureText` and shrunk to fit
+  the 196 px cell (fixes "ENGINE 55%HANDBRAKE" touching).
+- `src/fx/Mirrors.ts`: 4:1 target (512x128 real / 256x64 low), camera FOV 8 deg vertical, rects
+  rear [0.04, 0, 0.92, 1] (3.68:1), door mirrors [0.005, 0.175, 0.26, 0.65] and
+  [0.735, 0.175, 0.26, 0.65] (1.6:1), camera above `roofRear` (y = roofRear.y + 0.30,
+  z = roofRear.z + 0.06) pitched 1.5 deg down with up following the car, transparent materials
+  with depth test off (draw after the windscreen glass), horizontal flip.
+- `src/game/DriveSession.ts`: passes `cfg.body.cabin.roofRear` to `Mirrors.render`.
+- `src/ui/Hud.ts` + `src/style.css`: `hud-cockpit` class in cockpit camera; lap/race/endless panel
+  scaled 0.72 top-left; cluster moved to top-right under the minimap (top 266, right 12, width
+  250, speed 46 px, gear box 40 px, rpm track 6 px). Same elements, chase/hood HUD unchanged.
+- `scripts/shots.mjs`: `cockpit_telltales.png`, `cockpit_night.png`, `cockpit_rain.png` once per
+  run (first car picked); `--cockpit-only` flag for the circuit and endless blocks.
+
+### Shots read (this turn)
+
+- Per-car: `cockpit_hikari_idle/drive/binnacle`, `cockpit_sovereign_idle/drive/binnacle`,
+  `cockpit_aurelia_drive/binnacle`, `cockpit_kestrel_drive`, `cockpit_zephyr_drive/binnacle`,
+  `cockpit_vanguard_drive`, `cockpit_amg_idle/drive/binnacle`, `cockpit_mclaren_drive`, plus quick
+  renders of all eight cars (idle + drive).
+- Extra: `cockpit_telltales.png`, `cockpit_night.png`, `cockpit_rain.png`.
+- Circuits/endless: `coast_cockpit`, `alpine_cockpit`, `forest_cockpit`, `desert_cockpit`,
+  `urban_cockpit`, `endless_highway_cockpit`, `endless_mountain_cockpit`, `endless_scenic_cockpit`.
+
+### Checked values
+
+| Shot | HUD telemetry | Dash (`cockpitState`) |
+| --- | --- | --- |
+| Hikari drive | 108.5 km/h, 5117 rpm, gear 3 | 108 km/h, 5117 rpm, gear 3, bar 72 %, tick at 7100/8000 |
+| Sovereign drive | 100.1 km/h, 6258 rpm, gear 3, TC ACT | 100 km/h, 6258 rpm, gear 3, TC ACT, 6 shift LEDs |
+| Aurelia drive | 110.7 km/h, 6138 rpm, gear 3, TC ACT | 111 km/h, 6138 rpm, gear 3, 1 shift LED |
+| AMG drive | 100.2 km/h, 6481 rpm, gear 2, TC ACT | 100 km/h, 6481 rpm, gear 2, bar 81 %, 6 shift LEDs |
+| McLaren drive | 100.1 km/h, 6321 rpm, gear 2, TC ACT | 100 km/h, 6321 rpm, gear 2, 5 shift LEDs |
+| Zephyr drive | 96.5 km/h, 5807 rpm, gear 3 | 96 km/h, 5807 rpm, gear 3, 3 shift LEDs |
+| Kestrel drive | 103.6 km/h, 5293 rpm, gear 4 | 104 km/h, 5293 rpm, gear 4, 1 shift LED |
+| Telltales | gear 0 (N), tc off, abs off | TC OFF, ABS OFF, PIT LIMIT, ENGINE 55 %, HANDBRAKE, all-red shift strip |
+
+### Harness numbers (identical to turn 21)
+
+| Check | Result |
+| --- | --- |
+| Solo Coast expert, Sovereign GT, 2 laps, seed 777 | 55.02 s / 55.40 s, avg 55.21 s, top 208 km/h, 0 resets |
+| Solo Coast expert, Mercedes-AMG GT3, 2 laps, seed 777 | 52.06 s / 52.04 s, avg 52.05 s, top 207 km/h, 0 resets |
+| Solo Coast expert, McLaren 720S GT3, 2 laps, seed 777 | 51.87 s / 51.81 s, avg 51.84 s, top 208 km/h, 0 resets |
+| Coast 2-lap race, player Sovereign GT | winner R. VEGA, player P6, 0 DNF, spread 5.008 s |
+| Penalty test (Forest) | 2 penalties, +1 s each, hit 13.99 s, 21.07 s run, max lateral 6.38 m, final 5 km/h |
+| Qualifying + points | order ai1, ai2, player, ai3, ai4, ai5; points 10/8/6/5/4/3; race 2 player P6 |
+
+### Still wrong / not verified
+
+- Analogue cars (Kestrel, Vanguard, Sovereign): from the driver eye the lower edge of both dial
+  faces (roughly the bottom 10-15 %: the 0 / 8 / 320 numbers and the "REDLINE nnnn" caption) is
+  cut by the pod's lower lip; the red zone arc, "RPM x1000", all other numbers and the needles are
+  visible. In the binnacle close-up the lip cuts more of the dial bottom because the camera sits
+  above the wheel. Not changed in this turn.
+- Shift LED strip on Hikari and AMG is partly hidden behind the steering wheel rim / dash lip
+  from the driver eye (the display itself now shows the full rpm bar).
+- Door-mirror overlays still float at the screen edges (they now show a correctly proportioned
+  flipped rear crop); the left one overlaps the A-pillar area on some cars.
+- In endless (road) mode the mirror is off by design, so the mirror housing shows blank glass
+  (a pale rectangle against the sky).
+- Night shot: the scene is still fairly bright (lit grandstands, street lights); the sky is dark
+  and the HUD reads "22:30 CLEAR LIGHTS".
+- Rain shot: the windscreen rain overlay (droplets, wiper smear) is drawn over the dash readouts
+  in screen space, so the telltales are slightly smeared in heavy rain.
+- Seat and harness remain behind the camera in cockpit shots.
+- `--cockpit-only` circuit/endless runs re-render only the `_cockpit.png` files of those groups;
+  their chase/close/hood/orbit/civilian files are unchanged from turn 20.
