@@ -81,6 +81,7 @@ export interface AudioState {
   engine: number;
   squeal: number;
   wind: number;
+  road: number;
   ambient: number;
   samples: number;
   shifts: number;
@@ -296,6 +297,8 @@ export class GameAudio {
   private squealGain!: GainNode;
   private windGain!: GainNode;
   private windFilter!: BiquadFilterNode;
+  private roadGain!: GainNode;
+  private roadFilter!: BiquadFilterNode;
 
   // Ambient
   private theme: AmbientKind = 'none';
@@ -315,6 +318,7 @@ export class GameAudio {
   private lastEngine = 0;
   private lastSqueal = 0;
   private lastWind = 0;
+  private lastRoad = 0;
   private lastAmb = 0;
 
   /** Create the graph and resume the context. Must be called from a user gesture handler. */
@@ -433,6 +437,17 @@ export class GameAudio {
     this.windGain.gain.value = 0;
     wd.connect(this.windFilter).connect(this.windGain).connect(this.master);
     wd.start();
+
+    // Road / tyre roar: band-passed noise around 500 Hz that rises with speed
+    const rd = mkLoop();
+    this.roadFilter = ctx.createBiquadFilter();
+    this.roadFilter.type = 'bandpass';
+    this.roadFilter.frequency.value = 420;
+    this.roadFilter.Q.value = 0.7;
+    this.roadGain = ctx.createGain();
+    this.roadGain.gain.value = 0;
+    rd.connect(this.roadFilter).connect(this.roadGain).connect(this.master);
+    rd.start();
 
     this.setTheme(this.theme);
     this.applyMaster();
@@ -618,6 +633,13 @@ export class GameAudio {
     this.windGain.gain.setTargetAtTime(wg, now, 0.1);
     this.lastWind = wg;
 
+    // ---- Road / tyre noise ----
+    const asphalt = s.surface === 'asphalt' ? 1 : s.surface === 'snow' ? 0.55 : 0.8;
+    const rg = on * asphalt * Math.min(1, (sp / 68) ** 1.35) * 0.26;
+    this.roadFilter.frequency.setTargetAtTime(260 + Math.min(1, sp / 70) * 720, now, 0.1);
+    this.roadGain.gain.setTargetAtTime(rg, now, 0.12);
+    this.lastRoad = rg;
+
     // ---- Ambient bed ----
     if (this.ambNodes) {
       const a = this.ambNodes;
@@ -765,6 +787,7 @@ export class GameAudio {
       engine: this.lastEngine,
       squeal: this.lastSqueal,
       wind: this.lastWind,
+      road: this.lastRoad,
       ambient: this.lastAmb,
       samples: this.samples,
       shifts: this.shiftCount,

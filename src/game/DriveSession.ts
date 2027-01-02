@@ -2009,6 +2009,7 @@ export class DriveSession {
         lz = eye[2];
         lookZ = lz - 10;
         targetFov = 66;
+        if (this.chase.feel.dynamicFov) targetFov += Math.min(1, this.car.speedAbs / 80) * 5;
       } else {
         // Hood camera: just above the bonnet, in front of the windscreen and mirrors
         lx = 0;
@@ -2016,6 +2017,7 @@ export class DriveSession {
         ly = this.hoodTopAt(lz) + 0.07 - cog;
         lookZ = lz - 10;
         targetFov = 68;
+        if (this.chase.feel.dynamicFov) targetFov += Math.min(1, this.car.speedAbs / 80) * 6;
       }
       this._fwd.set(lx, ly, lz).applyQuaternion(this.carQuat).add(this.carPos);
       camera.position.copy(this._fwd);

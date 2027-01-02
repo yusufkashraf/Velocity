@@ -55,6 +55,8 @@ export class Drivetrain {
   /** Torque delivered to each wheel (N·m), FL FR RL RR */
   wheelTorque: [number, number, number, number] = [0, 0, 0, 0];
   private reverseTimer = 0;
+  /** Turbo boost pressure state (0..1, smoothed; 1 = full boost for the current rpm/throttle) */
+  private boost = 0;
 
   reset(cfg: CarConfig): void {
     this.gear = 1;
@@ -64,6 +66,7 @@ export class Drivetrain {
     this.limiter = false;
     this.engineTorque = 0;
     this.reverseTimer = 0;
+    this.boost = 0;
     this.wheelTorque[0] = this.wheelTorque[1] = this.wheelTorque[2] = this.wheelTorque[3] = 0;
   }
 
@@ -159,7 +162,20 @@ export class Drivetrain {
       engineTorque = -friction;
       this.limiter = true;
     } else {
-      engineTorque = this.throttle * curveTorque - (1 - this.throttle) * friction;
+      // Turbo boost build: the curve is the full-boost steady-state torque. Boost rises toward
+      // the throttle/rpm target with a time constant (no anti-lag: it must build after a lift or
+      // a gearshift) and decays when the throttle closes.
+      let turboMul = 1;
+      const turbo = eng.turbo;
+      if (turbo) {
+        const spool = clamp((this.rpm - turbo.thresholdRpm) / Math.max(1, turbo.spoolRpm - turbo.thresholdRpm), 0.3, 1);
+        const target = this.throttle * spool;
+        const k = 1 - Math.exp(-dt / Math.max(0.02, turbo.lag));
+        this.boost += (target - this.boost) * k;
+        if (target > 0.02) turboMul = 0.55 + 0.45 * clamp(this.boost / target, 0, 1);
+        else turboMul = 0.55;
+      }
+      engineTorque = this.throttle * curveTorque * turboMul - (1 - this.throttle) * friction;
       // Traction control scales the positive engine torque only: it limits drive without ever
       // turning throttle into engine braking (which would stop the car pulling away).
       const tm = ctrl.torqueMul ?? 1;

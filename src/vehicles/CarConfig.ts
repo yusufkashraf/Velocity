@@ -185,6 +185,15 @@ export interface CarConfig {
     /** Engine braking friction: constant + rpm-proportional terms (N·m) */
     frictionBase: number;
     frictionPerRpm: number;
+    /** Turbocharger boost response (absent on naturally aspirated engines) */
+    turbo?: {
+      /** rpm where the turbo is at full boost */
+      spoolRpm: number;
+      /** rpm below which boost is minimal */
+      thresholdRpm: number;
+      /** Boost build time constant on throttle (s) */
+      lag: number;
+    };
   };
 
   drivetrain: {

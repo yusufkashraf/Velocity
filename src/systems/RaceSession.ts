@@ -626,7 +626,10 @@ export class RaceDirector {
       let d = other.idx - r.idx;
       if (d > this.N / 2) d -= this.N;
       if (d < -this.N / 2) d += this.N;
-      out.push({ lateral: other.lateral, along: d * this.sp, speed: other.speed, hazard: other.speed < 1.5 });
+      // A slow car is a hazard to drive around, except during the launch phase after the lights
+      // go out, when the whole grid is still moving off together.
+      const hazard = other.speed < 1.5 && this.goFlash <= 0;
+      out.push({ lateral: other.lateral, along: d * this.sp, speed: other.speed, hazard });
     }
     return out;
   }

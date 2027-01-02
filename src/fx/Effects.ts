@@ -414,18 +414,20 @@ export class Effects {
           this.lastPoint[i] = null;
           continue;
         }
-        const slide = Math.max(Math.abs(w.slipAngle) * 2.4, Math.abs(w.slipRatio) * 0.95);
-        const sliding = slide > 0.2;
-        const locked = braking && Math.abs(w.slipRatio) > 0.35;
+        // Only smoke when the tyre is really sliding (about 12 deg of slip angle or 24 % slip
+        // ratio), not on every corner where the slip angle is a few degrees.
+        const slide = Math.max(Math.abs(w.slipAngle), Math.abs(w.slipRatio));
+        const sliding = slide > 0.24;
+        const locked = braking && Math.abs(w.slipRatio) > 0.4;
         if (!sliding && !locked) {
           this.lastPoint[i] = null;
           continue;
         }
         const surf = w.surface.id;
-        const intensity = Math.min(1, (slide - 0.15) * 0.95 + (locked ? 0.35 : 0));
+        const intensity = Math.min(1, (slide - 0.2) * 1.8 + (locked ? 0.35 : 0));
         const cp = w.contactPoint;
         // Marks on hard surfaces: rubber on asphalt, light dust lines on snow
-        if (surf === 'asphalt' && slide > 0.24) {
+        if (surf === 'asphalt' && slide > 0.28) {
           this.skidAccent = locked && Math.abs(w.slipRatio) > 0.75 ? 1 : 0;
           this.addSkid(i, cp);
         } else if (surf === 'snow' && slide > 0.3 && w.isFront === false) {

@@ -343,8 +343,13 @@ export class Car {
     const r = w.radius;
     const inv = Iw / dt;
     let omega = w0;
+    const rolling = w.vLong / r;
+    // If the previous step left the wheel deep past the peak of the force curve (locked or
+    // spinning far beyond the road speed), restart the Newton solve from the rolling speed so
+    // it cannot stay trapped in the oscillating tail of the magic formula.
+    if (Math.abs(w0 - rolling) > 0.6 * Math.max(1, w.denom / r)) omega = rolling;
     const limit = Math.abs(w.vLong) / r + 60;
-    for (let it = 0; it < 4; it++) {
+    for (let it = 0; it < 6; it++) {
       const fx = this.tyreFx(w, omega);
       const dFdSlip = this.tyreSlipStiffness(w, omega);
       const g = inv * (omega - w0) - drive + r * fx;
@@ -353,6 +358,9 @@ export class Car {
       if (omega > limit) omega = limit;
       else if (omega < -limit) omega = -limit;
     }
+    // A wheel on a car moving forward never rotates backwards: a negative speed here is a
+    // locked wheel, and its drag must not stop the car after the brakes are released.
+    if (w.vLong >= 0 && omega < 0) omega = 0;
     return omega;
   }
 
@@ -599,7 +607,13 @@ export class Car {
     escBrake[0] = escBrake[1] = escBrake[2] = escBrake[3] = 0;
     let escActive = false;
     if (this.setup.esc && this.speedAbs > 4) {
-      const maxYaw = (9.81 * 0.95) / Math.max(this.speedAbs, 5);
+      // Yaw rate the car can really hold: tyre grip on the current surface plus the downforce it
+      // makes at this speed. The old fixed 0.95 g cap was below a slick-tyre GT3 car's cornering
+      // grip, so the ESC braked the front wheels on every hard corner and made the car understeer.
+      const qEsc = 0.5 * 1.225 * this._linvel.lengthSq();
+      const surfGrip = wheels[0].surface.grip;
+      const aLatMax = cfg.tires.baseGrip * this.gripMul * surfGrip * (9.81 + (qEsc * (cfg.aero.clFrontA + cfg.aero.clRearA)) / cfg.mass) * 0.98;
+      const maxYaw = aLatMax / Math.max(this.speedAbs, 5);
       const desiredYaw = clamp((-speedFwd * Math.tan(this.steerAngle)) / cfg.wheelbase, -maxYaw, maxYaw);
       const actualYaw = this._angvel.y;
       const err = actualYaw - desiredYaw;
@@ -669,7 +683,9 @@ export class Car {
       if (w.contact && w.fz > 0) {
         // ABS: release brake torque when the wheel is sliding under braking
         if (this.setup.abs && brakeT > 0 && w.slipRatio < -brakes.absSlipThreshold) {
-          const factor = clamp(1 - (-w.slipRatio - brakes.absSlipThreshold) * 14, 0.1, 1);
+          // Release strongly once the wheel slips past the ABS threshold so it can spin back
+          // up to road speed instead of staying locked and dragging the car to a stop.
+          const factor = clamp(1 - (-w.slipRatio - brakes.absSlipThreshold) * 30, 0.02, 1);
           brakeT *= factor;
           absActive = true;
         }
