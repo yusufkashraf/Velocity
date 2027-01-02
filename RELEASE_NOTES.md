@@ -1,4 +1,116 @@
-# Velocity — Release notes (GT3 conversion: bodies, aero, wheels, liveries)
+# Velocity — Release notes (GT3 cockpits, live gauges, bodies, aero, wheels, liveries)
+
+## GT3 cockpit interiors and live gauges (turn 21)
+
+Scope: cockpit interior, instrument displays and the cockpit camera aim only. Exterior bodies, aero,
+wheels, liveries, handling, physics constants, scenery and audio are unchanged. The only part outside
+the cockpit that changed is the old road-car "roll hoop visible through the glass" (it sat in the
+cabin of the mid-engine cars and blocked the driver's eye after the eye point moved); the GT3 cars
+now use the FIA cage instead and the road-car hoop is kept for non-GT3 bodies only.
+
+- **Every car gets a full stripped GT3 cockpit** (`src/vehicles/CarModel.ts`, built from `CockpitSpec`
+  in `src/vehicles/CarConfig.ts` / `src/vehicles/cars.ts`): floor, front firewall and centre tunnel;
+  shaped dash (low dash + tunnel for the mid-engine cars, full-width dash for the front-engine cars);
+  binnacle pod on the dash in front of the driver; instrument cluster; shift-light LED strip on the
+  pod lip; telltale strip (TC, ABS, PIT LIMIT, ENGINE, HANDBRAKE); centre switch panel with four
+  labelled toggle switches and printed labels (IGN, LIGHTS, PIT, TC) plus 3D toggles; centre data
+  screen (THR / BRK / STEER live bars); passenger-side air vents; steering column, quick-release
+  collar and a racing wheel (flat-bottom or round) with three spokes, a centre marker, six buttons
+  and two shift paddles that turns with the steering input; sequential shifter on the tunnel; pedals;
+  one bucket seat on the driver side with head/shoulder cut-outs, padding, a 6-point harness in the
+  car's accent colour and a buckle; FIA cage (main hoop + diagonal, harness bar, A-pillar bars with
+  foam padding, roof side rails with foam, roof diagonal lying in the roof, rear stays, padded door
+  X-bars); rear bulkhead/firewall behind the seats with trim line; door cards with carbon insert,
+  window switch and pull strap; driver window safety net; headliner, A-pillar trims, sun strip,
+  rear-view mirror housing aligned to the game's live rear-view mirror overlay (`fx/Mirrors.ts`),
+  and a fire extinguisher in the passenger footwell.
+- **Per-car variation** (dimensions come from the existing body profile; no exterior change):
+
+  | Car | Eye (x, y, z) | Layout | Dash / cage / seat / accent | Cluster | Wheel |
+  | --- | --- | --- | --- | --- | --- |
+  | Aurelia V10 | -0.34, 0.96, 0.02 | low dash, mid-engine tunnel | 0x14161a / 0xb7bec6 / 0x15171a / 0xe8b81a | digital, 0-9000 rpm (redline 8500) | flat-bottom |
+  | Kestrel R | -0.34, 1.03, 0.08 | full dash | 0x16171a / 0xe4e7ea / 0x1a1b1f / 0xc21f2a | analogue tach 0-8000 (redline 7200) + speed 0-320 + gear window | round |
+  | Hikari RS | -0.34, 1.05, 0.48 | full dash | 0x0e1014 / 0x1f4fa8 / 0x14161a / 0xd42a1e | digital, 0-8000 rpm (redline 7100) | flat-bottom |
+  | Vanguard V8 | -0.34, 1.03, 0.56 | full dash | 0x121316 / 0x30333a / 0x16171b / 0xe05a12 | analogue tach 0-7000 (redline 6400) + speed + gear window | round |
+  | Zephyr S | -0.32, 0.94, 0.26 | low dash, mid-engine tunnel | 0x15171a / 0xc4c9cf / 0x141619 / 0xe8b81a | digital, 0-8000 rpm (redline 7500) | round |
+  | Sovereign GT | -0.34, 1.01, 0.50 | full dash | 0x14161a / 0xc9ced4 / 0x16181c / 0xd8e04a | analogue tach 0-8000 (redline 7200) + speed + gear window | flat-bottom |
+  | Mercedes-AMG GT3 | -0.35, 1.02, 0.66 | full dash | 0x101215 / 0xbfc5cb / 0x141619 / 0x12b3a6 | digital, 0-8000 rpm (redline 7500) | flat-bottom |
+  | McLaren 720S GT3 | -0.34, 0.95, 0.06 | low dash, mid-engine tunnel | 0x121417 / 0x1d1f24 / 0x15171a / 0x45c4ff | digital, 0-8000 rpm (redline 7500) | round |
+
+- **Gauges read the same live telemetry as the HUD.** `CarModel.update()` (called from
+  `DriveSession`) reads, from the car object the HUD also reads: speed `car.speedAbs * 3.6` (km/h),
+  rpm `car.drivetrain.rpm`, gear `car.drivetrain.gear` (drawn as `R`, `N` or the number the gearbox
+  is actually in - the existing gearboxes keep 7-8 ratios on the old cars), limiter
+  `car.drivetrain.limiter`, TC `car.setup.tc` + `car.tcActive`, ABS `car.setup.abs` + `car.absActive`,
+  handbrake `car.handbrakeOn`, engine damage `condition.engine` (now passed through
+  `setDamage(damage, engine)`; the telltale shows `ENGINE nn%` above 2 % and turns red above 40 %),
+  and throttle/brake/steer for the centre data screen.
+  Tach scale = `ceil((redline + 200) / 1000) * 1000` so the redline always sits on the dial; the red
+  zone is drawn from `cfg.engine.redlineRpm`; needle angle = f(rpm or speed) clamped to the scale;
+  shift LEDs start at 68 % of redline and step green (5) / amber (3) / red (2), all red when the
+  limiter is active. Displays repaint only while the cockpit camera is active
+  (`setCockpitLive(cameraMode === 2 && !road)`; AI cars are set to false) with a ~60 ms signature
+  throttle. `model.cockpitState()` returns the last painted values for checks.
+- **Cockpit camera**: stays at `cfg.body.cockpit.eye` with fov 66, now aimed 0.2 below horizontal
+  (was 0.12) so the cluster and the top of the wheel are in frame; `cockpitLightBase` 2.6 / 1.6 ->
+  1.7 / 1.0 because the interior is now detailed and shadowless.
+- **Shot harness** (`scripts/shots.mjs`): new `cockpit` view group (default included):
+  `cockpit_<car>_idle.png` (0 km/h, idle rpm, 1st gear), `cockpit_<car>_drive.png` (autopilot drive
+  on the Coast start straight, ~96-111 km/h in gear 2-4) and `cockpit_<car>_binnacle.png` (cluster
+  close-up, HUD hidden). Each shot logs HUD telemetry and `cockpitState()`.
+- **Verification**: `npm run typecheck` pass, `npm run build` pass; harness numbers unchanged from
+  turn 20 (see table below). Logged values: every car's dash state equals the HUD telemetry in the
+  idle and drive shots, e.g. Sovereign idle 0 km/h / 900 rpm / gear 1 / redline 7200 / scale 8000 /
+  TC on / ABS on; Sovereign drive 100 km/h (telemetry 100.1), 6258 rpm, gear 3, TC ACT;
+  Kestrel 103 km/h (103.2), 5293 rpm, gear 4; Hikari 109 (108.5), 5117 rpm, gear 3; Vanguard 103
+  (103.5), 4227 rpm, gear 3, TC on not active; Zephyr 96 (96.5), 5801 rpm, gear 3; AMG 100 (100.2),
+  6488 rpm, gear 2; McLaren 100 (100.1), 6322 rpm, gear 2; Aurelia 111 (110.7), 6138 rpm, gear 3.
+- **Faults found in the shot rounds and fixed**:
+  1. Sun-shadow acne stripes on dashes, mirror and headliner -> interior meshes no longer cast or
+     receive sun shadows.
+  2. Steering column/quick-release and cage tubes looked overexposed white -> cockpit light lowered,
+     cage/button materials made matte.
+  3. The steering wheel sat too high: its rim covered the lower half of the cluster -> wheel lowered
+     (`eyeY - 0.365`, then `-0.375`) and the cluster dials enlarged (tach r 0.072, speed 0.058).
+  4. Analogue dial numbers overlapped and labels were hidden -> speed labels every 80 (0-320), tach
+     labels 1..8, larger fonts, "RPM x1000" / "KM/H" captions moved up into the open centre of the dial.
+  5. Telltale labels overflowed their cells ("HANDBRAKE") -> font size per label length; centre stack
+     re-laid out (tell bar, switch panel, data screen and vents no longer overlap or sit behind the wheel).
+  6. Binnacle pod side walls and bottom lip were 1.1 m deep slabs reaching back to the seat -> pod
+     housing reduced to 0.13 m.
+  7. A bright accent stripe across the whole view at the top of the windscreen -> removed the accent
+     bar from the sun strip.
+  8. A road-car roll hoop inside the glass cut across the driver's view on Aurelia / Kestrel / Zephyr /
+     McLaren -> removed for GT3 bodies; the new roof diagonal lies in the roof plane.
+  9. Rear-view mirror: the 3D housing did not line up with the live mirror overlay -> housing now sits
+     exactly on the overlay plane (eye + (0, 0.105, -0.5)) and the live rear view fills it; dark matte
+     glass when mirrors are off. Window-net texture density reduced to avoid moire.
+  10. First drive shots left the track (straight-line pilot) -> inline Stanley-style pilot keeps the
+      car on the Coast straight; all 8 drive shots are on track.
+- **Still imperfect / not verified**: see `docs/CHECKLIST.md` (turn 21 section): on the Hikari the lower
+  part of the digital display (rpm bar) is hidden behind the top of the steering wheel rim in the
+  fixed cockpit view; the "REDLINE nnnn" caption on the analogue dials is partly covered by the pod
+  lip in the close-ups (red redline ticks are visible); the binnacle close-up camera sits above the
+  wheel so the pod lip crosses the bottom of the dials; the game's live door-mirror overlays
+  (`fx/Mirrors.ts`) still float at the screen edges on some cars; circuit cockpit shots other than
+  Coast were not re-rendered; TC OFF / ABS OFF / pit limiter / handbrake / engine damage telltale
+  states are implemented but were not captured in a screenshot; night and rain cockpit views were
+  not checked.
+
+### Harness numbers (this build)
+
+| Check | Result |
+| --- | --- |
+| Solo Coast expert, Sovereign GT, 2 laps, seed 777 | 55.02 s / 55.40 s, best 55.02 s, avg 55.21 s, top 208 km/h, 0 resets, 0 off-track |
+| Solo Coast expert, Mercedes-AMG GT3, 2 laps, seed 777 | 52.06 s / 52.04 s, best 52.04 s, avg 52.05 s, top 207 km/h, 0 resets, 0 off-track |
+| Solo Coast expert, McLaren 720S GT3, 2 laps, seed 777 | 51.87 s / 51.81 s, best 51.81 s, avg 51.84 s, top 208 km/h, 0 resets, 0 off-track |
+| Coast 2-lap race, player Sovereign GT | winner R. VEGA (Aurelia, 112.18 s), player P6 (117.19 s), 6 finishers, 0 DNF, spread 5.01 s, top 192 km/h |
+| Penalty test (Forest) | 2 penalties, +1 s each, flash shown, hit at 13.99 s, 21.07 s run, max lateral 6.38 m, final 5 km/h |
+| Qualifying + points | order ai1, ai2, player, ai3, ai4, ai5 (player P3); points 10/8/6/5/4/3; race 2 order ai1..ai5, player P6 |
+| Typecheck / build | `npm run typecheck` pass, `npm run build` pass |
+
+The numbers are identical to turn 20, so handling and physics are unchanged.
+
 
 ## GT3 conversion (turn 20)
 

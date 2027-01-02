@@ -12,6 +12,7 @@ captures the real WebGL canvas at 1280x720.
 | Garage (all eight cars) | `garage_<car>_<view>.png` | `front34`, `side`, `rear34`, `lowfront`; UI hidden |
 | Garage ortho (all eight cars) | `garage_<car>_ortho_<view>.png` | `side`, `front`, `rear34`, `top` (orthographic, for silhouette/proportion checks) |
 | Chase per car (all eight cars) | `chase_<car>.png` | chase camera on the Coast grid, for livery/number readability |
+| Cockpit per car (all eight cars) | `cockpit_<car>_idle.png`, `cockpit_<car>_drive.png`, `cockpit_<car>_binnacle.png` | driver eye camera: stationary idle (0 km/h, idle rpm, 1st gear); driving on the Coast start straight (full throttle, in gear, around 100-110 km/h) reached with an inline Stanley-style pilot; and a close-up of the instrument cluster/binnacle with the HUD hidden |
 | Circuits (5) | `<circuit>_<view>.png` | `chase`, `close`, `cockpit`, `hood`, `orbit`, `civilians` (parked civilian close-up); Coast adds `traffic` (highway traffic from the land-side verge) |
 | Endless (3) | `endless_<mode>_<view>.png` | `chase`, `cockpit`, `hood` |
 
@@ -35,8 +36,17 @@ npm run shots -- --only=garage,forest,endless
 npm run shots -- --views=ortho,chase --only=amg,mclaren   # only ortho + chase views
 ```
 
-`--views=` takes any of `garage` (the four perspective garage views), `ortho` and `chase`;
-the default is all three. The per-car ortho + chase run is the quick GT3 check.
+`--views=` takes any of `garage` (the four perspective garage views), `ortho`, `chase` and
+`cockpit`; the default is all four. The per-car ortho + chase run is the quick GT3 check;
+`--views=cockpit --only=<car>` re-renders the three cockpit shots of one car.
+
+Each cockpit shot prints two log lines: the HUD telemetry (`g.drive.getTelemetry()`) and the
+values the model last painted on the dash (`model.cockpitState()`), so the gauge numbers in the
+PNG can be checked against the live state. The idle shot zeroes the car (speed 0, idle rpm,
+1st gear) after `profileScene` and renders 10 frames; the drive shot steps `benchAutoStep` with
+an inline pilot (the built bundle has no `/src` modules) until speed > 100 km/h with the engine
+above 55 % of redline, then renders 12 frames; the binnacle shot places the chase camera 0.34 m
+in front of the eye, above the wheel rim, at fov 46 and hides the HUD.
 
 `--only` also accepts `all`, `cars`, `circuit` and `endless` prefixes. Output goes to
 `docs/shots/`; keep only a small curated set in the repository (the harness overwrites files of
