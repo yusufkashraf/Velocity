@@ -108,6 +108,24 @@ export const ENGINE_VOICES: Record<string, EngineVoice> = {
     resHz: 620, resDb: 6, intakeHz: 2000, intakeDb: 4,
     induction: 0.25, turbo: 0.0, crackle: 0.55, exhaust: 0.32, loud: 1.0,
   },
+  // Big naturally aspirated GT3 V8: deep, urgent, crackling on the overrun
+  amg: {
+    id: 'amg', label: 'GT3 V8', cylinders: 8,
+    fire: 0.56, lope: 0.36, hard: 0.24, scream: 0.22, sub: 0.36, buzz: 0.14, rasp: 0.2,
+    drive: 0.7, preGain: 2.1,
+    cutBase: 300, cutRpm: 900, cutThr: 1800,
+    resHz: 580, resDb: 7, intakeHz: 2100, intakeDb: 4,
+    induction: 0.24, turbo: 0.0, crackle: 0.7, exhaust: 0.4, loud: 1.0,
+  },
+  // Twin-turbo flat-plane GT3 V8: sharper, more induction and turbo whistle
+  mclaren: {
+    id: 'mclaren', label: 'twin-turbo GT3 V8', cylinders: 8,
+    fire: 0.54, lope: 0.16, hard: 0.3, scream: 0.3, sub: 0.2, buzz: 0.18, rasp: 0.24,
+    drive: 0.7, preGain: 2.1,
+    cutBase: 340, cutRpm: 1000, cutThr: 1900,
+    resHz: 760, resDb: 6, intakeHz: 2600, intakeDb: 6,
+    induction: 0.62, turbo: 0.7, crackle: 0.6, exhaust: 0.38, loud: 0.98,
+  },
 };
 
 /** Voice for a car config. Unknown cars get a voice scaled from their redline and torque curve. */

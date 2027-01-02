@@ -106,11 +106,12 @@ export function buildBodyShell(shape: CarShape): BodyShellPack {
     if (dn < 0.2) p *= 0.95 + 0.05 * Math.sin(Math.max(0, dn / 0.2) * Math.PI * 0.5);
     if (dt < 0.18) p *= 0.985 + 0.015 * Math.sin(Math.max(0, dt / 0.18) * Math.PI * 0.5);
     let flare = 0;
+    const flareAmt = shape.archFlare ?? 0.034;
     for (const wz of wheels) {
       const dz = Math.abs(z - wz);
       if (dz < archR) {
         const q = Math.sqrt(Math.max(0, 1 - (dz / archR) * (dz / archR)));
-        flare = Math.max(flare, 0.034 * q * q);
+        flare = Math.max(flare, flareAmt * (flareAmt > 0.05 ? Math.pow(q, 1.4) : q * q));
       }
     }
     return (halfW - 0.02) * p + flare;

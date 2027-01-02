@@ -24,7 +24,7 @@ export class GarageScene {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(36, 1, 0.05, 140);
   private readonly orthoCam = new THREE.OrthographicCamera(-2.8, 2.8, 1.6, -1.6, 0.1, 60);
-  private orthoMode: 'side' | 'front' | null = null;
+  private orthoMode: 'side' | 'front' | 'rear34' | 'top' | null = null;
   autoRotate = true;
 
   private readonly turntable = new THREE.Group();
@@ -165,13 +165,13 @@ export class GarageScene {
     }
   }
 
-  /** Orthographic verification view (side or front) with the car square to the camera. */
-  setOrtho(mode: 'side' | 'front' | null): void {
+  /** Orthographic verification view (side, front, rear 3/4 or top) with the car fixed. */
+  setOrtho(mode: 'side' | 'front' | 'rear34' | 'top' | null): void {
     this.orthoMode = mode;
     if (mode) {
-      this.yaw = 0;
-      this.currentYaw = 0;
-      this.turntable.rotation.y = 0;
+      this.yaw = mode === 'rear34' ? -0.785 : 0;
+      this.currentYaw = this.yaw;
+      this.turntable.rotation.y = this.yaw;
     }
   }
 
@@ -213,15 +213,20 @@ export class GarageScene {
 
     if (this.orthoMode) {
       const aspect = this.camera.aspect || 16 / 9;
-      const hh = 1.55;
+      const mode = this.orthoMode;
+      const hh = mode === 'top' ? 2.6 : mode === 'rear34' ? 1.85 : 1.55;
       const oc = this.orthoCam;
       oc.left = -hh * aspect;
       oc.right = hh * aspect;
       oc.top = hh;
       oc.bottom = -hh;
-      if (this.orthoMode === 'side') oc.position.set(12, 0.8, 0);
-      else oc.position.set(0, 0.8, -12);
-      oc.lookAt(0, 0.8, 0);
+      oc.up.set(0, 1, 0);
+      if (mode === 'side') oc.position.set(12, 0.72, 0);
+      else if (mode === 'front') oc.position.set(0, 0.72, -12);
+      else if (mode === 'rear34') oc.position.set(-8.5, 5.2, 8.5);
+      else oc.position.set(0, 14, 0.001);
+      if (mode === 'top') oc.up.set(0, 0, -1);
+      oc.lookAt(0, mode === 'top' ? 0 : 0.62, 0);
       oc.updateProjectionMatrix();
       this.renderer.render(this.scene, oc);
     } else {

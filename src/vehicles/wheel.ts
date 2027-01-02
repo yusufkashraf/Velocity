@@ -18,7 +18,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
  *  - brake disc and caliper (static: they steer but do not spin with the wheel)
  */
 
-export type WheelDesign = 'five' | 'multi' | 'mesh' | 'dish' | 'centreLock' | 'turbine';
+export type WheelDesign = 'five' | 'multi' | 'mesh' | 'dish' | 'centreLock' | 'turbine' | 'split' | 'aero';
 
 export interface WheelGeo {
   /** Tyre tube only (used for the ghost car silhouette). */
@@ -110,40 +110,64 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return geo;
 }
 
-export function buildWheelGeometry(design: WheelDesign, R: number, width: number): WheelGeo {
+export function buildWheelGeometry(design: WheelDesign, R: number, width: number, slick = false): WheelGeo {
   // Wider visual tyre with a taller sidewall than the old build (collider unchanged).
   R *= 1.05; // slightly larger visual tyre (collider and physics unchanged)
-  const hw = width * 0.5 * 1.18;
-  const rimR = R * 0.60;
+  const hw = width * 0.5 * (slick ? 1.16 : 1.18);
+  const rimR = R * (slick ? 0.64 : 0.60);
 
   // ---------------------------------------------------------------- tyre
-  const treadProfile: Array<[number, number]> = [
-    [-hw * 0.84, rimR],
-    [-hw * 0.97, rimR * 1.06],
-    [-hw * 1.0, R * 0.78],
-    [-hw * 0.99, R * 0.91],
-    [-hw * 0.95, R * 0.975],
-    [-hw * 0.84, R * 0.998],
-    [-hw * 0.64, R * 1.004],
-    [-hw * 0.57, R * 0.992],
-    [-hw * 0.5, R * 1.004],
-    [-hw * 0.2, R * 1.009],
-    [-hw * 0.14, R * 0.995],
-    [-hw * 0.08, R * 1.009],
-    [hw * 0.08, R * 1.009],
-    [hw * 0.14, R * 0.995],
-    [hw * 0.2, R * 1.009],
-    [hw * 0.5, R * 1.004],
-    [hw * 0.57, R * 0.992],
-    [hw * 0.64, R * 1.004],
-    [hw * 0.84, R * 0.998],
-    [hw * 0.95, R * 0.975],
-    [hw * 0.99, R * 0.91],
-    [hw * 1.0, R * 0.78],
-    [hw * 0.97, rimR * 1.06],
-    [hw * 0.84, rimR],
-  ];
-  const spinTire = latheX(treadProfile, 44);
+  // GT3 slick: flat tread, square shoulder, no grooves, bulging sidewall. Road tyre keeps
+  // rounded shoulders and cooling grooves.
+  const treadProfile: Array<[number, number]> = slick
+    ? [
+        [-hw * 0.86, rimR],
+        [-hw * 0.98, rimR * 1.03],
+        [-hw * 1.03, R * 0.80],
+        [-hw * 1.04, R * 0.92],
+        [-hw * 1.03, R * 0.985],
+        [-hw * 1.0, R * 1.0],
+        [-hw * 0.97, R * 1.002],
+        [-hw * 0.5, R * 1.002],
+        [-hw * 0.2, R * 1.002],
+        [0, R * 1.002],
+        [hw * 0.2, R * 1.002],
+        [hw * 0.5, R * 1.002],
+        [hw * 0.97, R * 1.002],
+        [hw * 1.0, R * 1.0],
+        [hw * 1.03, R * 0.985],
+        [hw * 1.04, R * 0.92],
+        [hw * 1.03, R * 0.80],
+        [hw * 0.98, rimR * 1.03],
+        [hw * 0.86, rimR],
+      ]
+    : [
+        [-hw * 0.84, rimR],
+        [-hw * 0.97, rimR * 1.06],
+        [-hw * 1.0, R * 0.78],
+        [-hw * 0.99, R * 0.91],
+        [-hw * 0.95, R * 0.975],
+        [-hw * 0.84, R * 0.998],
+        [-hw * 0.64, R * 1.004],
+        [-hw * 0.57, R * 0.992],
+        [-hw * 0.5, R * 1.004],
+        [-hw * 0.2, R * 1.009],
+        [-hw * 0.14, R * 0.995],
+        [-hw * 0.08, R * 1.009],
+        [hw * 0.08, R * 1.009],
+        [hw * 0.14, R * 0.995],
+        [hw * 0.2, R * 1.009],
+        [hw * 0.5, R * 1.004],
+        [hw * 0.57, R * 0.992],
+        [hw * 0.64, R * 1.004],
+        [hw * 0.84, R * 0.998],
+        [hw * 0.95, R * 0.975],
+        [hw * 0.99, R * 0.91],
+        [hw * 1.0, R * 0.78],
+        [hw * 0.97, rimR * 1.06],
+        [hw * 0.84, rimR],
+      ];
+  const spinTire = latheX(treadProfile, slick ? 48 : 44);
 
   // Tyre tube for the ghost look (culled, only the silhouette matters)
   const tread = new THREE.CylinderGeometry(R, R, width * 0.82, 28, 1, true);
@@ -191,15 +215,17 @@ export function buildWheelGeometry(design: WheelDesign, R: number, width: number
   badge.translate(hubFaceX + 0.024, 0, 0);
   barrelParts.push(badge);
 
-  if (design === 'centreLock') {
-    // Single large centre-lock nut (hexagonal) with a pin
-    const nut = new THREE.CylinderGeometry(hubR * 0.5, hubR * 0.56, 0.055, 6);
+  if (slick || design === 'centreLock') {
+    // Single large centre-lock nut (hexagonal) with a pin. GT3 wheels get the bigger nut.
+    const nutR = slick ? hubR * 0.62 : hubR * 0.5;
+    const nutL = slick ? 0.072 : 0.055;
+    const nut = new THREE.CylinderGeometry(nutR * 0.9, nutR, nutL, 6);
     nut.rotateZ(Math.PI / 2);
-    nut.translate(hubFaceX + 0.03, 0, 0);
+    nut.translate(hubFaceX + (slick ? 0.04 : 0.03), 0, 0);
     rimParts.push(nut);
-    const pin = new THREE.CylinderGeometry(0.012, 0.012, 0.075, 10);
+    const pin = new THREE.CylinderGeometry(0.013, 0.013, nutL + 0.02, 10);
     pin.rotateZ(Math.PI / 2);
-    pin.translate(hubFaceX + 0.055, 0, 0);
+    pin.translate(hubFaceX + (slick ? 0.075 : 0.055), 0, 0);
     capParts.push(pin);
   } else {
     // Five lug nuts around the hub
@@ -285,6 +311,30 @@ export function buildWheelGeometry(design: WheelDesign, R: number, width: number
     // Fifteen swept turbine blades, directional
     addSpokes(15, faceR0, faceR1, rimR * 0.085, rimR * 0.04, spokeX0, spokeX1, 0.04, rimR * 0.42);
     addSpokes(15, faceR0 * 1.02, faceR1 * 0.98, rimR * 0.03, rimR * 0.02, spokeX0 + 0.022, spokeX1 + 0.022, 0.03, rimR * 0.42);
+  } else if (design === 'split') {
+    // Five wide split spokes (ten arms in five V pairs) with a bright face
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * TAU;
+      for (const s of [-1, 1]) {
+        const g = spokeGeo(faceR0, faceR1, rimR * 0.13, rimR * 0.075, spokeX0, spokeX1, 0.055, s * rimR * 0.13);
+        g.rotateX(a + s * 0.07);
+        spokes.push(g);
+      }
+    }
+  } else if (design === 'aero') {
+    // Aero cover disc with five raised spokes and five vent slots
+    const cover = new THREE.CylinderGeometry(rimR * 0.9, rimR * 0.92, 0.028, 36);
+    cover.rotateZ(Math.PI / 2);
+    cover.translate(hw * 0.5, 0, 0);
+    rimParts.push(cover);
+    addSpokes(5, faceR0, faceR1, rimR * 0.09, rimR * 0.12, spokeX0 + 0.02, spokeX1 - 0.02, 0.05, 0);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * TAU + TAU / 10;
+      const slot = new THREE.BoxGeometry(0.026, rimR * 0.26, rimR * 0.16);
+      slot.translate(hw * 0.51, rimR * 0.62, 0);
+      rotX(slot, a);
+      barrelParts.push(slot);
+    }
   } else {
     // centreLock: ten thin spokes in five pairs
     addSpokes(10, faceR0, faceR1, rimR * 0.085, rimR * 0.055, spokeX0 + 0.02, spokeX1, 0.05, 0);

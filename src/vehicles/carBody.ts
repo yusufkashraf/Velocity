@@ -42,6 +42,8 @@ export interface CarShape {
   detail?: 'player' | 'civilian';
   /** Extra radius around the tyre for the arch opening (m). Default 0.075 */
   archPad?: number;
+  /** Extra outward flare of the wheel arches (m). Default 0.034 */
+  archFlare?: number;
   /** Override the roof half-width (vans and buses are boxy) */
   roofHalf?: number;
   /** Override the belt half-width where the side glass sits on the body */

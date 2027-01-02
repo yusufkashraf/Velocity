@@ -62,6 +62,7 @@ const _mInst = new THREE.Matrix4();
 const _mFlipY = new THREE.Matrix4();
 const _mCam = new THREE.Matrix4().makeRotationZ(CAMBER);
 const ONE_SCALE = new THREE.Vector3(1, 1, 1);
+const _vTrack = new THREE.Vector3();
 
 interface InstGroup {
   im: THREE.InstancedMesh;
@@ -219,8 +220,9 @@ export class CarModel {
     const cfg = this.cfg;
     const toFront = cfg.wheelbase * (1 - cfg.frontWeight);
     const toRear = cfg.wheelbase * cfg.frontWeight;
-    const hx = cfg.trackWidth * 0.5;
-    const xs = [-hx, hx, -hx, hx];
+    const vtf = (cfg.body.visualTrackFront ?? cfg.trackWidth) * 0.5;
+    const vtr = (cfg.body.visualTrackRear ?? cfg.trackWidth) * 0.5;
+    const xs = [-vtf, vtf, -vtr, vtr];
     const zs = [-toFront, -toFront, toRear, toRear];
     for (let i = 0; i < 4; i++) {
       const wp = this.wheelParts[i];
@@ -256,11 +258,13 @@ export class CarModel {
       detail: 'player',
     };
     const L = shapeLayout(shape);
+    const shellTop = makeShellTopFn(shape);
     const ws = body.cabin.windshieldBase;
     const rf = body.cabin.roofFront;
     const rr = body.cabin.roofRear;
     const rg = body.cabin.rearGlassBase;
     const halfW = vWidth * 0.5;
+    const gt3 = body.gt3;
 
     // ---------- Materials ----------
     const paint = new THREE.MeshPhysicalMaterial({
@@ -318,7 +322,9 @@ export class CarModel {
     const lensMat = sharedMat('lens', () => new THREE.MeshPhysicalMaterial({ color: 0xdfeaf5, metalness: 0.0, roughness: 0.03, clearcoat: 1, envMapIntensity: 1.4, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide }));
     const chromeMat = sharedMat('chrome', () => new THREE.MeshStandardMaterial({ color: 0xd8dde3, metalness: 1.0, roughness: 0.08, envMapIntensity: 1.4, side: THREE.DoubleSide }));
     const darkTrim = sharedMat('darkTrim', () => new THREE.MeshStandardMaterial({ color: 0x111317, metalness: 0.2, roughness: 0.62, side: THREE.DoubleSide }));
-    const tireMat = sharedMat('tire', () => new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.94, side: THREE.DoubleSide }));
+    const tireMat = gt3
+      ? sharedMat('tireSlick', () => new THREE.MeshStandardMaterial({ color: 0xffffff, map: makeSlickTireTexture(), roughness: 0.9, side: THREE.DoubleSide }))
+      : sharedMat('tire', () => new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.94, side: THREE.DoubleSide }));
     const rimMat = sharedMat('rim:' + opt.wheelColor, () => new THREE.MeshStandardMaterial({ color: opt.wheelColor, metalness: 0.92, roughness: 0.24, envMapIntensity: 1.2, side: THREE.DoubleSide }));
     const rimDarkMat = sharedMat('rimDark', () => new THREE.MeshStandardMaterial({ color: 0x1b1d21, metalness: 0.7, roughness: 0.4, side: THREE.DoubleSide }));
     const discMat = sharedMat('disc', () => new THREE.MeshStandardMaterial({ color: 0x8d9196, metalness: 0.9, roughness: 0.32, side: THREE.DoubleSide }));
@@ -330,6 +336,34 @@ export class CarModel {
     const needleMat = sharedMat('needle', () => new THREE.MeshStandardMaterial({ color: 0xff6a2a, emissive: 0xff5a1a, emissiveIntensity: 1.2, roughness: 0.4 }));
     const stripMat = sharedMat('strip', () => new THREE.MeshStandardMaterial({ color: 0x111318, emissive: 0x66e0ff, emissiveIntensity: 0.6, roughness: 0.5 }));
     const mirrorGlass = sharedMat('mirrorGlass', () => new THREE.MeshStandardMaterial({ color: 0xbfd0dc, metalness: 1.0, roughness: 0.05, envMapIntensity: 1.5 }));
+    const livTrimMat = gt3
+      ? sharedMat('livTrim:' + gt3.livery.trim, () => new THREE.MeshStandardMaterial({ color: gt3.livery.trim, metalness: 0.35, roughness: 0.3, side: THREE.DoubleSide }))
+      : accentMat;
+    const livAccentMat = gt3
+      ? sharedMat('livAccent:' + gt3.livery.accent, () => new THREE.MeshStandardMaterial({ color: gt3.livery.accent, metalness: 0.35, roughness: 0.3, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
+      : accentMat;
+    const rainLightMat = sharedMat('rainLight', () => new THREE.MeshStandardMaterial({ color: 0x4a0505, emissive: 0xff1a10, emissiveIntensity: 1.9, roughness: 0.3 }));
+    const meshMat = gt3
+      ? sharedMat('grilleMesh', () => {
+          const c = document.createElement('canvas');
+          c.width = c.height = 128;
+          const x = c.getContext('2d')!;
+          x.fillStyle = '#0b0c0e';
+          x.fillRect(0, 0, 128, 128);
+          x.strokeStyle = '#3c4048';
+          x.lineWidth = 3;
+          for (let i = 0; i <= 128; i += 16) {
+            x.beginPath(); x.moveTo(i, 0); x.lineTo(i, 128); x.stroke();
+            x.beginPath(); x.moveTo(0, i); x.lineTo(128, i); x.stroke();
+          }
+          const t = new THREE.CanvasTexture(c);
+          t.colorSpace = THREE.SRGBColorSpace;
+          t.wrapS = t.wrapT = THREE.RepeatWrapping;
+          t.repeat.set(5, 2);
+          return new THREE.MeshStandardMaterial({ map: t, color: 0xffffff, roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide });
+        })
+      : darkTrim;
+    const numberMat = gt3 ? makeLiveryMaterial(gt3.livery) : darkTrim;
     D.push(paint, headMat, this.brakeMat);
 
     // ---------- Helpers ----------
@@ -507,6 +541,7 @@ export class CarModel {
     deckY = Math.min(L.profileTop(Math.min(deckZ, rearZ - 0.1)), rg[1] + 0.05);
 
     // ---------- Front end: flush grille/intakes, tucked splitter, painted bumper lip ----------
+    if (!gt3) {
     const noseTop = topAt(frontZ + 0.45);
     const grilleY = clamp(noseTop - 0.3, 0.36, 2.2);
     // grille recessed into the nose: dark backing nearly flush with the skin, carbon slats
@@ -530,28 +565,29 @@ export class CarModel {
     addCyl(darkTrim, 0.046, 0.01, 0, grilleY + 0.115, frontZ + 0.012, 'z', 18);
     addCyl(chromeMat, 0.036, 0.014, 0, grilleY + 0.115, frontZ + 0.004, 'z', 18);
     addBox(accentMat, 0.028, 0.08, 0.028, vWidth * 0.2, 0.21, frontZ + 0.06, -0.4);
+    }
 
     // ---------- Headlights: clear lens + chrome reflectors + dark housing ----------
-    const hlY = clamp(topAt(frontZ + 0.52) - 0.15, 0.42, 2.2);
-    const hlZ = frontZ + 0.03;
+    const hlY = clamp(topAt(frontZ + (gt3 ? 0.66 : 0.52)) - (gt3 ? 0.12 : 0.15), 0.42, 2.2);
+    const hlZ = frontZ + (gt3 ? 0.17 : 0.03);
     const lightLens: THREE.BufferGeometry[] = [];
     const lightRefl: THREE.BufferGeometry[] = [];
     const lightHouse: THREE.BufferGeometry[] = [];
     const roundLamp = (x: number, y: number, z: number, r: number): void => {
       lightHouse.push(cylFrame(r * 1.18, 0.1, x, y, z + 0.035, 'z', 20));
-      lightRefl.push(cylFrame(r * 0.86, 0.03, x, y, z + 0.01, 'z', 20));
-      lightLens.push(cylFrame(r, 0.035, x, y, z - 0.012, 'z', 20));
+      lightRefl.push(cylFrame(r * 0.86, 0.03, x, y, z - 0.008, 'z', 20));
+      lightLens.push(cylFrame(r, 0.035, x, y, z - 0.025, 'z', 20));
     };
     if (body.headlights === 'slim') {
       for (const sx of [-1, 1]) {
         lightHouse.push(boxFrame(0.46, 0.105, 0.1, sx * vWidth * 0.3, hlY, hlZ + 0.04, 0, sx * -0.12, 0));
-        lightRefl.push(boxFrame(0.35, 0.05, 0.03, sx * vWidth * 0.3, hlY, hlZ + 0.005, 0, sx * -0.12, 0));
-        lightLens.push(boxFrame(0.42, 0.07, 0.035, sx * vWidth * 0.3, hlY, hlZ - 0.012, 0, sx * -0.12, 0));
+        lightRefl.push(boxFrame(0.35, 0.05, 0.03, sx * vWidth * 0.3, hlY, hlZ - 0.008, 0, sx * -0.12, 0));
+        lightLens.push(boxFrame(0.42, 0.07, 0.035, sx * vWidth * 0.3, hlY, hlZ - 0.025, 0, sx * -0.12, 0));
       }
     } else if (body.headlights === 'bar') {
       lightHouse.push(boxFrame(vWidth * 0.66, 0.1, 0.09, 0, hlY, hlZ + 0.04));
-      lightRefl.push(boxFrame(vWidth * 0.6, 0.05, 0.03, 0, hlY, hlZ + 0.005));
-      lightLens.push(boxFrame(vWidth * 0.64, 0.068, 0.035, 0, hlY, hlZ - 0.012));
+      lightRefl.push(boxFrame(vWidth * 0.6, 0.05, 0.03, 0, hlY, hlZ - 0.008));
+      lightLens.push(boxFrame(vWidth * 0.64, 0.068, 0.035, 0, hlY, hlZ - 0.025));
     } else if (body.headlights === 'round') {
       for (const sx of [-1, 1]) roundLamp(sx * vWidth * 0.31, hlY, hlZ, 0.115);
     } else {
@@ -608,8 +644,8 @@ export class CarModel {
     addBox(darkTrim, 0.44, 0.14, 0.022, 0, 0.44, rearZ - 0.035);
     addBox(chromeMat, 0.37, 0.095, 0.012, 0, 0.44, rearZ - 0.022);
 
-    // diffuser with visible fins under the rear body
-    {
+    // diffuser with visible fins under the rear body (GT3 diffuser is built below)
+    if (!gt3) {
       const dy = 0.2;
       const dz0 = rearZ - 0.62;
       const dz1 = rearZ - 0.16;
@@ -668,7 +704,73 @@ export class CarModel {
       g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvCount * 2), 2));
       return g;
     };
-    if (body.wing === 'lip') {
+    if (gt3) {
+      // GT3 swan-neck rear wing: main plane + flap, tall painted endplates, two curved
+      // swan-neck pylons that hook over and sit on the TOP surface of the main plane.
+      const wy = deckY + 0.3;
+      const wz = rearZ - 0.34;
+      const span = vWidth * 0.9;
+      const chord = 0.32;
+      const thick = 0.07;
+      const main = aerofoil(span, chord, thick, -0.16, wy, wz);
+      const flap = aerofoil(span * 0.97, 0.12, 0.04, 0.08, wy + 0.1, wz + 0.11);
+      registerPartGeo('spoiler', carbon, [main, flap], true);
+      const plates: THREE.BufferGeometry[] = [];
+      for (const sx of [-1, 1]) {
+        plates.push(boxFrame(0.026, 0.22, 0.34, sx * (span * 0.5 + 0.01), wy + 0.02, wz + 0.03, 0.04));
+      }
+      registerPartGeo('spoiler', livTrimMat, plates, true);
+      // Curved swan-neck pylons (flat blades in the z-y plane, 3 cm thick)
+      const pylonGeos: THREE.BufferGeometry[] = [];
+      for (const sx of [-1, 1]) {
+        const x0 = sx * vWidth * 0.25;
+        const ctrl = [
+          new THREE.Vector3(rearZ - 0.92, deckY - 0.025, 0),
+          new THREE.Vector3(rearZ - 0.72, deckY + 0.05, 0),
+          new THREE.Vector3(rearZ - 0.46, wy - 0.06, 0),
+          new THREE.Vector3(wz - 0.04, wy + 0.05, 0),
+          new THREE.Vector3(wz - 0.02, wy + 0.105, 0),
+          new THREE.Vector3(wz - 0.12, wy + 0.088, 0),
+        ];
+        const curve = new THREE.CatmullRomCurve3(ctrl, false, 'catmullrom', 0.4);
+        const pts = curve.getPoints(18);
+        const half = 0.032;
+        const sh = new THREE.Shape();
+        const outer: Array<[number, number]> = [];
+        const inner: Array<[number, number]> = [];
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i];
+          const a = pts[Math.max(0, i - 1)];
+          const b = pts[Math.min(pts.length - 1, i + 1)];
+          const dz = b.x - a.x;
+          const dy = b.y - a.y;
+          const l = Math.hypot(dz, dy) || 1;
+          const nz = -dy / l;
+          const ny = dz / l;
+          outer.push([p.x + nz * half, p.y + ny * half]);
+          inner.push([p.x - nz * half, p.y - ny * half]);
+        }
+        // Shape X = -z so rotateY(+PI/2) maps it back to +z
+        sh.moveTo(-outer[0][0], outer[0][1]);
+        for (let i = 1; i < outer.length; i++) sh.lineTo(-outer[i][0], outer[i][1]);
+        for (let i = inner.length - 1; i >= 0; i--) sh.lineTo(-inner[i][0], inner[i][1]);
+        sh.closePath();
+        const ex = new THREE.ExtrudeGeometry(sh, { depth: 0.03, bevelEnabled: false, steps: 1, curveSegments: 2 });
+        ex.rotateY(Math.PI / 2);
+        ex.translate(x0 - 0.015, 0, 0);
+        const ng = ex.toNonIndexed();
+        ex.dispose();
+        const seq = new Uint32Array(ng.getAttribute('position').count);
+        for (let i = 0; i < seq.length; i++) seq[i] = i;
+        ng.setIndex(new THREE.BufferAttribute(seq, 1));
+        ng.deleteAttribute('uv');
+        ng.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(ng.getAttribute('position').count * 2), 2));
+        pylonGeos.push(ng);
+        // Root plate flush on the rear deck
+        pylonGeos.push(boxFrame(0.09, 0.035, 0.2, x0, deckY + 0.008, rearZ - 0.84));
+      }
+      registerPartGeo('spoiler', carbon, pylonGeos, true);
+    } else if (body.wing === 'lip') {
       const lz = Math.min(rearZ - 0.2, destZ(rg[0], rearZ));
       registerPartGeo('spoiler', paint, [
         aerofoil(vWidth * 0.72, 0.17, 0.06, -0.14, deckY + 0.05, lz),
@@ -705,7 +807,45 @@ export class CarModel {
     {
       const z0 = frontZ + 0.32;
       const z1 = ws[0] - 0.025;
-      const bonnetPass = [buildTopPatch(shape, z0, z1, 0.04)];
+      let bonnetPass: THREE.BufferGeometry[];
+      if (gt3) {
+        // Flush bonnet lid that follows the smoothed shell top (no z-fighting, no gap).
+        const rows = 18;
+        const cols = 9;
+        const pos: number[] = [];
+        const uv: number[] = [];
+        const ix: number[] = [];
+        const thB = Math.max(0.3, (halfW - 0.02) * 0.93);
+        const xMax = thB * 0.72;
+        for (let i = 0; i < rows; i++) {
+          const tv = i / (rows - 1);
+          const z = z0 + (z1 - z0) * tv;
+          for (let j = 0; j < cols; j++) {
+            const tu = j / (cols - 1);
+            const x = -xMax + 2 * xMax * tu;
+            const crown = 0.022 * Math.max(0, 1 - Math.min(1, Math.abs(x) / thB) ** 2) ** 2;
+            pos.push(x, shellTop(z) + crown + 0.009, z);
+            uv.push(tu, tv);
+          }
+        }
+        for (let i = 0; i < rows - 1; i++) {
+          for (let j = 0; j < cols - 1; j++) {
+            const a = i * cols + j;
+            const b = a + 1;
+            const c = a + cols;
+            const d = c + 1;
+            ix.push(a, c, b, b, c, d);
+          }
+        }
+        const bg = new THREE.BufferGeometry();
+        bg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        bg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        bg.setIndex(ix);
+        bg.computeVertexNormals();
+        bonnetPass = [bg];
+      } else {
+        bonnetPass = [buildTopPatch(shape, z0, z1, 0.04)];
+      }
       registerPartGeo('bonnet', paint, bonnetPass, true);
       // Engine bay opening under the bonnet (visible when it comes off)
       const bayZ = (z0 + z1) * 0.5;
@@ -744,19 +884,23 @@ export class CarModel {
         }
         // sill line along the bottom of the doors
         addTube(darkTrim, [sx * (sideYAt(0.3) + 0.004), 0.3, seamFront], [sx * (sideYAt(0.3) + 0.004), 0.3, seamRear], 0.006, 5);
-        // door handle set flush into the surface
+        // door handle set flush into the surface (GT3 cars have no handle or fuel flap)
         const hz = body.cabin.side.z + 0.06;
         const hy = beltY - 0.155;
-        addBox(darkTrim, 0.012, 0.04, 0.15, sx * (sideYAt(hy) + 0.004), hy, hz);
-        addBox(chromeMat, 0.008, 0.022, 0.115, sx * (sideYAt(hy) + 0.009), hy, hz);
+        if (!gt3) {
+          addBox(darkTrim, 0.012, 0.04, 0.15, sx * (sideYAt(hy) + 0.004), hy, hz);
+          addBox(chromeMat, 0.008, 0.022, 0.115, sx * (sideYAt(hy) + 0.009), hy, hz);
+        }
       }
-      // bonnet shut lines on the top surface
+      // bonnet shut lines on the top surface (road cars; the GT3 bonnet lid edge is smooth)
       const z0b = frontZ + 0.32;
       const z1b = ws[0] - 0.025;
+      if (!gt3) {
       addTube(darkTrim, [-vWidth * 0.33, topAt(z0b) + 0.016, z0b], [vWidth * 0.33, topAt(z0b) + 0.016, z0b], 0.006, 5);
       addTube(darkTrim, [-vWidth * 0.4, topAt(z1b) + 0.016, z1b], [vWidth * 0.4, topAt(z1b) + 0.016, z1b], 0.006, 5);
       for (const sx of [-1, 1]) {
         addTube(darkTrim, [sx * vWidth * 0.33, topAt(z0b) + 0.016, z0b], [sx * vWidth * 0.4, topAt(z1b) + 0.016, z1b], 0.005, 5);
+      }
       }
       // boot / hatch shut line around the rear deck
       const bz = rg[0] + 0.1;
@@ -764,14 +908,16 @@ export class CarModel {
       for (const sx of [-1, 1]) {
         addTube(darkTrim, [sx * vWidth * 0.34, topAt(bz) + 0.014, bz], [sx * vWidth * 0.33, topAt(rearZ - 0.16) + 0.012, rearZ - 0.16], 0.005, 5);
       }
-      // fuel flap on the right rear quarter (painted flap, dark outline, small finger lip)
-      const fz = Math.max(L.wheelZRear + 0.36, rg[0] + 0.42);
-      const fy = beltY - 0.17;
-      addCyl(darkTrim, 0.072, 0.012, halfW - 0.022, fy, fz, 'x', 20);
-      addCyl(paint, 0.062, 0.016, halfW - 0.018, fy, fz, 'x', 20);
-      addBox(darkTrim, 0.012, 0.012, 0.05, halfW - 0.011, fy - 0.04, fz, 0, 0, 0.3);
-      // bonnet vents near the cowl on front-engine cars
-      if (ws[0] > -0.45) {
+      // fuel flap on the right rear quarter (road cars only)
+      if (!gt3) {
+        const fz = Math.max(L.wheelZRear + 0.36, rg[0] + 0.42);
+        const fy = beltY - 0.17;
+        addCyl(darkTrim, 0.072, 0.012, halfW - 0.022, fy, fz, 'x', 20);
+        addCyl(paint, 0.062, 0.016, halfW - 0.018, fy, fz, 'x', 20);
+        addBox(darkTrim, 0.012, 0.012, 0.05, halfW - 0.011, fy - 0.04, fz, 0, 0, 0.3);
+      }
+      // bonnet vents near the cowl on front-engine road cars
+      if (!gt3 && ws[0] > -0.45) {
         const vz = ws[0] - 0.34;
         for (const sx of [-1, 1]) {
           addBox(darkTrim, 0.22, 0.018, 0.055, sx * vWidth * 0.24, topAt(vz) + 0.012, vz, 0.08);
@@ -800,6 +946,198 @@ export class CarModel {
       }
     }
 
+    // ---------- GT3 aero package + livery ----------
+    if (gt3) {
+      const liv = gt3.livery;
+      const wHalf = vWidth * 0.5;
+      const th = Math.max(0.3, (wHalf - 0.02) * 0.93);
+      // Shell top surface: smoothed roofline + the shell's crowned top section.
+      const crownAt = (x: number): number => 0.022 * Math.max(0, 1 - Math.min(1, Math.abs(x) / th) ** 2) ** 2;
+      const topY = (x: number, z: number): number => shellTop(z) + crownAt(x) + 0.008;
+
+      // ---- Front splitter with end fences and lip ----
+      addBox(carbon, vWidth * 0.93, 0.022, 0.62, 0, 0.17, frontZ + 0.19);
+      addBox(carbon, vWidth * 0.93, 0.075, 0.022, 0, 0.145, frontZ - 0.115);
+      for (const sx of [-1, 1]) {
+        addBox(carbon, 0.022, 0.155, 0.3, sx * wHalf * 0.92, 0.2, frontZ - 0.02);
+      }
+      // painted bumper strip kept as the detachable front bumper part
+      registerPartGeo('frontBumper', paint, [boxFrame(vWidth * 0.6, 0.05, 0.03, 0, 0.3, frontZ + 0.05)], false);
+
+      // ---- Wide low grille with mesh, splitter lip and canards ----
+      const grilleY = 0.41;
+      if (gt3.grille === 'split') {
+        for (const sx of [-1, 1]) {
+          addBox(darkTrim, 0.3, 0.17, 0.03, sx * 0.27, grilleY, frontZ + 0.025);
+          addGeo(meshMat, new THREE.PlaneGeometry(0.28, 0.15).rotateY(Math.PI).translate(sx * 0.27, grilleY, frontZ + 0.006));
+          addBox(carbon, 0.29, 0.022, 0.04, sx * 0.27, grilleY + 0.075, frontZ + 0.01);
+        }
+      } else {
+        addBox(darkTrim, vWidth * 0.74, 0.17, 0.03, 0, grilleY, frontZ + 0.025);
+        addGeo(meshMat, new THREE.PlaneGeometry(vWidth * 0.7, 0.15).rotateY(Math.PI).translate(0, grilleY, frontZ + 0.006));
+        addBox(carbon, vWidth * 0.76, 0.024, 0.045, 0, grilleY + 0.075, frontZ + 0.008);
+        if (gt3.grille === 'star') {
+          // Big three-pointed star panel inside the grille
+          const starZ = frontZ - 0.002;
+          const ring = new THREE.TorusGeometry(0.15, 0.016, 8, 28);
+          ring.translate(0, grilleY, starZ);
+          D.push(ring);
+          addGeo(chromeMat, ring);
+          for (let k = 0; k < 3; k++) {
+            const spoke = new THREE.BoxGeometry(0.032, 0.16, 0.012);
+            spoke.translate(0, 0.07, 0);
+            spoke.rotateZ((k / 3) * Math.PI * 2);
+            spoke.translate(0, grilleY, starZ - 0.004);
+            addGeo(chromeMat, spoke);
+            D.push(spoke);
+          }
+        }
+      }
+      // splitter lip under the grille
+      addBox(carbon, vWidth * 0.8, 0.024, 0.06, 0, 0.3, frontZ + 0.01);
+      // dive planes / canards on both bumper corners
+      for (const sx of [-1, 1]) {
+        addBox(carbon, 0.15, 0.014, 0.13, sx * wHalf * 0.86, 0.33, frontZ + 0.17, 0, sx * 0.28, sx * 0.12);
+        addBox(carbon, 0.13, 0.014, 0.11, sx * wHalf * 0.85, 0.43, frontZ + 0.21, 0, sx * 0.28, sx * 0.12);
+      }
+
+      // ---- Vented bonnet: louvres and quick-release pins ----
+      const louvZ0 = ws[0] - 0.1;
+      for (let k = 0; k < gt3.louvres; k++) {
+        const z = louvZ0 - k * 0.058;
+        const slope = Math.atan((shellTop(z + 0.08) - shellTop(z - 0.08)) / 0.16);
+        addBox(darkTrim, vWidth * 0.4, 0.014, 0.034, 0, topY(vWidth * 0.2, z) + 0.004, z, -slope, 0, 0);
+        addBox(carbon, vWidth * 0.42, 0.008, 0.022, 0, topY(vWidth * 0.2, z) + 0.013, z + 0.024, -slope, 0, 0);
+      }
+      for (const sx of [-1, 1]) {
+        for (const pz of [frontZ + 0.5, ws[0] - 0.22, rg[0] + 0.32]) {
+          const px = sx * vWidth * 0.33;
+          const py = topY(px, pz);
+          addCyl(chromeMat, 0.016, 0.018, px, py, pz, 'y', 10);
+          addCyl(darkTrim, 0.008, 0.022, px, py + 0.008, pz, 'y', 8);
+        }
+      }
+
+      // ---- Extended side skirts with end fins ----
+      const skA = L.wheelZFront + L.archR + 0.02;
+      const skB = L.wheelZRear - L.archR - 0.02;
+      const skLen = Math.max(0.2, skB - skA);
+      for (const sx of [-1, 1]) {
+        addBox(carbon, 0.075, 0.035, skLen, sx * wHalf * 0.945, 0.14, (skA + skB) * 0.5);
+        addBox(carbon, 0.025, 0.1, 0.1, sx * wHalf * 0.97, 0.185, skA + 0.04);
+        addBox(carbon, 0.025, 0.1, 0.1, sx * wHalf * 0.97, 0.185, skB - 0.04);
+      }
+
+      // ---- Roof scoop ----
+      if (gt3.roofScoop) {
+        const span = rr[0] - rf[0];
+        const roofMidZ = rf[0] + span * 0.36;
+        const scoopLen = Math.min(0.32, span * 0.62);
+        const baseY = shellTop(roofMidZ) + crownAt(0);
+        const sl = Math.atan((shellTop(roofMidZ + 0.12) - shellTop(roofMidZ - 0.12)) / 0.24);
+        addBox(darkTrim, 0.24, 0.075, scoopLen, 0, baseY + 0.02, roofMidZ, -sl, 0, 0);
+        addBox(paint, 0.27, 0.04, scoopLen * 0.7, 0, baseY + 0.03, roofMidZ + 0.05, -sl, 0, 0);
+        addBox(carbon, 0.19, 0.05, 0.025, 0, baseY + 0.052, roofMidZ - scoopLen * 0.5 + 0.02, -sl, 0, 0);
+      }
+
+      // ---- Rear diffuser with vertical strakes ----
+      addBox(carbon, vWidth * 0.72, 0.022, 0.76, 0, 0.16, rearZ - 0.4, 0.12, 0, 0);
+      for (let k = -3; k <= 3; k++) {
+        addBox(carbon, 0.016, 0.125, 0.7, k * vWidth * 0.095, 0.13, rearZ - 0.38, 0.12, 0, 0);
+      }
+      for (const sx of [-1, 1]) {
+        addBox(carbon, 0.022, 0.16, 0.72, sx * wHalf * 0.36, 0.14, rearZ - 0.38, 0.12, 0, 0);
+      }
+      // rain light: vertical red LED strip in the tail centre
+      addBox(darkTrim, 0.07, 0.18, 0.03, 0, 0.62, rearZ - 0.004);
+      addBox(rainLightMat, 0.036, 0.13, 0.022, 0, 0.62, rearZ + 0.006);
+
+      // ---- Tow straps front and rear ----
+      addBox(livAccentMat, 0.05, 0.11, 0.02, vWidth * 0.26, 0.25, frontZ + 0.01, -0.35, 0, 0);
+      addBox(livAccentMat, 0.05, 0.11, 0.02, -vWidth * 0.26, 0.29, rearZ - 0.02, 0.35, 0, 0);
+
+      // ---- Livery: number panels on the doors, bonnet and roof, roof/nose stripes ----
+      const doorPlane = (sx: number): void => {
+        const g = new THREE.PlaneGeometry(0.74, 0.46);
+        g.rotateY(sx * Math.PI * 0.5);
+        const x = sx * (wHalf - 0.016);
+        g.translate(x, 0.56 - cog, gt3.doorNumberZ);
+        const m = new THREE.Mesh(g, numberMat);
+        m.receiveShadow = true;
+        this.bodyGroup.add(m);
+        D.push(g);
+      };
+      doorPlane(1);
+      doorPlane(-1);
+
+      const topPatchDecal = (mat: THREE.Material, z0: number, z1: number, xc: number, xHalf2: number, forNumber: boolean): void => {
+        const rows = 7;
+        const cols = 5;
+        const pos: number[] = [];
+        const uv: number[] = [];
+        const ix: number[] = [];
+        for (let i = 0; i < rows; i++) {
+          const tv = i / (rows - 1);
+          const z = z0 + (z1 - z0) * tv;
+          for (let j = 0; j < cols; j++) {
+            const tu = j / (cols - 1);
+            const x = xc - xHalf2 + xHalf2 * 2 * tu;
+            pos.push(x, topY(x, z) - cog, z);
+            uv.push(tu, forNumber ? 1 - tv : tv);
+          }
+        }
+        for (let i = 0; i < rows - 1; i++) {
+          for (let j = 0; j < cols - 1; j++) {
+            const a = i * cols + j;
+            const b = a + 1;
+            const c = a + cols;
+            const d = c + 1;
+            ix.push(a, c, b, b, c, d);
+          }
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        g.setIndex(ix);
+        g.computeVertexNormals();
+        const m = new THREE.Mesh(g, mat);
+        m.receiveShadow = true;
+        this.bodyGroup.add(m);
+        D.push(g);
+      };
+      // bonnet number panel
+      topPatchDecal(numberMat, Math.max(frontZ + 0.36, gt3.bonnetNumberZ - 0.3), Math.min(ws[0] - 0.06, gt3.bonnetNumberZ + 0.3), 0, 0.32, true);
+      // roof number panel (roofs without a scoop have room for it; scoop cars use the rear deck)
+      if (!gt3.roofScoop && rr[0] - rf[0] > 0.34) {
+        const roofNumZ = rf[0] + (rr[0] - rf[0]) * 0.55;
+        topPatchDecal(numberMat, roofNumZ - 0.19, roofNumZ + 0.19, 0, 0.24, true);
+      }
+      // rear deck number panel (readable in the chase camera)
+      const rearNumZ0 = rg[0] + 0.07;
+      const rearNumZ1 = Math.min(rearZ - 0.3, rearNumZ0 + 0.7);
+      if (rearNumZ1 - rearNumZ0 > 0.22) {
+        topPatchDecal(numberMat, rearNumZ0, rearNumZ1, 0, 0.36, true);
+      }
+      // twin accent stripes over the roof and nose
+      for (const sx of [-1, 1]) {
+        const xc = sx * 0.15;
+        topPatchDecal(livAccentMat, rf[0] + 0.02, rr[0] - 0.02, xc, 0.065, false);
+        topPatchDecal(livAccentMat, Math.max(frontZ + 0.3, gt3.bonnetNumberZ - 1.05), ws[0] - 0.05, xc, 0.065, false);
+      }
+      // coloured side blade along the lower doors between the arches
+      for (const sx of [-1, 1]) {
+        const g = new THREE.PlaneGeometry(skLen, 0.08);
+        g.rotateY(sx * Math.PI * 0.5);
+        g.translate(sx * (wHalf - 0.014), 0.3 - cog, (skA + skB) * 0.5);
+        const m = new THREE.Mesh(g, livTrimMat);
+        m.receiveShadow = true;
+        this.bodyGroup.add(m);
+        D.push(g);
+      }
+      // mirror cap colour comes from livTrimMat below
+      void liv;
+    }
+
     // ---------- Mirrors (proper housing, stalk, reflective glass; detachable) ----------
     {
       const mz = ws[0] + 0.28;
@@ -807,15 +1145,17 @@ export class CarModel {
       for (const sx of [-1, 1] as const) {
         const id: PartId = sx < 0 ? 'mirrorL' : 'mirrorR';
         const hx = sx * (sideXAt(my) + 0.105);
-        const housing = new THREE.SphereGeometry(0.095, 14, 10);
-        housing.scale(1.0, 0.62, 1.25);
+        const housing = new THREE.SphereGeometry(0.09, 14, 10);
+        housing.scale(1.0, 0.56, 1.2);
         housing.translate(hx, my, mz);
-        const stalk = boxFrame(0.13, 0.03, 0.055, sx * (sideXAt(my) + 0.025), my - 0.01, mz - 0.01);
-        const glassP = boxFrame(0.006, 0.085, 0.13, hx - sx * 0.006, my, mz + 0.1);
-        registerPartGeo(id, accentMat, [housing, stalk], false);
+        const stalk = gt3
+          ? boxFrame(0.14, 0.022, 0.035, sx * (sideXAt(my) + 0.03), my - 0.015, mz - 0.015)
+          : boxFrame(0.13, 0.03, 0.055, sx * (sideXAt(my) + 0.025), my - 0.01, mz - 0.01);
+        const glassP = boxFrame(0.006, 0.08, 0.125, hx - sx * 0.006, my, mz + 0.095);
+        registerPartGeo(id, livTrimMat, [housing, stalk], false);
         registerPartGeo(id, mirrorGlass, [glassP], false);
         // small indicator strip on the housing
-        registerPartGeo(id, darkTrim, [boxFrame(0.02, 0.012, 0.11, hx + sx * 0.085, my - 0.01, mz + 0.02)], false);
+        registerPartGeo(id, darkTrim, [boxFrame(0.02, 0.012, 0.11, hx + sx * 0.082, my - 0.01, mz + 0.02)], false);
       }
     }
 
@@ -1046,8 +1386,9 @@ export class CarModel {
     // ---------- Wheels ----------
     const R = cfg.wheelRadius;
     const design: WheelDesign = opt.wheelStyle === 'mesh' ? 'mesh' : opt.wheelStyle === 'dish' ? 'dish' : cfg.visuals.wheelDesign;
-    const frontGeo = buildWheelGeometry(design, R, cfg.wheelWidthFront);
-    const rearGeo = buildWheelGeometry(design, R, cfg.wheelWidthRear);
+    const slick = !!gt3;
+    const frontGeo = buildWheelGeometry(design, R, cfg.wheelWidthFront, slick);
+    const rearGeo = buildWheelGeometry(design, R, cfg.wheelWidthRear, slick);
     for (const g of [frontGeo, rearGeo]) {
       for (const geo of [g.tread, g.spinTire, g.spinRim, g.spinRimDark, g.staticDisc, g.staticCaliper]) {
         geo.computeBoundingSphere();
@@ -1381,8 +1722,9 @@ export class CarModel {
     const cfg = this.cfg;
     const toFront = cfg.wheelbase * (1 - cfg.frontWeight);
     const toRear = cfg.wheelbase * cfg.frontWeight;
-    const hx = cfg.trackWidth * 0.5;
-    const xs = [-hx, hx, -hx, hx];
+    const vtf = (cfg.body.visualTrackFront ?? cfg.trackWidth) * 0.5;
+    const vtr = (cfg.body.visualTrackRear ?? cfg.trackWidth) * 0.5;
+    const xs = [-vtf, vtf, -vtr, vtr];
     const zs = [-toFront, -toFront, toRear, toRear];
     this.bodyGroup.position.set(0, cfg.cogHeight, 0);
     this.bodyGroup.quaternion.identity();
@@ -1419,6 +1761,13 @@ export class CarModel {
     for (let i = 0; i < 4; i++) {
       const wp = this.wheelParts[i];
       car.interpolateWheelCenter(i, alpha, wp.steer.position);
+      // Visual track width override: physics keeps cfg.trackWidth, the model draws the GT3 wheels wider.
+      const vHalf = ((i < 2 ? this.cfg.body.visualTrackFront : this.cfg.body.visualTrackRear) ?? this.cfg.trackWidth) * 0.5;
+      const dTrack = vHalf - this.cfg.trackWidth * 0.5;
+      if (dTrack !== 0) {
+        _vTrack.set(dTrack * (i === 0 || i === 2 ? -1 : 1), 0, 0).applyQuaternion(this._wheelQ);
+        wp.steer.position.add(_vTrack);
+      }
       car.interpolateWheelAngles(i, alpha, _angles);
       // Wheel groups live in world space: rebuild the orientation from the body pose every
       // frame, plus the steering angle for the front axle only. Nothing accumulates, and the
@@ -1588,4 +1937,114 @@ export class CarModel {
 /** Helper: place a lip spoiler on the deck just behind the rear glass. */
 function destZ(rgZ: number, rearZ: number): number {
   return Math.min(rearZ - 0.12, rgZ + 0.42);
+}
+
+// ---- Shell top sampler (matches bodyShell.ts smoothing, used for flush GT3 decals/louvres) --
+function makeShellTopFn(shape: CarShape): (z: number) => number {
+  const L = shapeLayout(shape);
+  const nSt = 84;
+  const rawTop: number[] = [];
+  for (let i = 0; i <= nSt; i++) rawTop.push(L.profileTop(L.minZ + ((L.maxZ - L.minZ) * i) / nSt));
+  for (let p = 0; p < 3; p++) {
+    const b = rawTop.slice();
+    for (let i = 2; i < rawTop.length - 2; i++) b[i] = (rawTop[i - 2] + 2 * rawTop[i - 1] + 3 * rawTop[i] + 2 * rawTop[i + 1] + rawTop[i + 2]) / 9;
+    for (let i = 0; i < rawTop.length; i++) rawTop[i] = b[i];
+  }
+  const sm: number[] = [];
+  const at = (i: number): number => rawTop[Math.max(0, Math.min(rawTop.length - 1, i))];
+  for (let i = 0; i < rawTop.length - 1; i++) {
+    const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+    sm.push(p1);
+    sm.push(0.5 * (2 * p1 + (-p0 + p2) * 0.5 + (2 * p0 - 5 * p1 + 4 * p2 - p3) * 0.25 + (-p0 + 3 * p1 - 3 * p2 + p3) * 0.125));
+  }
+  sm.push(rawTop[rawTop.length - 1]);
+  return (z: number): number => {
+    const t = Math.max(0, Math.min(1, (z - L.minZ) / Math.max(0.001, L.maxZ - L.minZ))) * (sm.length - 1);
+    const i = Math.floor(t);
+    const f = t - i;
+    return sm[i] * (1 - f) + sm[Math.min(sm.length - 1, i + 1)] * f;
+  };
+}
+
+// ---- GT3 shared textures / materials -------------------------------------------------------
+const liveryMats = new Map<string, THREE.Material>();
+const slickTexes = new Map<string, THREE.Texture>();
+
+/** Slick tyre texture: black rubber with white sidewall lettering bands. */
+function makeSlickTireTexture(): THREE.Texture {
+  const hit = slickTexes.get('slick');
+  if (hit) return hit;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const x = c.getContext('2d')!;
+  x.fillStyle = '#121316';
+  x.fillRect(0, 0, 512, 128);
+  x.fillStyle = '#d6d6d6';
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.font = '600 11px "Barlow Semi Condensed", Arial, sans-serif';
+  for (let i = 0; i < 4; i++) {
+    x.fillText('VELOCITY', 64 + i * 128, 14);
+    x.fillText('SLICK', 64 + i * 128, 114);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  slickTexes.set('slick', t);
+  return t;
+}
+
+/** Number roundel / panel decal material for a livery (cached per livery). */
+function makeLiveryMaterial(liv: { panel: number; secondary: number; numberColor: number; number: string }): THREE.Material {
+  const key = JSON.stringify(liv);
+  const hit = liveryMats.get(key);
+  if (hit) return hit;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 320;
+  const x = c.getContext('2d')!;
+  const hex = (n: number): string => '#' + n.toString(16).padStart(6, '0');
+  // rounded panel
+  const r = 34;
+  x.fillStyle = hex(liv.panel);
+  x.beginPath();
+  x.moveTo(r, 0);
+  x.arcTo(512, 0, 512, 320, r);
+  x.arcTo(512, 320, 0, 320, r);
+  x.arcTo(0, 320, 0, 0, r);
+  x.arcTo(0, 0, 512, 0, r);
+  x.closePath();
+  x.fill();
+  // inner trim border
+  x.strokeStyle = hex(liv.secondary === liv.panel ? 0xe9ecef : liv.secondary);
+  x.lineWidth = 12;
+  x.strokeRect(16, 16, 480, 288);
+  x.strokeStyle = hex(liv.numberColor);
+  x.lineWidth = 4;
+  x.strokeRect(30, 30, 452, 260);
+  // race number
+  x.fillStyle = hex(liv.numberColor);
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.font = 'italic 900 210px "Barlow Semi Condensed", Arial, sans-serif';
+  x.fillText(liv.number, 256, 166);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  const m = new THREE.MeshStandardMaterial({
+    map: t,
+    transparent: true,
+    alphaTest: 0.05,
+    roughness: 0.9,
+    metalness: 0.0,
+    envMapIntensity: 0.15,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  liveryMats.set(key, m);
+  return m;
 }

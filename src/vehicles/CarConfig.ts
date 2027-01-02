@@ -7,13 +7,46 @@
 export type DrivetrainLayout = 'FWD' | 'RWD' | 'AWD';
 export type Compound = 'soft' | 'medium' | 'hard';
 export type RimStyle = 'star' | 'mesh' | 'dish';
-export type WheelDesign = 'five' | 'multi' | 'mesh' | 'dish' | 'centreLock' | 'turbine';
+export type WheelDesign = 'five' | 'multi' | 'mesh' | 'dish' | 'centreLock' | 'turbine' | 'split' | 'aero';
 
 export interface TorquePoint {
   /** Engine speed (rpm) */
   rpm: number;
   /** Crank torque (N·m) */
   torque: number;
+}
+
+/** GT3 racing livery colours and race number (all colours 0xRRGGBB). */
+export interface LiverySpec {
+  /** Number panel background */
+  panel: number;
+  /** Secondary stripe / panel trim colour */
+  secondary: number;
+  /** Accent stripe colour (roof and nose stripes) */
+  accent: number;
+  /** Race number text colour */
+  numberColor: number;
+  /** Mirrors and wing endplates */
+  trim: number;
+  /** Race number shown on the doors, bonnet and roof */
+  number: string;
+}
+
+/** GT3 aero and livery options. Present only on the GT3 cars. */
+export interface Gt3Spec {
+  livery: LiverySpec;
+  /** Roof air scoop (mid-engine cars and the 911) */
+  roofScoop: boolean;
+  /** Bonnet louvre vents */
+  louvres: number;
+  /** Centre z of the door number panel (m, body frame) */
+  doorNumberZ: number;
+  /** Centre z of the bonnet number panel (m, body frame) */
+  bonnetNumberZ: number;
+  /** Extra arch flare radius (m), default 0.10 */
+  archFlare?: number;
+  /** Front grille style */
+  grille: 'wide' | 'star' | 'split';
 }
 
 /** Visual body description used by the parametric 3D car builder (all in metres). */
@@ -34,8 +67,17 @@ export interface CarBodySpec {
   taperStart: number;
   taperTop: number;
   taperAmount: number;
+  /** Extra radius around the tyre for the arch opening (m). Default 0.05 */
+  archPad?: number;
+  /** Extra outward flare of the wheel arches (m). Default 0.034 */
+  archFlare?: number;
   /** Visual body width used by the model only; the physics collider keeps `CarConfig.width`. */
   visualWidth?: number;
+  /** Visual track widths used by the model only; physics keeps `CarConfig.trackWidth`. */
+  visualTrackFront?: number;
+  visualTrackRear?: number;
+  /** GT3 aero package + livery (absent on road cars and civilians) */
+  gt3?: Gt3Spec;
   wing: 'none' | 'lip' | 'wing' | 'bigWing';
   headlights: 'slim' | 'round' | 'bar' | 'quad';
   taillights: 'strip' | 'round' | 'bar' | 'triple';

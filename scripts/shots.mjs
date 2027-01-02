@@ -21,6 +21,8 @@ const HEIGHT = 720;
 const args = process.argv.slice(2);
 const onlyArg = args.find((a) => a.startsWith('--only=')) ?? (args.includes('--only') ? '--only=' + args[args.indexOf('--only') + 1] : '');
 const only = onlyArg ? onlyArg.split('=')[1].split(',').filter(Boolean) : null;
+const viewsArg = args.find((a) => a.startsWith('--views=')) ?? '';
+const views = viewsArg ? viewsArg.split('=')[1].split(',').filter(Boolean) : ['garage', 'ortho', 'chase'];
 const want = (name) => !only || only.some((o) => name === o || name.startsWith(o));
 
 if (!args.includes('--no-build')) {
@@ -103,7 +105,7 @@ const shot = async (name) => {
   console.log('shot', path.relative(ROOT, file));
 };
 
-const CAR_IDS = ['aurelia', 'kestrel', 'hikari', 'vanguard', 'zephyr', 'sovereign'];
+const CAR_IDS = ['aurelia', 'kestrel', 'hikari', 'vanguard', 'zephyr', 'sovereign', 'amg', 'mclaren'];
 const CIRCUITS = ['coast', 'alpine', 'forest', 'desert', 'urban'];
 const ENDLESS = ['highway', 'mountain', 'scenic'];
 
@@ -119,7 +121,7 @@ if (want('garage') || only?.some((o) => CAR_IDS.includes(o))) {
       if (el) el.style.display = 'none';
     }
   });
-  const views = [
+  const carViews = [
     { name: 'front34', preset: 0, yaw: 0.55 },
     { name: 'side', preset: 1, yaw: 0 },
     { name: 'rear34', preset: 2, yaw: 0.55 },
@@ -136,23 +138,27 @@ if (want('garage') || only?.some((o) => CAR_IDS.includes(o))) {
       g.selectCar(id);
       g.garage.setAutoRotate(false);
     }, id);
-    for (const v of views) {
-      await page.evaluate(({ preset, yaw }) => {
-        const g = window.__velocity;
-        g.garage.setCameraPreset(preset, true);
-        g.garage.yaw = yaw;
-        g.garage.currentYaw = yaw;
-      }, v);
-      await page.waitForTimeout(350);
-      await shot(`garage_${id}_${v.name}`);
+    if (views.includes('garage')) {
+      for (const v of carViews) {
+        await page.evaluate(({ preset, yaw }) => {
+          const g = window.__velocity;
+          g.garage.setCameraPreset(preset, true);
+          g.garage.yaw = yaw;
+          g.garage.currentYaw = yaw;
+        }, v);
+        await page.waitForTimeout(350);
+        await shot(`garage_${id}_${v.name}`);
+      }
     }
-    // Orthographic side and front views for judging the silhouette.
-    for (const mode of ['side', 'front']) {
-      await page.evaluate((mode) => window.__velocity.garage.setOrtho(mode), mode);
-      await page.waitForTimeout(350);
-      await shot(`garage_${id}_ortho_${mode}`);
+    // Orthographic side, front, rear 3/4 and top views for judging the silhouette.
+    if (views.includes('ortho')) {
+      for (const mode of ['side', 'front', 'rear34', 'top']) {
+        await page.evaluate((mode) => window.__velocity.garage.setOrtho(mode), mode);
+        await page.waitForTimeout(350);
+        await shot(`garage_${id}_ortho_${mode}`);
+      }
+      await page.evaluate(() => window.__velocity.garage.setOrtho(null));
     }
-    await page.evaluate(() => window.__velocity.garage.setOrtho(null));
   }
   await page.evaluate(() => {
     for (const id of ['garage', 'hud', 'menu-root', 'pause-root']) {
@@ -160,6 +166,27 @@ if (want('garage') || only?.some((o) => CAR_IDS.includes(o))) {
       if (el) el.style.display = '';
     }
   });
+}
+
+// ---------------------------------------------------------------- per-car chase shots
+if ((want('garage') || want('chase') || only?.some((o) => CAR_IDS.includes(o))) && views.includes('chase')) {
+  const pick = only && only.some((o) => CAR_IDS.includes(o)) ? CAR_IDS.filter((c) => only.includes(c)) : CAR_IDS;
+  for (const id of pick) {
+    console.log('chase', id);
+    await page.evaluate((id) => {
+      const g = window.__velocity;
+      g.selectCar(id);
+      g.profileScene({ circuit: 'coast', preset: 'high', cars: 1, frames: 1, warmup: 1, weather: 'clear', time: 10.5, camera: 0 });
+    }, id);
+    await page.waitForTimeout(250);
+    await page.evaluate(() => {
+      const g = window.__velocity;
+      g.drive.cameraMode = 0;
+      for (let i = 0; i < 16; i++) g.render(0.5, 1 / 60);
+    });
+    await page.waitForTimeout(120);
+    await shot(`chase_${id}`);
+  }
 }
 
 // ---------------------------------------------------------------- circuits

@@ -237,7 +237,7 @@ export function gridFromQualifying(playerCarId: string, playerTime: number, aiTi
 }
 
 /** All six car ids in a stable order (matches CARS in vehicles/cars.ts) */
-export const CAR_IDS = ['aurelia', 'kestrel', 'hikari', 'vanguard', 'zephyr', 'sovereign'];
+export const CAR_IDS = ['aurelia', 'kestrel', 'hikari', 'vanguard', 'zephyr', 'sovereign', 'amg', 'mclaren'];
 
 /** Points table after the round is done: id -> total points. */
 export function awardPoints(points: Record<string, number>, order: string[]): Record<string, number> {
