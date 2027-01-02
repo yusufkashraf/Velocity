@@ -9,11 +9,13 @@ captures the real WebGL canvas at 1280x720.
 
 | Group | Files | Views |
 |---|---|---|
-| Garage (all six cars) | `garage_<car>_<view>.png` | `front34`, `side`, `rear34`, `lowfront`; UI hidden |
+| Garage (all eight cars) | `garage_<car>_<view>.png` | `front34`, `side`, `rear34`, `lowfront`; UI hidden |
+| Garage ortho (all eight cars) | `garage_<car>_ortho_<view>.png` | `side`, `front`, `rear34`, `top` (orthographic, for silhouette/proportion checks) |
+| Chase per car (all eight cars) | `chase_<car>.png` | chase camera on the Coast grid, for livery/number readability |
 | Circuits (5) | `<circuit>_<view>.png` | `chase`, `close`, `cockpit`, `hood`, `orbit`, `civilians` (parked civilian close-up); Coast adds `traffic` (highway traffic from the land-side verge) |
 | Endless (3) | `endless_<mode>_<view>.png` | `chase`, `cockpit`, `hood` |
 
-Six cars: `aurelia`, `kestrel`, `hikari`, `vanguard`, `zephyr`, `sovereign`.
+Eight cars: `aurelia`, `kestrel`, `hikari`, `vanguard`, `zephyr`, `sovereign`, `amg`, `mclaren`.
 Five circuits: `coast`, `alpine`, `forest`, `desert`, `urban`.
 Three endless modes: `highway`, `mountain`, `scenic`.
 
@@ -30,7 +32,11 @@ npm run shots -- --no-build        # use the existing dist/
 npm run shots -- --only=coast      # one circuit (all its views)
 npm run shots -- --only=aurelia,sovereign   # one or more garage cars
 npm run shots -- --only=garage,forest,endless
+npm run shots -- --views=ortho,chase --only=amg,mclaren   # only ortho + chase views
 ```
+
+`--views=` takes any of `garage` (the four perspective garage views), `ortho` and `chase`;
+the default is all three. The per-car ortho + chase run is the quick GT3 check.
 
 `--only` also accepts `all`, `cars`, `circuit` and `endless` prefixes. Output goes to
 `docs/shots/`; keep only a small curated set in the repository (the harness overwrites files of

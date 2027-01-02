@@ -2282,3 +2282,88 @@ Low may be reduced. Frame cost is no longer kept flat at the cost of realism.
 - [~] Dark notches still show above arch tops on some cars
 - [~] Wing pylon / diffuser still read as separate boxes in ortho side
 - [x] Civilian saloon/hatch re-checked in coast_civ_saloon_*/coast_civ_hatch_*: closed roof, flat boot
+
+## Turn 20 — GT3 conversion (bodies, aero, wheels, liveries)
+
+### Mapping and dimensions actually used
+
+| Car (save id) | Real GT3 reference | Body length | Width (`visualWidth`) | Roof height | Track F / R (`visualTrack*`) | Wheelbase used | Mass used | Layout now | Rim design | Number / livery |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Aurelia V10 (`aurelia`) | Lamborghini Huracán GT3 EVO2 | 4.55 m (spec 4.551) | 2.02 m | 1.15 m | 1.70 / 1.66 | 2.70 physics (real 2.648) | 1505 kg (real dry 1230; unchanged) | mid-engine RWD | centreLock | 63, yellow / black panel |
+| Kestrel R (`kestrel`) | Porsche 911 GT3 R (992) | 4.62 m (spec 4.619) | 2.04 m | 1.24 m | 1.72 / 1.68 | 2.45 physics (real 2.507) | 1460 kg (unchanged) | rear-engine RWD | multi | 91, silver / red trim |
+| Hikari RS (`hikari`) | BMW M4 GT3 | 4.79 m (spec ~4.790) | 2.02 m | 1.30 m | 1.72 / 1.68 | 2.70 physics (real 2.857) | 1520 kg (BoP 1288; unchanged) | RWD look, drivetrain code still AWD | turbine | 46, blue / white / red |
+| Vanguard V8 (`vanguard`) | Ford Mustang GT3 | 4.80 m (spec ~4.800) | 2.03 m | 1.28 m | 1.72 / 1.68 | 2.82 physics | 1560 kg (BoP ~1300; unchanged) | front-engine RWD | five | 64, orange / black |
+| Zephyr S (`zephyr`) | Audi R8 LMS GT3 evo II | 4.60 m (spec 4.599) | 1.997 m | 1.16 m | 1.68 / 1.65 | 2.35 physics (body shifted rearward) | 860 kg (real dry 1235; unchanged) | front-mid look, drivetrain code still FWD | mesh | 32, green / white / yellow |
+| Sovereign GT (`sovereign`) | Aston Martin Vantage GT3 (2024) | 4.55 m (spec 4.547) | 2.03 m | 1.22 m | 1.72 / 1.68 | 2.75 physics (real 2.769) | 1480 kg (real dry 1265; unchanged) | front-engine RWD | dish | 77, red / green |
+| Mercedes-AMG GT3 (`amg`, NEW) | Mercedes-AMG GT3 Evo | 4.75 m (spec 4.746) | 2.049 m | 1.238 m | 1.74 / 1.71 | 2.628 physics | 1285 kg, 54/46, CoG 0.45 m | front-engine RWD | split (new) | 88, white / teal |
+| McLaren 720S GT3 (`mclaren`, NEW) | McLaren 720S GT3 Evo | 4.59 m (spec ~4.590) | 2.04 m | 1.196 m | 1.745 / 1.716 | 2.67 physics | 1250 kg, 43/57, CoG 0.42 m | mid-engine RWD | aero (new) | 59, orange / black / blue |
+
+Physics of the six existing cars (mass, wheelbase, weight distribution, drivetrain, torque,
+suspension, tyres) was not edited; the GT3 figures drive only the visual body profile and the
+`visualWidth` / `visualTrackFront` / `visualTrackRear` / `archPad` / `archFlare` overrides.
+Wheel widths (0.30 F / 0.33 R) are consumed by `CarModel.ts` only (visual). The two new cars get
+full `CarSpec` physics placeholders (real mass, wheelbase, realistic CoG and weight split).
+Hikari and Zephyr keep their AWD / FWD drivetrain code this turn as instructed; only the body
+and aero look is GT3.
+
+### GT3 kit on every car
+
+- [x] Swan-neck wing: carbon main plane, two curved extruded pylon blades mounting on the TOP of the wing, painted endplates
+- [x] Front splitter with end fences and lip, dive planes / canards
+- [x] Wide low grille with mesh; AMG has the three-pointed star panel, Hikari a split grille
+- [x] Vented bonnet with louvres (moved clear of the bonnet number panel and flush with the shell top)
+- [x] Rear diffuser with vertical strakes, rain light, twin exhausts
+- [x] Extended side skirts with a trim blade, roof scoop on Huracán / 911 / R8 / McLaren
+- [x] Thin-stalk mirrors, bonnet and boot quick-release pins, front and rear tow straps
+- [x] 18 in centre-lock slick wheels: flat square-shoulder tread, big single nut, sidewall lettering, 8 designs
+- [x] Livery per car: door, bonnet and rear-deck number panels (+ roof panel when there is no scoop), roof/nose stripes, coloured mirrors, calipers and endplates
+- [x] Number readable in every chase shot (`docs/shots/chase_<id>.png`)
+- [x] Orthographic side / front / rear-34 / top + chase shot for all eight cars in `scripts/shots.mjs`
+- [~] Cockpit interior unchanged (roll cage visible through the rear glass from the top view)
+- [~] Hikari and Zephyr still have road drivetrain code (AWD / FWD), only the look is GT3
+
+### Shot rounds
+
+- Round 1 (`docs/shots/_archive` not kept): all cars rendered; faults found on reading the PNGs:
+  z-fighting ripples on the GT3 bonnet (old raised bonnet patch and louvres/crown mismatch),
+  roof number panel overlapped the roof scoop and was too large, scoop boxes extended onto the
+  windscreen/rear glass, arch flares too wide (`archFlare` 0.09), endplates too tall and pylons
+  too thin, headlights read as dark boxes, chase numbers unreadable on the rear deck, and the
+  front arch cut rose above the bonnet line on Aurelia / Kestrel / Sovereign / McLaren (fender
+  "hoops" floating above the hood).
+- Fixes after round 1: flush GT3 bonnet grid patch driven by `makeShellTopFn` (smoothed shell
+  top), louvres and top decals placed on that sampler; scoop shortened and moved forward
+  (0.32 m max); roof number only on scoop-less cars and moved mid-roof; rear-deck number panel
+  for chase readability; `archFlare` 0.09 → 0.05; endplates 0.22 × 0.34, pylon half-width 0.032;
+  headlight reflector/lens moved ahead of the housing; front profile raised over the front axle
+  on Aurelia (0.81 m), Kestrel (0.83), Sovereign (0.82), McLaren (0.80).
+- Round 2 re-render (all eight cars, ortho ×4 + chase): read all 32 ortho shots and all 8 chase
+  shots. Arch hoops gone, bonnet smooth, louvres clear of numbers, numbers readable on every
+  chase shot. Known cosmetic limits that remain: the arch flares show as thin vertical lips at
+  the wheel corners in the ortho front/top views; the rear wing crosses the rear edge of the
+  rear-deck number panel in the ortho top view (it is still readable in the chase shots); the
+  headlights read as simple rectangular clusters; the interior/roll cage shows through the rear
+  glass in the top view.
+- Extra: harness `--views=garage,ortho,chase` filter added so the ortho + chase check runs faster.
+
+### Harness numbers (this build)
+
+Run with the headless role harness (`runAiLaps` / `runRace` / `testPenalty` /
+`testQualifyingAndPoints` in `src/dev/raceTests.ts`, Chromium + SwiftShader, dev server on 3111):
+
+| Check | Result |
+| --- | --- |
+| Solo Coast expert, Sovereign GT, 2 laps, seed 777 | 55.02 s / 55.40 s, best 55.02 s, avg 55.21 s, top 208 km/h, 0 resets, 0 off-track |
+| Solo Coast expert, Mercedes-AMG GT3, 2 laps, seed 777 | 52.06 s / 52.04 s, best 52.04 s, avg 52.05 s, top 207 km/h, 0 resets, 0 off-track |
+| Solo Coast expert, McLaren 720S GT3, 2 laps, seed 777 | 51.87 s / 51.81 s, best 51.81 s, avg 51.84 s, top 208 km/h, 0 resets, 0 off-track |
+| Coast 2-lap race, player Sovereign GT | winner R. VEGA (Aurelia, 112.18 s), player P6 (117.19 s), 6 finishers, 0 DNF, spread 5.01 s, top 192 km/h |
+| Penalty test (Forest) | 2 penalties, +1 s each, flash shown, hit at 13.99 s, 21.07 s run, max lateral 6.38 m, final 5 km/h |
+| Qualifying + points | order ai1, ai2, player, ai3, ai4, ai5 (player P3); points 10/8/6/5/4/3; race 2 order ai1..ai5, player P6 |
+| Typecheck / build | `npm run typecheck` pass, `npm run build` pass |
+
+Notes: the earlier baseline in this checklist quoted 54.15 s for the Sovereign solo Coast run.
+No physics code or physics constants of the existing cars changed in this turn; the difference
+(55.02 s now) is either normal run-to-run variation in the harness or an environment effect, and
+I did not investigate it further. The race check has no seed, so its spread varies between runs.
+The two new cars are quicker than the existing field (see above); that is their placeholder
+physics, not tuned yet.

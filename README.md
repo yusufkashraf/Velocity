@@ -88,6 +88,15 @@ sensitivity, vibration strength and keyboard steering smoothing are in **Setting
 | Vanguard V8 | American muscle | RWD | LSD (low lock) | 6-speed manual-ratio auto | 1560 kg | 539 hp |
 | Zephyr S | Lightweight track car | FWD | LSD | 6-speed close-ratio | 860 kg | 256 hp |
 | Sovereign GT | Front-engine GT | RWD | LSD | 8-speed auto | 1480 kg | 576 hp |
+| Mercedes-AMG GT3 | Front-engine GT3 | RWD | LSD | 6-speed sequential | 1285 kg | ~545 hp |
+| McLaren 720S GT3 | Mid-engine GT3 | RWD | LSD | 6-speed sequential | 1250 kg | ~605 hp |
+
+All eight cars wear a GT3 body kit and livery: wide flared arches, splitter with end fences,
+canards, wide mesh grille, vented bonnet, swan-neck wing on the top surface, diffuser strakes,
+extended side skirts, roof scoop where the real car has one, centre-lock 18 in slick wheels and a
+chase-readable number panel. Bodies copy the real GT3 proportions (see `docs/CHECKLIST.md` and
+`RELEASE_NOTES.md` for the mapping table and dimensions used). Existing cars keep their physics
+wheelbase, mass and drivetrain; only visual width and track are overridden.
 
 Each car has its own body profile, lights, wheels, cockpit, torque curve, gearbox, differential,
 suspension, aero and assists. Defaults: ABS and TC on for the road cars, ESC on for all except the

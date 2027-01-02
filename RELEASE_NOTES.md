@@ -1,3 +1,57 @@
+# Velocity — Release notes (GT3 conversion: bodies, aero, wheels, liveries)
+
+## GT3 conversion (turn 20)
+
+- **Six road cars rebuilt as GT3 racers; two new GT3 cars added**: Mercedes-AMG GT3 (`amg`, save id
+  `amg`) and McLaren 720S GT3 (`mclaren`, save id `mclaren`). Save ids, names, classes, garage slots
+  and all physics of the six existing cars are unchanged; visual dimensions come from the new
+  `body.visualWidth` / `visualTrackFront` / `visualTrackRear` / `archPad` / `archFlare` / `gt3`
+  overrides, so handling is not touched. `RaceSession.CAR_IDS` and `EngineAudio` know the two new
+  cars; each has a distinct garage colour (white/teal AMG, orange/black McLaren).
+- **Mapping and dimensions actually used** (body profile length, `visualWidth`, track overrides,
+  modelled roof height):
+
+  | Car (id) | Real GT3 reference | Length | Width | Height | Track F / R | Wheelbase (physics) | Mass (physics) | Layout |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Aurelia V10 (`aurelia`) | Lamborghini Huracán GT3 EVO2 | 4.55 m | 2.02 m | 1.15 m | 1.70 / 1.66 | 2.70 (real 2.648) | 1505 kg (real dry 1230) | mid-engine RWD |
+  | Kestrel R (`kestrel`) | Porsche 911 GT3 R (992) | 4.62 m | 2.04 m | 1.24 m | 1.72 / 1.68 | 2.45 (real 2.507) | 1460 kg | rear-engine RWD |
+  | Hikari RS (`hikari`) | BMW M4 GT3 | 4.79 m | 2.02 m | 1.30 m | 1.72 / 1.68 | 2.70 (real 2.857) | 1520 kg (BoP 1288) | RWD body (drivetrain code still AWD) |
+  | Vanguard V8 (`vanguard`) | Ford Mustang GT3 | 4.80 m | 2.03 m | 1.28 m | 1.72 / 1.68 | 2.82 | 1560 kg (BoP ~1300) | front-engine RWD |
+  | Zephyr S (`zephyr`) | Audi R8 LMS GT3 evo II | 4.60 m | 1.997 m | 1.16 m | 1.68 / 1.65 | 2.35 | 860 kg (real dry 1235) | front-mid layout kept (drivetrain code still FWD) |
+  | Sovereign GT (`sovereign`) | Aston Martin Vantage GT3 (2024) | 4.55 m | 2.03 m | 1.22 m | 1.72 / 1.68 | 2.75 (real 2.769) | 1480 kg (real dry 1265) | front-engine RWD |
+  | Mercedes-AMG GT3 (`amg`) | Mercedes-AMG GT3 Evo | 4.75 m | 2.049 m | 1.238 m | 1.74 / 1.71 | 2.628 | 1285 kg | front-engine RWD, 54/46, CoG 0.45 m |
+  | McLaren 720S GT3 (`mclaren`) | McLaren 720S GT3 Evo | 4.59 m | 2.04 m | 1.196 m | 1.745 / 1.716 | 2.67 | 1250 kg | mid-engine RWD, 43/57, CoG 0.42 m |
+
+  The six existing cars keep their original physics wheelbase, mass, weight distribution and
+  drivetrain; body profiles are placed relative to the existing physics layout (the Zephyr body
+  sits rear-shifted on its 2.35 m physics wheelbase). Only the visual track and width are new.
+- **GT3 aero on every car (`src/vehicles/CarModel.ts`)**: swan-neck rear wing (carbon main plane,
+  two curved extruded pylons that mount on the top surface of the wing, endplates painted in the
+  livery trim colour), front splitter with end fences and lip, dive planes/canards, wide low grille
+  with mesh (AMG gets the big three-pointed star panel, Hikari a split kidney grille), vented bonnet
+  with louvres (flush with the smoothed shell top), extended side skirts with a trim blade, roof
+  scoop on the Huracán / 911 / R8 / McLaren, thin-stalk mirrors, rear diffuser with vertical
+  strakes, rain light, quick-release bonnet and boot pins, front and rear tow straps, twin exhausts.
+- **Wheels (`src/vehicles/wheel.ts`)**: existing lathe/instancing architecture extended with a
+  `slick` mode: flat tread with square shoulders, 18 in rim (rimR = 0.64 R), one big centre-lock
+  nut, canvas sidewall lettering (`VELOCITY`), no grooves. Designs: centreLock (Aurelia), multi
+  (Kestrel), turbine (Hikari), five (Vanguard), mesh (Zephyr), dish (Sovereign), new `split` (AMG)
+  and new `aero` (McLaren).
+- **Liveries (`src/vehicles/cars.ts`, canvas decals in `CarModel.ts`)**: original team-style colours
+  with a big number panel on both doors, bonnet and rear deck (plus roof panel on cars without a
+  scoop), roof and nose stripes, coloured mirrors, calipers and wing endplates. Numbers: Aurelia
+  63, Kestrel 91, Hikari 46, Vanguard 64, Zephyr 32, Sovereign 77, AMG 88, McLaren 59; all verified
+  readable in the chase-camera shots.
+- **Screenshot harness (`scripts/shots.mjs`, `GarageScene.setOrtho`)**: orthographic
+  `side`, `front`, `rear34` and `top` views for all eight cars, plus a per-car chase shot
+  (`chase_<id>.png`) on the Coast circuit; `--views=garage,ortho,chase` filters groups, `--only`
+  still selects cars/circuits.
+- **Docs**: `docs/CHECKLIST.md` gets the GT3 mapping table, shot review notes and harness results;
+  `docs/SHOTS.md` and the README car table are updated.
+- **Unchanged**: physics, AI, handling, cockpit interior, scenery, UI. Hikari and Zephyr keep their
+  AWD / FWD drivetrain code for now; only the look and body are GT3. Cars are not equal yet (AMG
+  52.0 s, McLaren 51.8 s, Sovereign 55.0 s solo Coast expert).
+
 # Velocity — Release notes (Pacific Coastal scenery rebuild)
 
 ## Pacific Coastal scenery (shared systems, coast switched on)
