@@ -803,7 +803,7 @@ export class DriveSession {
       this.coneMat.opacity = headK * (0.05 + cloud * 0.035 + wx.rain * 0.025 + (1 - wx.fogScale) * 0.06);
       for (const c of this.headlightCones) c.visible = headK > 0.02;
     }
-    this.cockpitLightBase = nightK > 0.5 || headK > 0.5 ? 2.6 : 1.6;
+    this.cockpitLightBase = nightK > 0.5 || headK > 0.5 ? 1.7 : 1.0;
 
     // ---- Wet road ----
     if (Math.abs(wx.wetness - this.wetnessApplied) > 0.01) {
@@ -1272,7 +1272,7 @@ export class DriveSession {
     this.spawnImpactFx(hit, res, specs, this._partPos, this._partQuat, this._partVel, true);
     this.syncCarDamage();
     this.windscreen.setBroken(this.condition.glassBroken.windscreen);
-    this.model.setDamage(this.condition.damage);
+    this.model.setDamage(this.condition.damage, this.condition.engine);
   }
 
   /** AI impact: same visuals (dent, glass, detached parts, particles), no change to AI pace. */
@@ -1288,7 +1288,7 @@ export class DriveSession {
     const dz = this._partPos.z - this.carPos.z;
     const near = dx * dx + dz * dz < 90 * 90;
     this.spawnImpactFx(hit, res, specs, this._partPos, this._partQuat, this._partVel, near);
-    o.model.setDamage(o.condition.damage);
+    o.model.setDamage(o.condition.damage, o.condition.engine);
   }
 
   /**
@@ -1351,7 +1351,7 @@ export class DriveSession {
     this.spawnImpactFx(hit, res, specs, this._partPos, this._partQuat, this._partVel, true);
     this.syncCarDamage();
     this.windscreen.setBroken(this.condition.glassBroken.windscreen);
-    this.model.setDamage(this.condition.damage);
+    this.model.setDamage(this.condition.damage, this.condition.engine);
   }
 
   /** Put the car at rest on the centreline of the endless road at sample `idx`. */
@@ -1865,11 +1865,14 @@ export class DriveSession {
     const braking = this.car.brakePedal > 0.1 || this.car.handbrakeOn;
     this.car.interpolatePose(alpha, this.carPos, this.carQuat);
     const speedKmh = this.car.speedAbs * 3.6;
+    // Dash displays repaint only for the player's cockpit view.
+    this.model.setCockpitLive(this.cameraMode === 2 && !this.road);
     this.model.update(alpha, this.car, braking, speedKmh);
-    this.model.setDamage(this.condition.damage);
+    this.model.setDamage(this.condition.damage, this.condition.engine);
     if (this.race) {
       for (const o of this.race.opponents) {
         const ob = o.car.brakePedal > 0.1 || o.car.handbrakeOn;
+        o.model.setCockpitLive(false);
         o.model.update(alpha, o.car, ob, o.car.speedAbs * 3.6);
       }
     }
@@ -1962,7 +1965,7 @@ export class DriveSession {
       }
       this._fwd.set(lx, ly, lz).applyQuaternion(this.carQuat).add(this.carPos);
       camera.position.copy(this._fwd);
-      this._look.set(lx, ly - 0.12, lookZ).applyQuaternion(this.carQuat).add(this.carPos);
+      this._look.set(lx, ly - (mode === 2 ? 0.2 : 0.12), lookZ).applyQuaternion(this.carQuat).add(this.carPos);
       camera.lookAt(this._look);
       this.cameraFov += (targetFov - this.cameraFov) * (1 - Math.exp(-frameDt * 8));
       if (Math.abs(camera.fov - this.cameraFov) > 0.02 || mode === 2 || mode === 3) {

@@ -83,8 +83,28 @@ export interface CarBodySpec {
   taillights: 'strip' | 'round' | 'bar' | 'triple';
   exhaust: { pipes: number; side: boolean };
   scoop: boolean;
+  /** Driver eye position in body-local space (x, height above ground, z) and cockpit trim. */
+  cockpit: CockpitSpec;
+}
+
+/** GT3 cockpit trim and layout. All colours are hex; omitted fields fall back to defaults. */
+export interface CockpitSpec {
   /** Driver eye position in body-local space (x, height above ground, z). */
-  cockpit: { eye: [number, number, number] };
+  eye: [number, number, number];
+  /** Dashboard colour */
+  dash?: number;
+  /** Roll cage colour */
+  cage?: number;
+  /** Seat shell colour */
+  seat?: number;
+  /** Trim accent (belts, wheel marker, door pull); defaults to the livery accent */
+  accent?: number;
+  /** Main instrument: digital race display or twin analogue dials */
+  display?: 'digital' | 'analogue';
+  /** Steering wheel rim: flat-bottom or round */
+  wheel?: 'flat' | 'round';
+  /** Low dash with a raised tunnel (mid-engine cars) instead of a full-width dash */
+  lowDash?: boolean;
 }
 
 export interface CarConfig {

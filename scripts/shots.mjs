@@ -22,7 +22,7 @@ const args = process.argv.slice(2);
 const onlyArg = args.find((a) => a.startsWith('--only=')) ?? (args.includes('--only') ? '--only=' + args[args.indexOf('--only') + 1] : '');
 const only = onlyArg ? onlyArg.split('=')[1].split(',').filter(Boolean) : null;
 const viewsArg = args.find((a) => a.startsWith('--views=')) ?? '';
-const views = viewsArg ? viewsArg.split('=')[1].split(',').filter(Boolean) : ['garage', 'ortho', 'chase'];
+const views = viewsArg ? viewsArg.split('=')[1].split(',').filter(Boolean) : ['garage', 'ortho', 'chase', 'cockpit'];
 const want = (name) => !only || only.some((o) => name === o || name.startsWith(o));
 
 if (!args.includes('--no-build')) {
@@ -186,6 +186,157 @@ if ((want('garage') || want('chase') || only?.some((o) => CAR_IDS.includes(o))) 
     });
     await page.waitForTimeout(120);
     await shot(`chase_${id}`);
+  }
+}
+
+// ---------------------------------------------------------------- per-car cockpit shots
+// For every car: stationary idle (speed 0, idle rpm, 1st gear), a driving shot in gear at
+// mid/high rpm reached with the autopilot, and a close-up of the instrument binnacle.
+// Each shot logs the HUD telemetry next to the values painted on the dashboard.
+if (views.includes('cockpit') && (want('garage') || want('cockpit') || only?.some((o) => CAR_IDS.includes(o)))) {
+  const pick = only && only.some((o) => CAR_IDS.includes(o)) ? CAR_IDS.filter((c) => only.includes(c)) : CAR_IDS;
+  for (const id of pick) {
+    console.log('cockpit', id);
+    await page.evaluate((id) => {
+      const g = window.__velocity;
+      g.selectCar(id);
+      g.profileScene({ circuit: 'coast', preset: 'high', cars: 1, frames: 1, warmup: 1, weather: 'clear', time: 10.5, camera: 2 });
+    }, id);
+    await page.waitForTimeout(200);
+    const idle = await page.evaluate(() => {
+      const g = window.__velocity;
+      const d = g.drive;
+      const car = d.car;
+      car.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      car.speed = 0;
+      car.speedAbs = 0;
+      car.steerAngle = 0;
+      car.brakePedal = 0;
+      car.handbrakeOn = false;
+      car.tcActive = false;
+      car.absActive = false;
+      car.drivetrain.rpm = d.cfg.engine.idleRpm;
+      car.drivetrain.gear = 1;
+      car.drivetrain.limiter = false;
+      car.drivetrain.throttle = 0;
+      d.cameraMode = 2;
+      for (let i = 0; i < 10; i++) g.render(0.5, 1 / 60);
+      const t = g.getTelemetry();
+      const c = d.model.cockpitState();
+      return {
+        hud: { speedKmh: +t.speedKmh.toFixed(1), rpm: Math.round(t.rpm), gear: t.gear, redline: d.cfg.engine.redlineRpm },
+        dash: { speed: Math.round(c.speed), rpm: Math.round(c.rpm), gear: c.gear, redline: c.redline, scaleMax: c.scaleMax, display: c.display, tcOn: c.tcOn, absOn: c.absOn, limiter: c.limiter, eng: c.eng, hb: c.hb, needles: c.needleCount },
+      };
+    });
+    console.log('  idle telemetry', JSON.stringify(idle.hud));
+    console.log('  idle dash     ', JSON.stringify(idle.dash));
+    await page.waitForTimeout(120);
+    await shot(`cockpit_${id}_idle`);
+    const drive = await page.evaluate(() => {
+      const g = window.__velocity;
+      const d = g.drive;
+      // Inline Stanley-style pilot (built bundle has no /src imports): steers along the Coast
+      // centreline and holds a sensible speed so the car stays on track for the gauge shot.
+      const track = d.benchTrack;
+      const samples = track.samples;
+      const N = track.sampleCount;
+      const spacing = track.spacing;
+      const cfg = d.cfg;
+      const pilot = {
+        control(car, idx) {
+          const speed = Math.max(0, car.speed);
+          const t = car.body.translation();
+          const q = car.body.rotation();
+          const fwdX = -(2 * (q.x * q.z + q.w * q.y));
+          const fwdZ = -(1 - 2 * (q.x * q.x + q.y * q.y));
+          let target = 60;
+          const brakeDist = (speed * speed) / 14;
+          const horizon = Math.round(Math.min(420, 20 + brakeDist * 1.15) / spacing);
+          const step = Math.max(1, Math.round(2.0 / spacing));
+          for (let k = 0; k <= horizon; k += step) {
+            const sm = samples[(idx + k) % N];
+            const kappa = Math.abs(sm.curvature);
+            if (kappa < 5e-4) continue;
+            const vc = Math.sqrt((8.6 * (1 + Math.abs(sm.bank) * 4)) / kappa);
+            const va = Math.sqrt(vc * vc + 2 * 7.0 * k * spacing);
+            if (va < target) target = va;
+          }
+          let throttle = speed < target - 0.5 ? 1 : 0.25;
+          let brake = speed > target + 0.8 ? Math.min(1, 0.2 + (speed - target) * 0.6) : 0;
+          const cur = samples[idx % N];
+          const ahead = samples[(idx + Math.max(1, Math.round((2 + speed * 0.22) / spacing))) % N];
+          const yawCar = Math.atan2(fwdX, -fwdZ);
+          const yawTrack = Math.atan2(cur.tx, -cur.tz);
+          let herr = yawCar - yawTrack;
+          while (herr > Math.PI) herr -= Math.PI * 2;
+          while (herr < -Math.PI) herr += Math.PI * 2;
+          const eRight = -((t.x - cur.x) * cur.rx + (t.z - cur.z) * cur.rz);
+          let wa = Math.atan(cfg.wheelbase * (cur.curvature * 0.45 + ahead.curvature * 0.55)) - herr * 1.35 - Math.atan((0.9 * eRight) / (speed + 2.5));
+          const sc = cfg.steering;
+          const limit = sc.maxAngle * (1 - sc.speedReduction * Math.min(1, car.speedAbs / sc.speedLimit));
+          wa = Math.max(-limit, Math.min(limit, wa));
+          return { throttle, brake, steer: Math.max(-1, Math.min(1, wa / Math.max(0.05, limit))), handbrake: false, shiftUp: false, shiftDown: false, toggleAuto: false };
+        },
+      };
+      const red = d.cfg.engine.redlineRpm;
+      let steps = 0;
+      let best = null;
+      // Drive up to ~9 s; keep the frame closest to the wanted mid-rev in-gear state that stays on track.
+      for (; steps < 540; steps++) {
+        d.benchAutoStep(pilot);
+        const sp = d.car.speedAbs * 3.6;
+        const rpm = d.car.drivetrain.rpm;
+        const onTrack = d.car.onTrack !== false;
+        const want = sp > 100 && rpm > red * 0.55 && rpm < red * 0.9;
+        if (want) {
+          best = steps;
+          if (rpm > red * 0.72 || sp > 150) break;
+        }
+      }
+      d.cameraMode = 2;
+      for (let i = 0; i < 12; i++) g.render(0.5, 1 / 60);
+      const t = g.getTelemetry();
+      const c = d.model.cockpitState();
+      return {
+        steps, best,
+        hud: { speedKmh: +t.speedKmh.toFixed(1), rpm: Math.round(t.rpm), gear: t.gear, redline: d.cfg.engine.redlineRpm, limiter: d.isLimiting(), abs: t.abs, tc: t.tc, handbrake: d.car.handbrakeOn, steerDeg: +(t.steerAngle * 57.2958).toFixed(1) },
+        dash: { speed: Math.round(c.speed), rpm: Math.round(c.rpm), gear: c.gear, redline: c.redline, scaleMax: c.scaleMax, display: c.display, tcOn: c.tcOn, tcAct: c.tcAct, absOn: c.absOn, absAct: c.absAct, limiter: c.limiter, hb: c.hb, eng: c.eng, needles: c.needleCount },
+      };
+    });
+    console.log('  drive telemetry', JSON.stringify(drive.hud));
+    console.log('  drive dash     ', JSON.stringify(drive.dash));
+    await page.waitForTimeout(120);
+    await shot(`cockpit_${id}_drive`);
+    // close-up of the instrument binnacle with the HUD hidden
+    await page.evaluate(() => {
+      const g = window.__velocity;
+      const hud = document.getElementById('hud');
+      if (hud) hud.style.display = 'none';
+      const d = g.drive;
+      const cam = d.chase.camera;
+      const V = cam.position.constructor;
+      const eye = d.cfg.body.cockpit.eye;
+      const cog = d.cfg.cogHeight;
+      const q = d.carQuat;
+      const base = new V(g.drive.carPos.x, g.drive.carPos.y, g.drive.carPos.z);
+      const toWorld = (lx, ly, lz) => new V(lx, ly - cog, lz).applyQuaternion(q).add(base);
+      // 0.34 m in front of the eye, above the wheel rim, aimed at the instrument cluster
+      const dispY = d.model.cockpitState().dispY;
+      cam.position.copy(toWorld(eye[0] + 0.03, dispY + 0.095, eye[2] - 0.16));
+      cam.up.set(0, 1, 0).applyQuaternion(q);
+      cam.lookAt(toWorld(eye[0] + 0.03, dispY - 0.005, eye[2] - 0.66));
+      cam.fov = 46;
+      cam.updateProjectionMatrix();
+      g.renderer.render(d.scene, cam);
+    });
+    await page.waitForTimeout(120);
+    await shot(`cockpit_${id}_binnacle`);
+    await page.evaluate(() => {
+      const hud = document.getElementById('hud');
+      if (hud) hud.style.display = '';
+      const cam = window.__velocity.drive.chase.camera;
+      cam.up.set(0, 1, 0);
+    });
   }
 }
 

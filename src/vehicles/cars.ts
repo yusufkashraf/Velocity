@@ -136,7 +136,7 @@ export const CARS: CarConfig[] = [
       taillights: 'strip',
       exhaust: { pipes: 2, side: false },
       scoop: false,
-      cockpit: { eye: [-0.34, 0.98, 0.02] },
+      cockpit: { eye: [-0.34, 0.96, 0.02], dash: 0x14161a, cage: 0xb7bec6, seat: 0x15171a, accent: 0xe8b81a, display: 'digital', wheel: 'flat', lowDash: true },
     },
 
   },
@@ -256,7 +256,7 @@ export const CARS: CarConfig[] = [
       taillights: 'strip',
       exhaust: { pipes: 2, side: false },
       scoop: false,
-      cockpit: { eye: [-0.32, 1.06, 0.08] },
+      cockpit: { eye: [-0.34, 1.03, 0.08], dash: 0x16171a, cage: 0xe4e7ea, seat: 0x1a1b1f, accent: 0xc21f2a, display: 'analogue', wheel: 'round', lowDash: false },
     },
 
   },
@@ -377,7 +377,7 @@ export const CARS: CarConfig[] = [
       taillights: 'strip',
       exhaust: { pipes: 2, side: false },
       scoop: false,
-      cockpit: { eye: [-0.1, 1.1, 0.42] },
+      cockpit: { eye: [-0.34, 1.05, 0.48], dash: 0x0e1014, cage: 0x1f4fa8, seat: 0x14161a, accent: 0xd42a1e, display: 'digital', wheel: 'flat', lowDash: false },
     },
 
   },
@@ -499,7 +499,7 @@ export const CARS: CarConfig[] = [
       taillights: 'bar',
       exhaust: { pipes: 2, side: false },
       scoop: false,
-      cockpit: { eye: [-0.08, 1.08, 0.52] },
+      cockpit: { eye: [-0.34, 1.03, 0.56], dash: 0x121316, cage: 0x30333a, seat: 0x16171b, accent: 0xe05a12, display: 'analogue', wheel: 'round', lowDash: false },
     },
 
   },
@@ -621,7 +621,7 @@ export const CARS: CarConfig[] = [
       taillights: 'strip',
       exhaust: { pipes: 2, side: false },
       scoop: false,
-      cockpit: { eye: [-0.12, 0.97, 0.26] },
+      cockpit: { eye: [-0.32, 0.94, 0.26], dash: 0x15171a, cage: 0xc4c9cf, seat: 0x141619, accent: 0xe8b81a, display: 'digital', wheel: 'round', lowDash: true },
     },
 
   },
@@ -742,7 +742,7 @@ export const CARS: CarConfig[] = [
       taillights: 'bar',
       exhaust: { pipes: 2, side: false },
       scoop: false,
-      cockpit: { eye: [-0.12, 1.04, 0.5] },
+      cockpit: { eye: [-0.34, 1.01, 0.50], dash: 0x14161a, cage: 0xc9ced4, seat: 0x16181c, accent: 0xd8e04a, display: 'analogue', wheel: 'flat', lowDash: false },
     },
 
   },
@@ -862,7 +862,7 @@ export const CARS: CarConfig[] = [
       taillights: 'strip',
       exhaust: { pipes: 2, side: false },
       scoop: false,
-      cockpit: { eye: [-0.06, 1.06, 0.42] },
+      cockpit: { eye: [-0.35, 1.02, 0.66], dash: 0x101215, cage: 0xbfc5cb, seat: 0x141619, accent: 0x12b3a6, display: 'digital', wheel: 'flat', lowDash: false },
     },
   },
 
@@ -981,7 +981,7 @@ export const CARS: CarConfig[] = [
       taillights: 'strip',
       exhaust: { pipes: 2, side: false },
       scoop: false,
-      cockpit: { eye: [-0.3, 0.98, 0.02] },
+      cockpit: { eye: [-0.34, 0.95, 0.06], dash: 0x121417, cage: 0x1d1f24, seat: 0x15171a, accent: 0x45c4ff, display: 'digital', wheel: 'round', lowDash: true },
     },
   },
 ];

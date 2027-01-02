@@ -56,6 +56,23 @@ interface WheelParts {
   outer: THREE.Group;
 }
 
+/** Live values painted on the cockpit displays (same numbers as the HUD telemetry). */
+interface CupInput {
+  speed: number;
+  rpm: number;
+  gear: number;
+  limiter: boolean;
+  tcOn: boolean;
+  tcAct: boolean;
+  absOn: boolean;
+  absAct: boolean;
+  hb: boolean;
+  eng: number;
+  thr: number;
+  brk: number;
+  steer: number;
+}
+
 const _mSteer = new THREE.Matrix4();
 const _mSpin = new THREE.Matrix4();
 const _mInst = new THREE.Matrix4();
@@ -103,6 +120,44 @@ export class CarModel {
   private tachNeedle?: THREE.Group;
   private speedNeedle?: THREE.Group;
   private steeringWheel?: THREE.Group;
+  private gaugePivots: Array<{ pivot: THREE.Group; scale: number; source: 'rpm' | 'speed' }> = [];
+  private digitalCtx: CanvasRenderingContext2D | null = null;
+  private digitalTex: THREE.CanvasTexture | null = null;
+  private tellCtx: CanvasRenderingContext2D | null = null;
+  private tellTex: THREE.CanvasTexture | null = null;
+  private shiftCtx: CanvasRenderingContext2D | null = null;
+  private shiftTex: THREE.CanvasTexture | null = null;
+  private gearCtx: CanvasRenderingContext2D | null = null;
+  private gearTex: THREE.CanvasTexture | null = null;
+  private dataCtx: CanvasRenderingContext2D | null = null;
+  private dataTex: THREE.CanvasTexture | null = null;
+  private cockpitLive = true;
+  private engineDamage = 0;
+  private cupDisplay: 'digital' | 'analogue' = 'digital';
+  private cupDispY = 0.85;
+  private cupRedline = 7000;
+  private cupScale = 8000;
+  private cupAccent = '#ffffff';
+  private cupSig = '';
+  private cupDrawAt = -1000;
+  private cupLast: CupInput & { redline: number; scaleMax: number; display: 'digital' | 'analogue' } = {
+    speed: 0,
+    rpm: 0,
+    gear: 1,
+    limiter: false,
+    tcOn: false,
+    tcAct: false,
+    absOn: false,
+    absAct: false,
+    hb: false,
+    eng: 0,
+    thr: 0,
+    brk: 0,
+    steer: 0,
+    redline: 7000,
+    scaleMax: 8000,
+    display: 'digital',
+  };
   private cfg: CarConfig;
   private scene: THREE.Object3D;
   private options: CarModelOptions;
@@ -330,11 +385,9 @@ export class CarModel {
     const discMat = sharedMat('disc', () => new THREE.MeshStandardMaterial({ color: 0x8d9196, metalness: 0.9, roughness: 0.32, side: THREE.DoubleSide }));
     const caliperMat = sharedMat('caliper:' + opt.caliperColor, () => new THREE.MeshStandardMaterial({ color: opt.caliperColor, metalness: 0.35, roughness: 0.4 }));
     const interiorMat = sharedMat('interior', () => new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.88, side: THREE.DoubleSide }));
-    const seatMat = sharedMat('seat', () => new THREE.MeshStandardMaterial({ color: 0x1e2025, roughness: 0.9, side: THREE.DoubleSide }));
     const accentMat = sharedMat('accent:' + cfg.visuals.accent, () => new THREE.MeshStandardMaterial({ color: cfg.visuals.accent, metalness: 0.4, roughness: 0.5, side: THREE.DoubleSide }));
     const dialMat = sharedMat('dial', () => new THREE.MeshStandardMaterial({ color: 0x151b24, emissive: 0x223349, emissiveIntensity: 0.55, roughness: 0.4, metalness: 0.2 }));
     const needleMat = sharedMat('needle', () => new THREE.MeshStandardMaterial({ color: 0xff6a2a, emissive: 0xff5a1a, emissiveIntensity: 1.2, roughness: 0.4 }));
-    const stripMat = sharedMat('strip', () => new THREE.MeshStandardMaterial({ color: 0x111318, emissive: 0x66e0ff, emissiveIntensity: 0.6, roughness: 0.5 }));
     const mirrorGlass = sharedMat('mirrorGlass', () => new THREE.MeshStandardMaterial({ color: 0xbfd0dc, metalness: 1.0, roughness: 0.05, envMapIntensity: 1.5 }));
     const livTrimMat = gt3
       ? sharedMat('livTrim:' + gt3.livery.trim, () => new THREE.MeshStandardMaterial({ color: gt3.livery.trim, metalness: 0.35, roughness: 0.3, side: THREE.DoubleSide }))
@@ -924,8 +977,8 @@ export class CarModel {
           addBox(darkTrim, 0.2, 0.014, 0.045, sx * vWidth * 0.24, topAt(vz + 0.1) + 0.012, vz + 0.1, 0.08);
         }
       }
-      // roll hoop visible through the glass on the race-focused cars
-      if (body.wing === 'wing' || body.wing === 'bigWing') {
+      // roll hoop visible through the glass on the road cars (GT3 racers have the full cage instead)
+      if (!gt3 && (body.wing === 'wing' || body.wing === 'bigWing')) {
         const hz = rr[0] - 0.3;
         const topHoop = rr[1] - 0.07;
         for (const sx of [-1, 1]) {
@@ -1159,206 +1212,632 @@ export class CarModel {
       }
     }
 
-    // ---------- Cockpit interior (placed from the driver eye) ----------
+    // ---------- GT3 cockpit interior (built around the driver eye; static + dynamic parts) ----------
     {
-      const eye = body.cockpit.eye;
-      const eyeX = eye[0];
-      const eyeY = eye[1];
-      const eyeZ = eye[2];
+      const ck = body.cockpit;
+      const eyeX = ck.eye[0];
+      const eyeY = ck.eye[1];
+      const eyeZ = ck.eye[2];
       const beltY = ws[1];
-      const cabW = L.beltHalf * 2 - 0.1;
-      const dashFrontZ = ws[0] + 0.035;
-      const dashBackZ = ws[0] + 0.3;
-      const dashZ = (dashFrontZ + dashBackZ) * 0.5;
-      const dashTop = beltY + 0.012;
-      const floorY = 0.33;
-      const seatZ = eyeZ + 0.16;
-      const roofMidY = (rf[1] + rr[1]) * 0.5;
-      const roofMidZ = (rf[0] + rr[0]) * 0.5;
-
-      // floor, transmission tunnel and firewall
-      addBox(interiorMat, cabW, 0.04, Math.max(1.1, rg[0] - ws[0] - 0.3), 0, floorY, (ws[0] + rg[0]) * 0.5 + 0.15);
-      addBox(interiorMat, 0.18, 0.24, Math.max(0.9, eyeZ - ws[0] + 0.15), 0, floorY + 0.16, (ws[0] + eyeZ) * 0.5 + 0.1);
-      // dashboard beam, thin top pad, lower fascia and accent strip
-      addBox(interiorMat, cabW, 0.19, dashBackZ - dashFrontZ, 0, dashTop - 0.1, dashZ);
-      addBox(interiorMat, cabW, 0.028, dashBackZ - ws[0] + 0.08, 0, dashTop + 0.004, (ws[0] + dashBackZ) * 0.5, -0.02);
-      addBox(interiorMat, cabW - 0.08, 0.22, 0.055, 0, floorY + 0.33, dashBackZ - 0.05);
-      addBox(accentMat, cabW - 0.24, 0.014, 0.014, 0, dashTop - 0.065, dashBackZ + 0.012);
-      // centre screen on top of the dash, angled toward the driver
-      addBox(interiorMat, 0.25, 0.145, 0.03, 0.03, dashTop + 0.055, dashBackZ - 0.04, -0.24);
-      addBox(dialMat, 0.21, 0.115, 0.012, 0.03, dashTop + 0.056, dashBackZ - 0.022, -0.24);
-      addBox(stripMat, 0.17, 0.007, 0.004, 0.03, dashTop + 0.105, dashBackZ - 0.032, -0.24);
-
-      // instrument binnacle: hood, cheeks, dark back panel and two round dials facing the driver
-      const dialY = dashTop + 0.052;
-      const dialZ = dashBackZ - 0.01;
-      addBox(interiorMat, 0.46, 0.026, 0.24, eyeX, dialY + 0.085, dialZ - 0.075, 0.1);
-      addBox(interiorMat, 0.03, 0.095, 0.2, eyeX - 0.215, dialY + 0.045, dialZ - 0.08);
-      addBox(interiorMat, 0.03, 0.095, 0.2, eyeX + 0.215, dialY + 0.045, dialZ - 0.08);
-      addBox(interiorMat, 0.46, 0.16, 0.02, eyeX, dialY + 0.01, dialZ - 0.035);
-      const dialGeo = new THREE.CylinderGeometry(0.064, 0.064, 0.012, 24);
-      dialGeo.rotateX(Math.PI / 2);
-      D.push(dialGeo);
-      const needleGeo = new THREE.BoxGeometry(0.007, 0.055, 0.005);
-      needleGeo.translate(0, 0.024, 0);
-      D.push(needleGeo);
-      const ringGeo = new THREE.TorusGeometry(0.066, 0.005, 6, 24);
-      D.push(ringGeo);
-      const faceGeo = new THREE.CircleGeometry(0.06, 28);
-      D.push(faceGeo);
-      // Printed gauge faces with ticks, numerals and a red zone, drawn on a canvas so they
-      // read clearly from the driver's eye.
-      const gaugeFace = (label: string, max: number, redFrom: number): THREE.Material => {
-        const c = document.createElement('canvas');
-        c.width = c.height = 256;
-        const x = c.getContext('2d')!;
-        x.fillStyle = '#0a0e15';
-        x.beginPath();
-        x.arc(128, 128, 127, 0, Math.PI * 2);
-        x.fill();
-        x.strokeStyle = '#2a323d';
-        x.lineWidth = 8;
-        x.beginPath();
-        x.arc(128, 128, 118, 0, Math.PI * 2);
-        x.stroke();
-        x.textAlign = 'center';
-        x.textBaseline = 'middle';
-        x.font = '700 30px "Barlow Semi Condensed", Arial, sans-serif';
-        for (let i = 0; i <= 10; i++) {
-          const a = Math.PI * 0.75 + (Math.PI * 1.5 * i) / 10;
-          const major = i % 2 === 0;
-          x.strokeStyle = i >= redFrom ? '#ff3b30' : '#dbe4ee';
-          x.lineWidth = major ? 6 : 3;
-          x.beginPath();
-          x.moveTo(128 + Math.cos(a) * (major ? 100 : 108), 128 + Math.sin(a) * (major ? 100 : 108));
-          x.lineTo(128 + Math.cos(a) * 118, 128 + Math.sin(a) * 118);
-          x.stroke();
-          if (major) {
-            x.fillStyle = i >= redFrom ? '#ff6a5f' : '#eef3f9';
-            x.fillText(String(Math.round((max * i) / 10)), 128 + Math.cos(a) * 80, 128 + Math.sin(a) * 80);
-          }
+      const floorY = 0.3;
+      const roofYAt = (z: number): number => {
+        if (z <= rf[0]) {
+          const t = clamp((z - ws[0]) / Math.max(0.01, rf[0] - ws[0]), 0, 1);
+          return ws[1] + (rf[1] - ws[1]) * t;
         }
-        x.fillStyle = '#9fb0c0';
-        x.font = '600 22px "Barlow Semi Condensed", Arial, sans-serif';
-        x.fillText(label, 128, 168);
+        if (z <= rr[0]) {
+          const t = (z - rf[0]) / Math.max(0.01, rr[0] - rf[0]);
+          return rf[1] + (rr[1] - rf[1]) * t;
+        }
+        const t = clamp((z - rr[0]) / Math.max(0.01, rg[0] - rr[0]), 0, 1);
+        return rr[1] + (rg[1] - rr[1]) * t;
+      };
+      const windscreenYAt = (z: number): number => {
+        const t = clamp((z - ws[0]) / Math.max(0.01, rf[0] - ws[0]), 0, 1);
+        return ws[1] + (rf[1] - ws[1]) * t;
+      };
+      const cabinHalfAt = (y: number): number => Math.max(0.5, sideXAt(y) - 0.06);
+      const roofHalfIn = Math.max(0.5, L.roofHalf - 0.07);
+      const dashBackZ = eyeZ - 0.6;
+      const dashFrontZ = Math.max(ws[0] + 0.02, dashBackZ - 0.28);
+      const podFrontZ = Math.max(ws[0] + 0.06, dashBackZ - 0.06);
+      // Cluster centre: above the steering wheel rim line, below the sloping windscreen.
+      const dispY = Math.min(ws[1], windscreenYAt(podFrontZ) - 0.098);
+      this.cupDispY = dispY;
+      const dashTop = dispY - 0.005;
+      const dashHalf = Math.max(0.62, L.beltHalf - 0.05);
+      const bulkheadZ = Math.min(rg[0] - 0.1, eyeZ + 0.86);
+      const hoopZ = eyeZ + 0.36;
+      const backZ = eyeZ + 0.17;
+      const wheelY = eyeY - 0.365;
+      const wheelZ = Math.max(dashBackZ + 0.15, eyeZ - 0.38);
+      const faceZ = dashBackZ + 0.034;
+      const faceZ2 = dashBackZ + 0.028;
+
+      const dashColor = ck.dash ?? 0x14161a;
+      const cageColor = ck.cage ?? 0xb9bfc7;
+      const seatColor = ck.seat ?? 0x16181c;
+      const accentCk = ck.accent ?? (gt3 ? gt3.livery.accent : cfg.visuals.accent);
+      const accentCss = '#' + accentCk.toString(16).padStart(6, '0');
+      const displayKind = ck.display ?? 'digital';
+      const wheelKind = ck.wheel ?? 'flat';
+      const lowDash = ck.lowDash ?? false;
+      this.cupDisplay = displayKind;
+      this.cupRedline = cfg.engine.redlineRpm;
+      this.cupScale = Math.ceil((cfg.engine.redlineRpm + 200) / 1000) * 1000;
+      this.cupAccent = accentCss;
+      const scaleMax = this.cupScale;
+
+      const dashMat = new THREE.MeshStandardMaterial({ color: dashColor, roughness: 0.78, metalness: 0.08 });
+      const dashSoftMat = new THREE.MeshStandardMaterial({ color: 0x1b1d21, roughness: 0.96 });
+      const cageMat = new THREE.MeshStandardMaterial({ color: cageColor, metalness: 0.25, roughness: 0.58 });
+      const padMat = new THREE.MeshStandardMaterial({ color: 0x1f2126, roughness: 0.98 });
+      const seatShellMat = new THREE.MeshStandardMaterial({ color: seatColor, metalness: 0.3, roughness: 0.45 });
+      const seatPadMat = new THREE.MeshStandardMaterial({ color: 0x101114, roughness: 0.95 });
+      const accentCkMat = new THREE.MeshStandardMaterial({ color: accentCk, metalness: 0.4, roughness: 0.42 });
+      const beltMat = new THREE.MeshStandardMaterial({ color: accentCk, roughness: 0.78 });
+      const aluMat = new THREE.MeshStandardMaterial({ color: 0xaeb4ba, metalness: 0.85, roughness: 0.32 });
+      const redBottleMat = new THREE.MeshStandardMaterial({ color: 0xb51b12, roughness: 0.4, metalness: 0.25 });
+      const wheelRimMat = new THREE.MeshStandardMaterial({ color: 0x111216, roughness: 0.9 });
+      const btnMat = new THREE.MeshStandardMaterial({ color: 0x8d949c, metalness: 0.15, roughness: 0.7 });
+      const mirrorMat = new THREE.MeshStandardMaterial({ color: 0x0e141b, metalness: 0.0, roughness: 0.55 });
+      D.push(dashMat, dashSoftMat, cageMat, padMat, seatShellMat, seatPadMat, accentCkMat, beltMat, aluMat, redBottleMat, wheelRimMat, btnMat, mirrorMat);
+
+      const addPlate = (
+        mat: THREE.Material,
+        w: number,
+        h: number,
+        x: number,
+        yGround: number,
+        z: number,
+        rx = 0,
+        ry = 0,
+        rz = 0,
+        parent: THREE.Object3D = this.bodyGroup,
+      ): THREE.Mesh => {
+        const g = new THREE.PlaneGeometry(w, h);
+        if (rx) g.rotateX(rx);
+        if (ry) g.rotateY(ry);
+        if (rz) g.rotateZ(rz);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(x, yGround - cog, z);
+        parent.add(m);
+        D.push(g);
+        return m;
+      };
+      const makeCanvas = (w: number, h: number): HTMLCanvasElement => {
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        return c;
+      };
+      const makeTex = (c: HTMLCanvasElement): THREE.CanvasTexture => {
         const t = new THREE.CanvasTexture(c);
         t.colorSpace = THREE.SRGBColorSpace;
-        t.anisotropy = 4;
-        return new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
+        t.anisotropy = 8;
+        return t;
       };
-      const tachFace = gaugeFace('RPM x1000', 8, 7);
-      const speedFace = gaugeFace('KM/H', 280, 9);
-      const makeDial = (x: number, faceMat: THREE.Material): THREE.Group => {
-        const face = new THREE.Mesh(dialGeo, dialMat);
-        face.position.set(x, dialY - cog, dialZ);
-        this.bodyGroup.add(face);
-        const print = new THREE.Mesh(faceGeo, faceMat);
-        print.position.set(x, dialY - cog, dialZ + 0.0065);
-        this.bodyGroup.add(print);
-        const ring = new THREE.Mesh(ringGeo, chromeMat);
-        ring.position.set(x, dialY - cog, dialZ + 0.008);
-        this.bodyGroup.add(ring);
-        const pivot = new THREE.Group();
-        pivot.position.set(x, dialY - cog, dialZ + 0.011);
-        const needle = new THREE.Mesh(needleGeo, needleMat);
-        pivot.add(needle);
-        this.bodyGroup.add(pivot);
-        return pivot;
-      };
-      this.tachNeedle = makeDial(eyeX - 0.082, tachFace);
-      this.speedNeedle = makeDial(eyeX + 0.082, speedFace);
-      // small centre vent / clock between the seats
-      addCyl(dialMat, 0.03, 0.02, 0.03, dashTop + 0.02, dialZ + 0.005, 'z', 14);
-      addCyl(chromeMat, 0.034, 0.012, 0.03, dashTop + 0.02, dialZ - 0.002, 'z', 14);
+      const FONT = '"Barlow Semi Condensed", Arial, sans-serif';
 
-      // steering wheel: round rim, three spokes, hub and column shroud
-      const wheelY = eyeY - 0.285;
-      const wheelZ = Math.max(eyeZ - 0.46, dashBackZ + 0.16);
-      const tilt = new THREE.Group();
-      tilt.position.set(eyeX, wheelY - cog, wheelZ);
-      tilt.rotation.x = -0.3;
-      const sw = new THREE.Group();
-      tilt.add(sw);
-      const rimGeo = new THREE.TorusGeometry(0.17, 0.021, 10, 32);
-      D.push(rimGeo);
-      sw.add(new THREE.Mesh(rimGeo, interiorMat));
-      const hubGeo = new THREE.CylinderGeometry(0.055, 0.05, 0.045, 20);
-      hubGeo.rotateX(Math.PI / 2);
-      D.push(hubGeo);
-      const hubMesh = new THREE.Mesh(hubGeo, accentMat);
-      hubMesh.position.z = -0.006;
-      sw.add(hubMesh);
-      const spokeL = new THREE.BoxGeometry(0.115, 0.028, 0.016);
-      spokeL.translate(-0.093, 0, -0.006);
-      const spokeR = new THREE.BoxGeometry(0.115, 0.028, 0.016);
-      spokeR.translate(0.093, 0, -0.006);
-      const spokeD = new THREE.BoxGeometry(0.028, 0.11, 0.016);
-      spokeD.translate(0, -0.105, -0.006);
-      D.push(spokeL, spokeR, spokeD);
-      sw.add(new THREE.Mesh(spokeL, interiorMat), new THREE.Mesh(spokeR, interiorMat), new THREE.Mesh(spokeD, interiorMat));
-      const badge = new THREE.CylinderGeometry(0.017, 0.017, 0.006, 12);
-      badge.rotateX(Math.PI / 2);
-      badge.translate(0, 0, 0.017);
-      D.push(badge);
-      sw.add(new THREE.Mesh(badge, chromeMat));
-      this.bodyGroup.add(tilt);
-      addTube(interiorMat, [eyeX, wheelY + 0.005, wheelZ - 0.02], [eyeX, dashTop - 0.07, dashBackZ - 0.02], 0.05, 10);
-      this.steeringWheel = sw;
+      // ---- floor, front firewall, centre tunnel ----
+      const floorLen = Math.max(0.9, rg[0] - ws[0] - 0.3);
+      addBox(interiorMat, 2 * (L.beltHalf - 0.06), 0.03, floorLen, 0, floorY, (ws[0] + rg[0]) * 0.5 + 0.2);
+      addBox(darkTrim, 2 * dashHalf, dashTop - floorY, 0.03, 0, (dashTop + floorY) * 0.5, dashFrontZ - 0.03);
+      const tunTop = floorY + (lowDash ? 0.34 : 0.26);
+      addBox(dashMat, lowDash ? 0.26 : 0.22, tunTop - floorY, bulkheadZ - dashFrontZ, 0, (tunTop + floorY) * 0.5, (dashFrontZ + bulkheadZ) * 0.5);
+      addBox(carbon, (lowDash ? 0.26 : 0.22) - 0.02, 0.014, bulkheadZ - dashFrontZ - 0.04, 0, tunTop + 0.007, (dashFrontZ + bulkheadZ) * 0.5 - 0.02);
 
-      // centre console, gear lever and armrest
-      addBox(interiorMat, 0.22, 0.22, Math.max(0.6, eyeZ - dashBackZ + 0.12), 0, floorY + 0.14, (dashBackZ + eyeZ) * 0.5 + 0.02);
-      addBox(accentMat, 0.16, 0.018, 0.28, 0, floorY + 0.36, dashBackZ + 0.34);
-      addCyl(accentMat, 0.013, 0.13, 0, floorY + 0.42, dashBackZ + 0.28, 'y', 10);
-      const knob = new THREE.SphereGeometry(0.026, 12, 8);
-      D.push(knob);
-      const knobMesh = new THREE.Mesh(knob, accentMat);
-      knobMesh.position.set(0, floorY + 0.49 - cog, dashBackZ + 0.28);
-      this.bodyGroup.add(knobMesh);
+      // ---- dashboard (full-width on front-engine cars, low dash on mid-engine cars) ----
+      const ckFirst = this.bodyGroup.children.length;
+      const dashMidZ = (dashFrontZ + dashBackZ) * 0.5;
+      const dashDepth = dashBackZ - dashFrontZ;
+      addBox(dashMat, 2 * dashHalf, 0.15, dashDepth, 0, dashTop - 0.02 - 0.075, dashMidZ);
+      addBox(dashSoftMat, 2 * dashHalf, 0.022, dashDepth + 0.06, 0, dashTop - 0.011, dashMidZ + 0.015);
+      for (const sx of [-1, 1]) addBox(interiorMat, 0.03, dashTop - floorY, dashDepth, sx * (dashHalf - 0.015), (dashTop + floorY) * 0.5, dashMidZ);
+      addBox(livTrimMat, 2 * dashHalf - 0.24, 0.012, 0.014, 0, dashTop - 0.052, dashBackZ + 0.008);
+      addBox(dashMat, 0.62, Math.max(0.1, dashTop - 0.15 - (floorY + 0.22)), 0.04, eyeX + 0.02, (dashTop - 0.15 + floorY + 0.22) * 0.5, dashBackZ - 0.07);
+      // passenger footrest plate and fire extinguisher bottle within reach
+      addBox(darkTrim, 0.36, 0.02, 0.46, 0.44, floorY + 0.34, dashFrontZ + 0.34, 0.6);
+      addCyl(redBottleMat, 0.048, 0.3, 0.44, floorY + 0.085, eyeZ - 0.2, 'z', 16);
+      addCyl(aluMat, 0.022, 0.05, 0.44, floorY + 0.085, eyeZ - 0.37, 'z', 12);
+      addBox(darkTrim, 0.12, 0.022, 0.06, 0.44, floorY + 0.085, eyeZ - 0.41);
+      addTube(darkTrim, [0.44, floorY + 0.085, eyeZ - 0.44], [0.36, floorY + 0.2, eyeZ - 0.56], 0.012, 6);
 
-      // seats: base, back, bolsters, headrest (driver seat lines up with the eye)
-      const seatBackTop = Math.min(eyeY + 0.04, roofMidY - 0.3);
-      const seatBackBot = floorY + 0.16;
-      const seatBackH = Math.max(0.28, seatBackTop - seatBackBot);
-      const seatBackY = (seatBackTop + seatBackBot) * 0.5;
-      const headY = Math.min(seatBackTop + 0.15, roofMidY - 0.13);
-      for (const sx of [-1, 1]) {
-        const px = sx < 0 ? eyeX : eyeX + halfW * 0.36;
-        addBox(seatMat, 0.46, 0.13, 0.52, px, floorY + 0.15, seatZ, -0.06);
-        addBox(seatMat, 0.46, seatBackH, 0.12, px, seatBackY, seatZ + 0.3, -0.17);
-        addBox(seatMat, 0.08, seatBackH * 0.8, 0.2, px - 0.22, seatBackY - 0.02, seatZ + 0.24, -0.17);
-        addBox(seatMat, 0.08, seatBackH * 0.8, 0.2, px + 0.22, seatBackY - 0.02, seatZ + 0.24, -0.17);
-        addBox(seatMat, 0.27, 0.15, 0.12, px, headY, seatZ + 0.4, -0.1);
-        addBox(accentMat, 0.05, seatBackH * 0.7, 0.014, px, seatBackY + 0.01, seatZ + 0.235, -0.17);
+      // ---- instrument binnacle pod ----
+      const podW = displayKind === 'analogue' ? 0.48 : 0.4;
+      const podTop = dispY + 0.07;
+      const podBot = dispY - 0.084;
+      const podH = podTop - podBot;
+      addBox(darkTrim, podW, podH, 0.02, eyeX, (podTop + podBot) * 0.5, dashBackZ - 0.038);
+      addBox(dashSoftMat, podW + 0.02, 0.022, dashDepth * 0.55, eyeX, podTop, podFrontZ + dashDepth * 0.275 + 0.005);
+      for (const sx of [-1, 1]) addBox(dashSoftMat, 0.024, podH, 0.13, eyeX + sx * (podW * 0.5 + 0.004), dispY - 0.003, faceZ - 0.055);
+      addBox(dashMat, podW + 0.02, 0.018, 0.13, eyeX, podBot, faceZ - 0.055);
+
+      // instrument faces: twin analogue dials or one digital race display
+      this.gaugePivots = [];
+      if (displayKind === 'analogue') {
+        const makeDialFace = (kind: 'tach' | 'speed'): THREE.MeshBasicMaterial => {
+          const c = makeCanvas(512, 512);
+          const x = c.getContext('2d')!;
+          x.fillStyle = '#070b11';
+          x.beginPath();
+          x.arc(256, 256, 254, 0, Math.PI * 2);
+          x.fill();
+          x.strokeStyle = '#2b333e';
+          x.lineWidth = 10;
+          x.beginPath();
+          x.arc(256, 256, 240, 0, Math.PI * 2);
+          x.stroke();
+          const max = kind === 'tach' ? scaleMax : 320;
+          const major = kind === 'tach' ? 1000 : 80;
+          const minor = kind === 'tach' ? 250 : 20;
+          const total = Math.round(max / minor);
+          const redFrac = kind === 'tach' ? cfg.engine.redlineRpm / max : 1;
+          x.textAlign = 'center';
+          x.textBaseline = 'middle';
+          for (let i = 0; i <= total; i++) {
+            const v = i * minor;
+            const f = v / max;
+            const a = Math.PI * 0.75 + Math.PI * 1.5 * f;
+            const isMajor = Math.abs(v / major - Math.round(v / major)) < 1e-6;
+            const isRed = kind === 'tach' && f >= redFrac - 1e-6;
+            x.strokeStyle = isRed ? '#ff4136' : isMajor ? '#eef3f8' : '#8b98a6';
+            x.lineWidth = isMajor ? 12 : 5;
+            const r0 = isMajor ? 188 : 208;
+            x.beginPath();
+            x.moveTo(256 + Math.cos(a) * r0, 256 + Math.sin(a) * r0);
+            x.lineTo(256 + Math.cos(a) * 232, 256 + Math.sin(a) * 232);
+            x.stroke();
+            if (isMajor) {
+              x.fillStyle = isRed ? '#ff5a4d' : '#f1f6fa';
+              x.font = `700 ${kind === 'tach' ? 70 : 62}px ${FONT}`;
+              x.fillText(String(Math.round(v / (kind === 'tach' ? 1000 : 1))), 256 + Math.cos(a) * 142, 256 + Math.sin(a) * 142);
+            }
+          }
+          x.fillStyle = '#c3ced9';
+          x.font = `700 40px ${FONT}`;
+          x.fillText(kind === 'tach' ? 'RPM x1000' : 'KM/H', 256, 312);
+          x.fillStyle = '#ff5a4d';
+          x.font = `700 30px ${FONT}`;
+          x.fillText(kind === 'tach' ? `REDLINE ${cfg.engine.redlineRpm}` : 'RACE', 256, 354);
+          const t = makeTex(c);
+          D.push(t);
+          return new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
+        };
+        const dials: Array<{ kind: 'tach' | 'speed'; x: number; y: number; r: number; source: 'rpm' | 'speed' }> = [
+          { kind: 'tach', x: eyeX - 0.088, y: dispY + 0.012, r: 0.072, source: 'rpm' },
+          { kind: 'speed', x: eyeX + 0.092, y: dispY + 0.008, r: 0.058, source: 'speed' },
+        ];
+        for (const d of dials) {
+          const back = new THREE.CylinderGeometry(d.r + 0.004, d.r + 0.004, 0.014, 32);
+          back.rotateX(Math.PI / 2);
+          D.push(back);
+          const bm = new THREE.Mesh(back, dialMat);
+          bm.position.set(d.x, d.y - cog, faceZ);
+          this.bodyGroup.add(bm);
+          const faceMat = makeDialFace(d.kind);
+          const fg = new THREE.CircleGeometry(d.r, 40);
+          D.push(fg);
+          const fm = new THREE.Mesh(fg, faceMat);
+          fm.position.set(d.x, d.y - cog, faceZ + 0.0082);
+          this.bodyGroup.add(fm);
+          const rg = new THREE.TorusGeometry(d.r + 0.004, 0.0045, 8, 40);
+          D.push(rg);
+          const rm = new THREE.Mesh(rg, chromeMat);
+          rm.position.set(d.x, d.y - cog, faceZ + 0.009);
+          this.bodyGroup.add(rm);
+          const nl = d.r - 0.014;
+          const ng = new THREE.BoxGeometry(0.0065, nl, 0.004);
+          ng.translate(0, nl * 0.5 - 0.008, 0);
+          D.push(ng);
+          const pivot = new THREE.Group();
+          pivot.position.set(d.x, d.y - cog, faceZ + 0.0125);
+          pivot.rotation.z = 2.356;
+          const nm = new THREE.Mesh(ng, needleMat);
+          pivot.add(nm);
+          this.bodyGroup.add(pivot);
+          this.gaugePivots.push({ pivot, scale: d.kind === 'tach' ? scaleMax : 320, source: d.source });
+          if (d.kind === 'tach') this.tachNeedle = pivot;
+          else this.speedNeedle = pivot;
+        }
+        // analogue gear window between the dials
+        const gc = makeCanvas(128, 96);
+        this.gearCtx = gc.getContext('2d');
+        this.gearTex = makeTex(gc);
+        D.push(this.gearTex);
+        const gm = new THREE.MeshBasicMaterial({ map: this.gearTex, toneMapped: false });
+        addPlate(gm, 0.042, 0.032, eyeX + 0.006, dispY + 0.02, faceZ + 0.01);
+      } else {
+        const dc = makeCanvas(512, 256);
+        this.digitalCtx = dc.getContext('2d');
+        this.digitalTex = makeTex(dc);
+        D.push(this.digitalTex);
+        const dm = new THREE.MeshBasicMaterial({ map: this.digitalTex, toneMapped: false });
+        addPlate(dm, 0.23, 0.115, eyeX, dispY + 0.006, faceZ);
+        addBox(darkTrim, 0.252, 0.012, 0.022, eyeX, dispY + 0.069, faceZ - 0.008);
+        addBox(darkTrim, 0.252, 0.012, 0.022, eyeX, dispY - 0.057, faceZ - 0.008);
+        for (const sx of [-1, 1]) addBox(darkTrim, 0.012, 0.136, 0.022, eyeX + sx * 0.12, dispY + 0.006, faceZ - 0.008);
       }
 
-      // door cards with armrests and window sills
-      for (const sx of [-1, 1]) {
-        const dx = sx * (L.beltHalf - 0.075);
-        const dcZ = (ws[0] + rg[0]) * 0.5 + 0.25;
-        const dcLen = Math.min(1.45, (rg[0] - ws[0]) * 0.72);
-        addBox(interiorMat, 0.035, Math.max(0.3, beltY - floorY - 0.04), dcLen, dx, (beltY + floorY) * 0.5, dcZ);
-        addBox(interiorMat, 0.1, 0.055, Math.min(0.55, dcLen * 0.5), sx * (L.beltHalf - 0.12), eyeY - 0.36, dcZ + 0.1);
-        addBox(interiorMat, 0.05, 0.12, dcLen, dx - sx * 0.008, beltY - 0.07, dcZ);
-        addBox(accentMat, 0.03, 0.03, 0.16, sx * (L.beltHalf - 0.115), eyeY - 0.29, dcZ - 0.2);
+      // shift light strip (LED canvas) along the bottom lip of the pod
+      {
+        const sc = makeCanvas(512, 48);
+        this.shiftCtx = sc.getContext('2d');
+        this.shiftTex = makeTex(sc);
+        D.push(this.shiftTex);
+        const sm = new THREE.MeshBasicMaterial({ map: this.shiftTex, toneMapped: false });
+        addPlate(sm, 0.3, 0.028, eyeX, dispY - 0.09, faceZ + 0.012);
       }
 
-      // roof headliner, A-pillar trims, rear bulkhead
+      // ---- centre stack: telltales, switch panel, data screen, vents ----
+      {
+        const tc = makeCanvas(1024, 176);
+        this.tellCtx = tc.getContext('2d');
+        this.tellTex = makeTex(tc);
+        D.push(this.tellTex);
+        const tm = new THREE.MeshBasicMaterial({ map: this.tellTex, toneMapped: false });
+        addPlate(tm, 0.34, 0.058, 0.1, dispY + 0.005, faceZ2 + 0.004);
+        addBox(darkTrim, 0.356, 0.07, 0.016, 0.1, dispY + 0.005, faceZ2 - 0.008);
+      }
+      {
+        const swc = makeCanvas(768, 160);
+        const x = swc.getContext('2d')!;
+        x.fillStyle = '#0b0f14';
+        x.fillRect(0, 0, 768, 160);
+        x.strokeStyle = '#2a323d';
+        x.lineWidth = 4;
+        x.strokeRect(2, 2, 764, 156);
+        x.textAlign = 'center';
+        x.textBaseline = 'middle';
+        x.font = `700 56px ${FONT}`;
+        const labels = ['IGN', 'LIGHTS', 'PIT', 'TC'];
+        labels.forEach((l, i) => {
+          const cx = 96 + i * 192;
+          x.fillStyle = '#e8eef5';
+          x.fillText(l, cx, 62);
+          x.fillStyle = accentCss;
+          x.fillRect(cx - 42, 104, 84, 6);
+        });
+        const swt = makeTex(swc);
+        D.push(swt);
+        const swm = new THREE.MeshBasicMaterial({ map: swt, toneMapped: false });
+        addPlate(swm, 0.17, 0.04, -0.02, dispY - 0.066, faceZ2 + 0.004);
+        addBox(darkTrim, 0.184, 0.054, 0.014, -0.02, dispY - 0.066, faceZ2 - 0.007);
+        // labelled toggle switches in 3D under the printed labels
+        const toggleX = [-0.083, -0.041, 0.001, 0.043];
+        toggleX.forEach((tx, i) => {
+          addBox(aluMat, 0.024, 0.028, 0.008, tx, dispY - 0.098, faceZ2 + 0.004);
+          const tg = addCyl(chromeMat, 0.0045, 0.022, tx, dispY - 0.104, faceZ2 + 0.012, 'z', 8);
+          tg.rotation.x = i === 2 ? 0.4 : -0.35;
+        });
+      }
+      {
+        const scc = makeCanvas(384, 224);
+        this.dataCtx = scc.getContext('2d');
+        this.dataTex = makeTex(scc);
+        D.push(this.dataTex);
+        const scm = new THREE.MeshBasicMaterial({ map: this.dataTex, toneMapped: false });
+        addPlate(scm, 0.18, 0.105, 0.21, dispY - 0.088, faceZ2 + 0.012, 0, -0.24);
+        addBox(darkTrim, 0.2, 0.125, 0.016, 0.21, dispY - 0.088, faceZ2, 0, -0.24);
+      }
+      // air vents on the passenger side of the dash
+      for (const vx of [0.36, 0.45]) {
+        addCyl(darkTrim, 0.03, 0.03, vx, dispY + 0.015, faceZ2 + 0.006, 'z', 18);
+        addCyl(chromeMat, 0.033, 0.01, vx, dispY + 0.015, faceZ2 + 0.024, 'z', 18);
+        for (let k = -1; k <= 1; k++) addBox(aluMat, 0.05, 0.005, 0.006, vx, dispY + 0.015 + k * 0.013, faceZ2 + 0.026);
+      }
+
+      // ---- steering column + wheel (dynamic group, turns with the steering input) ----
+      addTube(darkTrim, [eyeX, wheelY + 0.005, wheelZ - 0.01], [eyeX, dashTop - 0.13, dashBackZ - 0.03], 0.034, 10);
+      addBox(darkTrim, 0.17, 0.11, 0.17, eyeX, wheelY + 0.005, dashBackZ - 0.05);
+      {
+        const tilt = new THREE.Group();
+        tilt.position.set(eyeX, wheelY - cog, wheelZ);
+        tilt.rotation.x = -0.3;
+        const sw = new THREE.Group();
+        tilt.add(sw);
+        const R = 0.165;
+        if (wheelKind === 'flat') {
+          const rimGeo = new THREE.TorusGeometry(R, 0.019, 12, 48, Math.PI * 1.5);
+          rimGeo.rotateZ(-Math.PI / 4);
+          D.push(rimGeo);
+          sw.add(new THREE.Mesh(rimGeo, wheelRimMat));
+          const flat = new THREE.BoxGeometry(0.236, 0.032, 0.04);
+          D.push(flat);
+          const fm = new THREE.Mesh(flat, wheelRimMat);
+          fm.position.set(0, -R * Math.SQRT1_2, 0);
+          sw.add(fm);
+        } else {
+          const rimGeo = new THREE.TorusGeometry(R, 0.019, 12, 48);
+          D.push(rimGeo);
+          sw.add(new THREE.Mesh(rimGeo, wheelRimMat));
+          const sp = new THREE.BoxGeometry(0.03, R - 0.055, 0.018);
+          sp.translate(0, -(0.05 + (R - 0.055) / 2), -0.004);
+          D.push(sp);
+          sw.add(new THREE.Mesh(sp, aluMat));
+        }
+        for (const sx of [-1, 1]) {
+          const sg = new THREE.BoxGeometry(R - 0.05, 0.032, 0.018);
+          sg.translate(sx * (0.05 + (R - 0.05) / 2), -0.004, -0.004);
+          D.push(sg);
+          sw.add(new THREE.Mesh(sg, aluMat));
+        }
+        const marker = new THREE.BoxGeometry(0.05, 0.02, 0.026);
+        marker.translate(0, R - 0.004, 0);
+        D.push(marker);
+        sw.add(new THREE.Mesh(marker, accentCkMat));
+        const hubGeo = new THREE.CylinderGeometry(0.048, 0.05, 0.05, 24);
+        hubGeo.rotateX(Math.PI / 2);
+        hubGeo.translate(0, 0, -0.008);
+        D.push(hubGeo);
+        sw.add(new THREE.Mesh(hubGeo, darkTrim));
+        const collarGeo = new THREE.CylinderGeometry(0.058, 0.058, 0.018, 24);
+        collarGeo.rotateX(Math.PI / 2);
+        collarGeo.translate(0, 0, 0.022);
+        D.push(collarGeo);
+        sw.add(new THREE.Mesh(collarGeo, accentCkMat));
+        const capGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.012, 16);
+        capGeo.rotateX(Math.PI / 2);
+        capGeo.translate(0, 0, 0.034);
+        D.push(capGeo);
+        sw.add(new THREE.Mesh(capGeo, chromeMat));
+        const plate = new THREE.BoxGeometry(0.098, 0.11, 0.012);
+        plate.translate(0, 0.005, 0.032);
+        D.push(plate);
+        sw.add(new THREE.Mesh(plate, darkTrim));
+        const btnGeo = new THREE.CylinderGeometry(0.009, 0.009, 0.01, 10);
+        btnGeo.rotateX(Math.PI / 2);
+        D.push(btnGeo);
+        const btnDefs: Array<[number, number, THREE.Material]> = [
+          [-0.028, 0.036, accentCkMat],
+          [0.028, 0.036, btnMat],
+          [-0.028, 0.006, btnMat],
+          [0.028, 0.006, redBottleMat],
+          [-0.028, -0.024, btnMat],
+          [0.028, -0.024, accentCkMat],
+        ];
+        for (const [bx, by, bm] of btnDefs) {
+          const m = new THREE.Mesh(btnGeo, bm);
+          m.position.set(bx, by, 0.041);
+          sw.add(m);
+        }
+        for (const sx of [-1, 1]) {
+          const pg = new THREE.BoxGeometry(0.03, 0.115, 0.008);
+          pg.translate(sx * 0.088, -0.015, -0.045);
+          D.push(pg);
+          sw.add(new THREE.Mesh(pg, carbon));
+        }
+        this.bodyGroup.add(tilt);
+        this.steeringWheel = sw;
+      }
+
+      // ---- sequential shifter on the tunnel ----
+      addBox(carbon, 0.11, 0.012, 0.2, 0.0, tunTop + 0.02, eyeZ - 0.26, 0.04);
+      const shifterStick = addCyl(aluMat, 0.012, 0.17, 0.0, tunTop + 0.11, eyeZ - 0.24, 'y', 10);
+      shifterStick.rotation.x = -0.3;
+      {
+        const knob = new THREE.SphereGeometry(0.03, 14, 10);
+        D.push(knob);
+        const km = new THREE.Mesh(knob, accentCkMat);
+        km.position.set(0, tunTop + 0.2 - cog, eyeZ - 0.215);
+        this.bodyGroup.add(km);
+      }
+
+      // ---- pedals in the driver footwell ----
+      const pedZ = dashFrontZ + 0.17;
+      const pedalDefs: Array<[number, number]> = [
+        [-0.07, 0.05],
+        [0.035, 0.042],
+        [-0.18, 0.06],
+      ];
+      for (const [px, w] of pedalDefs) addBox(aluMat, w, 0.11, 0.014, eyeX + px, floorY + 0.17, pedZ, -0.35);
+
+      // ---- driver bucket seat, cut for belts, with 6-point harness (driver side only) ----
+      const seatX = eyeX;
+      const cushionY = floorY + 0.2;
+      addBox(seatPadMat, 0.42, 0.09, 0.48, seatX, floorY + 0.155, eyeZ - 0.09, 0.05);
+      addBox(seatShellMat, 0.48, 0.03, 0.52, seatX, floorY + 0.1, eyeZ - 0.09, 0.05);
+      for (const sx of [-1, 1]) addBox(seatPadMat, 0.07, 0.13, 0.46, seatX + sx * 0.225, floorY + 0.19, eyeZ - 0.09, 0.05);
+      const roofAtBack = roofYAt(backZ + 0.04) - 0.09;
+      const headTop = Math.min(eyeY + 0.11, roofAtBack);
+      const headBot = headTop - 0.15;
+      const shoulderTop = eyeY + 0.02;
+      const backBot = floorY + 0.16;
+      const backH = shoulderTop - backBot;
+      const backCY = (shoulderTop + backBot) * 0.5;
+      const tiltBack = 0.2;
+      addBox(seatShellMat, 0.46, backH, 0.035, seatX, backCY, backZ, tiltBack);
+      addBox(seatPadMat, 0.34, backH - 0.05, 0.07, seatX, backCY, backZ - 0.012, tiltBack);
+      for (const sx of [-1, 1]) {
+        addBox(seatPadMat, 0.075, backH + 0.02, 0.17, seatX + sx * 0.205, backCY + 0.01, backZ, tiltBack);
+        addBox(seatShellMat, 0.06, 0.17, 0.2, seatX + sx * 0.2, shoulderTop - 0.08, backZ, tiltBack);
+        addBox(darkTrim, 0.052, 0.034, 0.016, seatX + sx * 0.075, shoulderTop - 0.035, backZ + 0.028, tiltBack);
+      }
+      addBox(seatShellMat, 0.2, 0.15, 0.09, seatX, (headTop + headBot) * 0.5, backZ + 0.04, tiltBack);
+      addBox(seatPadMat, 0.15, 0.1, 0.03, seatX, (headTop + headBot) * 0.5, backZ, tiltBack);
+      {
+        const buckleY = floorY + 0.31;
+        const buckleZ = eyeZ - 0.13;
+        for (const sx of [-1, 1]) {
+          addTube(beltMat, [seatX + sx * 0.075, shoulderTop - 0.02, backZ + 0.005], [seatX + sx * 0.03, eyeY - 0.25, backZ - 0.05], 0.015, 6);
+          addTube(beltMat, [seatX + sx * 0.03, eyeY - 0.25, backZ - 0.05], [seatX + sx * 0.02, buckleY + 0.03, buckleZ + 0.02], 0.015, 6);
+          addTube(beltMat, [seatX + sx * 0.23, cushionY + 0.07, eyeZ - 0.02], [seatX + sx * 0.03, buckleY + 0.02, buckleZ], 0.015, 6);
+          addTube(beltMat, [seatX + sx * 0.055, cushionY + 0.04, eyeZ - 0.25], [seatX + sx * 0.02, buckleY, buckleZ + 0.01], 0.013, 6);
+        }
+        addBox(aluMat, 0.075, 0.055, 0.028, seatX, buckleY + 0.005, buckleZ + 0.02);
+        addBox(redBottleMat, 0.03, 0.022, 0.012, seatX, buckleY + 0.012, buckleZ + 0.038);
+      }
+
+      // ---- FIA roll cage: main hoop with diagonal, harness bar, A-pillar bars, roof rails,
+      //      roof diagonal, rear stays and door X-bars, with foam padding on the head bars ----
+      const cageR = 0.022;
+      const legBotY = floorY + 0.04;
+      const legMidY = beltY - 0.02;
+      const legLowerX = cabinHalfAt(0.66) - 0.07;
+      const legMidX = cabinHalfAt(legMidY) - 0.07;
+      const hoopTopX = roofHalfIn - 0.02;
+      const hoopTopY = roofYAt(hoopZ) - 0.115;
+      for (const sx of [-1, 1]) {
+        addTube(cageMat, [sx * legLowerX, legBotY, hoopZ], [sx * legMidX, legMidY, hoopZ], cageR, 8);
+        addTube(cageMat, [sx * legMidX, legMidY, hoopZ], [sx * hoopTopX, hoopTopY, hoopZ], cageR, 8);
+      }
+      addTube(cageMat, [-hoopTopX, hoopTopY, hoopZ], [hoopTopX, hoopTopY, hoopZ], cageR, 8);
+      addTube(cageMat, [-legMidX * 0.8, legBotY + 0.15, hoopZ], [hoopTopX * 0.8, hoopTopY - 0.05, hoopZ], cageR * 0.9, 8);
+      addTube(cageMat, [-(legMidX - 0.02), eyeY - 0.1, hoopZ + 0.02], [legMidX - 0.02, eyeY - 0.1, hoopZ + 0.02], 0.02, 8);
+      const apTopZ = rf[0] + 0.03;
+      const apTopX = roofHalfIn - 0.04;
+      const apTopY = roofYAt(apTopZ) - 0.11;
+      const apBotZ = ws[0] + 0.18;
+      const apBotX = cabinHalfAt(beltY + 0.02) - 0.1;
+      const apBotY = beltY + 0.04;
+      for (const sx of [-1, 1]) {
+        addTube(cageMat, [sx * apBotX, apBotY, apBotZ], [sx * apTopX, apTopY, apTopZ], cageR, 8);
+        addTube(
+          padMat,
+          [sx * (apBotX + (apTopX - apBotX) * 0.3), apBotY + (apTopY - apBotY) * 0.3, apBotZ + (apTopZ - apBotZ) * 0.3],
+          [sx * apTopX, apTopY, apTopZ],
+          0.034,
+          8,
+        );
+        // roof side rail + foam padding
+        const z1 = hoopZ - 0.02;
+        addTube(cageMat, [sx * apTopX, apTopY, apTopZ], [sx * hoopTopX, hoopTopY, z1], cageR, 8);
+        addTube(
+          padMat,
+          [sx * (apTopX + (hoopTopX - apTopX) * 0.08), apTopY + (hoopTopY - apTopY) * 0.08, apTopZ + (z1 - apTopZ) * 0.08],
+          [sx * (apTopX + (hoopTopX - apTopX) * 0.55), apTopY + (hoopTopY - apTopY) * 0.55, apTopZ + (z1 - apTopZ) * 0.55],
+          0.033,
+          8,
+        );
+        // rear stay
+        addTube(cageMat, [sx * hoopTopX, hoopTopY, hoopZ], [sx * (hoopTopX - 0.06), roofYAt(bulkheadZ) - 0.16, bulkheadZ - 0.05], cageR * 0.9, 8);
+        // door X-bars (dark padded sleeves, tucked against the door card)
+        const dbX = L.beltHalf - 0.082;
+        const zf = ws[0] + 0.34;
+        const zr = hoopZ - 0.03;
+        addTube(padMat, [sx * dbX, beltY - 0.05, zf], [sx * dbX, floorY + 0.22, zr], cageR * 0.8, 8);
+        addTube(padMat, [sx * dbX, floorY + 0.24, zf], [sx * dbX, beltY - 0.07, zr], cageR * 0.8, 8);
+      }
+      {
+        // roof diagonal lies in the roof plane, from the left A-pillar top to the right rail
+        const diagZ1 = Math.min(hoopZ - 0.04, Math.max(apTopZ + 0.22, rr[0]));
+        const diagY0 = roofYAt(apTopZ) - 0.055;
+        const diagY1 = roofYAt(diagZ1) - 0.055;
+        addTube(cageMat, [-apTopX, diagY0, apTopZ], [hoopTopX, diagY1, diagZ1], 0.018, 8);
+      }
+
+      // ---- rear bulkhead / firewall behind the seats ----
+      {
+        const bulkTopY = roofYAt(bulkheadZ) - 0.06;
+        const bulkH = bulkTopY - floorY;
+        addBox(interiorMat, 2 * (L.beltHalf - 0.04), bulkH, 0.05, 0, (bulkTopY + floorY) * 0.5, bulkheadZ);
+        addBox(dashMat, 2 * (L.beltHalf - 0.1), 0.22, 0.03, 0, floorY + 0.36, bulkheadZ - 0.035);
+        addBox(livTrimMat, 2 * (L.beltHalf - 0.14), 0.012, 0.012, 0, bulkTopY - 0.16, bulkheadZ - 0.03);
+      }
+
+      // ---- door cards, window switches, door pulls and the driver window safety net ----
+      for (const sx of [-1, 1]) {
+        const dx = sx * (L.beltHalf - 0.065);
+        const zc0 = ws[0] + 0.32;
+        const zc1 = Math.min(rg[0] - 0.12, hoopZ + 0.1);
+        const dcZ = (zc0 + zc1) * 0.5;
+        const dcLen = Math.max(0.4, zc1 - zc0);
+        addBox(dashMat, 0.035, Math.max(0.3, beltY - floorY - 0.05), dcLen, dx, (beltY + floorY) * 0.5, dcZ);
+        addBox(carbon, 0.014, 0.2, dcLen * 0.42, dx - sx * 0.024, beltY - 0.14, dcZ - 0.04);
+        addBox(aluMat, 0.012, 0.018, 0.05, dx - sx * 0.03, beltY - 0.055, dcZ + dcLen * 0.3);
+        addBox(beltMat, 0.012, 0.03, 0.22, dx - sx * 0.034, beltY - 0.225, dcZ - 0.04);
+        addBox(interiorMat, 0.05, 0.03, dcLen, dx - sx * 0.008, beltY - 0.02, dcZ);
+      }
+      {
+        const netCanvas = makeCanvas(64, 64);
+        const nx = netCanvas.getContext('2d')!;
+        nx.clearRect(0, 0, 64, 64);
+        nx.strokeStyle = '#101216';
+        nx.lineWidth = 9;
+        nx.beginPath();
+        nx.moveTo(0, 0);
+        nx.lineTo(64, 64);
+        nx.moveTo(64, 0);
+        nx.lineTo(0, 64);
+        nx.stroke();
+        nx.strokeStyle = accentCss;
+        nx.lineWidth = 2;
+        nx.strokeRect(0, 0, 64, 64);
+        const netTex = makeTex(netCanvas);
+        netTex.wrapS = netTex.wrapT = THREE.RepeatWrapping;
+        netTex.repeat.set(2.4, 1.3);
+        D.push(netTex);
+        const netMat = new THREE.MeshStandardMaterial({ map: netTex, transparent: true, alphaTest: 0.5, depthWrite: false, side: THREE.DoubleSide, roughness: 0.95, color: 0x6f757d });
+        D.push(netMat);
+        const sw0 = body.cabin.side;
+        const netX = -(Math.min(sideXAt(sw0.y + 0.02), L.beltHalf) - 0.04);
+        const ng = new THREE.PlaneGeometry(sw0.len * 0.94, sw0.h * 0.94);
+        ng.rotateY(-Math.PI / 2);
+        const nm = new THREE.Mesh(ng, netMat);
+        nm.position.set(netX, sw0.y - cog + 0.02, sw0.z);
+        this.bodyGroup.add(nm);
+        D.push(ng);
+        addBox(beltMat, 0.014, 0.03, sw0.len * 0.92, netX, sw0.y + sw0.h * 0.47 + 0.02, sw0.z);
+        addBox(beltMat, 0.014, sw0.h * 0.92, 0.03, netX, sw0.y + 0.02, sw0.z - sw0.len * 0.47);
+      }
+
+      // ---- headliner, A-pillar trims, sun strip, rear-view mirror ----
       const roofAng = -Math.atan2(rr[1] - rf[1], rr[0] - rf[0]);
-      addBox(interiorMat, cabW - 0.05, 0.022, Math.max(0.5, rr[0] - rf[0] + 0.1), 0, roofMidY - 0.055, roofMidZ, roofAng);
+      addBox(interiorMat, 2 * roofHalfIn, 0.022, Math.max(0.5, rr[0] - rf[0] + 0.18), 0, (rf[1] + rr[1]) * 0.5 - 0.058, (rf[0] + rr[0]) * 0.5, roofAng);
+      addBox(padMat, 2 * roofHalfIn - 0.06, 0.012, Math.max(0.3, rr[0] - rf[0] - 0.12), 0, (rf[1] + rr[1]) * 0.5 - 0.075, (rf[0] + rr[0]) * 0.5, roofAng);
       for (const sx of [-1, 1]) {
-        addTube(interiorMat, [sx * L.beltHalf * 0.92, ws[1] + 0.02, ws[0] + 0.04], [sx * (L.roofHalf - 0.045), rf[1] - 0.05, rf[0] + 0.03], 0.03, 8);
+        addTube(interiorMat, [sx * (apBotX + 0.055), apBotY + 0.01, apBotZ - 0.02], [sx * (apTopX + 0.04), apTopY + 0.055, apTopZ + 0.03], 0.028, 8);
       }
-      addBox(interiorMat, cabW - 0.04, 0.035, 0.1, 0, rf[1] - 0.06, rf[0] + 0.03);
-      addBox(interiorMat, cabW - 0.1, 0.62, 0.055, 0, floorY + 0.35, Math.max(seatZ + 0.58, eyeZ + 0.7));
-      // rear-view mirror at the top of the windscreen, above the driver's line of sight
-      const rvZ = rf[0] + 0.1;
-      const rvY = Math.min(rf[1] - 0.05, roofMidY - 0.095);
-      addBox(interiorMat, 0.035, 0.055, 0.035, 0, rvY + 0.05, rvZ - 0.02);
-      addBox(interiorMat, 0.27, 0.07, 0.032, 0, rvY, rvZ);
-      addBox(mirrorGlass, 0.23, 0.052, 0.008, 0, rvY, rvZ + 0.019);
+      addBox(interiorMat, 2 * (apTopX + 0.04), 0.045, 0.09, 0, apTopY + 0.055, apTopZ + 0.035);
+      {
+        const sz0 = rf[0] - 0.17;
+        // run the strip up past the roof front so there is no slot between it and the roof header
+        const sz1 = rf[0] + 0.035;
+        const smid = (sz0 + sz1) * 0.5;
+        const slope = (rf[1] - ws[1]) / Math.max(0.01, rf[0] - ws[0]);
+        const ang = -Math.atan(slope);
+        const sW = 2 * (roofHalfIn - 0.05);
+        addBox(interiorMat, sW, 0.016, sz1 - sz0, 0, windscreenYAt(smid) - 0.024, smid, ang);
+      }
+      {
+        // Rear-view mirror housing sits exactly where the game's live mirror overlay draws the
+        // rear view (fx/Mirrors.ts: 0.26 x 0.07 plane at eye + (0, 0.105, -0.5)), so the live
+        // image fills this housing. With mirrors off, the dark glass shows.
+        const rvZ = eyeZ - 0.5;
+        const rvY = eyeY + 0.105;
+        addBox(darkTrim, 0.288, 0.092, 0.03, eyeX, rvY, rvZ - 0.008);
+        addBox(mirrorMat, 0.26, 0.07, 0.004, eyeX, rvY, rvZ + 0.012);
+        addTube(darkTrim, [eyeX, rvY + 0.045, rvZ - 0.015], [eyeX, rvY + 0.085, rvZ - 0.02], 0.011, 6);
+      }
 
-      // footwell glow strip
-      addBox(stripMat, 0.5, 0.01, 0.01, 0, dashTop - 0.11, dashFrontZ + 0.08);
+      // Interior parts do not cast or receive sun shadows: the roof would otherwise cause
+      // shadow-map acne stripes on the dashes and mirror.
+      for (let i = ckFirst; i < this.bodyGroup.children.length; i++) {
+        this.bodyGroup.children[i].traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh) {
+            m.castShadow = false;
+            m.receiveShadow = false;
+          }
+        });
+      }
+
+      // initial display draws (idle, no telemetry yet)
+      this.paintCockpit({
+        speed: 0,
+        rpm: cfg.engine.idleRpm,
+        gear: 1,
+        limiter: false,
+        tcOn: cfg.assists.tcEnabled,
+        tcAct: false,
+        absOn: cfg.brakes.absEnabled,
+        absAct: false,
+        hb: false,
+        eng: 0,
+        thr: 0,
+        brk: 0,
+        steer: 0,
+      });
     }
 
     this.scene.add(this.bodyGroup);
@@ -1378,6 +1857,7 @@ export class CarModel {
       const exclude = new Set<THREE.Object3D>();
       if (this.tachNeedle) exclude.add(this.tachNeedle);
       if (this.speedNeedle) exclude.add(this.speedNeedle);
+      for (const g of this.gaugePivots) exclude.add(g.pivot);
       if (this.steeringWheel) exclude.add(this.steeringWheel.parent ?? this.steeringWheel);
       this.mergeStatic(this.bodyGroup, keepMeshes, exclude);
       if (this.steeringWheel) this.mergeStatic(this.steeringWheel, new Set(), new Set());
@@ -1535,7 +2015,8 @@ export class CarModel {
   // Damage visuals
   // ---------------------------------------------------------------------------------------------
 
-  setDamage(damage: number): void {
+  setDamage(damage: number, engine = 0): void {
+    this.engineDamage = Math.max(0, Math.min(1, engine));
     const d = Math.max(0, Math.min(1, damage));
     if (Math.abs(d - this.damageApplied) < 0.008) return;
     this.damageApplied = d;
@@ -1718,6 +2199,179 @@ export class CarModel {
   // Update
   // ---------------------------------------------------------------------------------------------
 
+  // ---------------------------------------------------------------------------------------------
+  // Cockpit displays (drawn from the same live telemetry as the HUD)
+  // ---------------------------------------------------------------------------------------------
+
+  /** Cockpit displays only repaint while the cockpit camera is in use (saves AI / other views). */
+  setCockpitLive(on: boolean): void {
+    this.cockpitLive = on;
+  }
+
+  /** Last values drawn on the dashboard displays (tests and shot harness compare them to telemetry). */
+  cockpitState(): CupInput & { redline: number; scaleMax: number; display: 'digital' | 'analogue'; needleCount: number; dispY: number } {
+    return { ...this.cupLast, needleCount: this.gaugePivots.length, dispY: this.cupDispY };
+  }
+
+  private paintCockpit(s: CupInput): void {
+    const redline = this.cupRedline;
+    const scaleMax = this.cupScale;
+    const accent = this.cupAccent;
+    const gearStr = s.gear < 0 ? 'R' : s.gear === 0 ? 'N' : String(s.gear);
+    this.cupLast = { ...s, redline, scaleMax, display: this.cupDisplay };
+    const FONT = '"Barlow Semi Condensed", Arial, sans-serif';
+    const flash = s.limiter;
+
+    // ---- digital race display ----
+    if (this.digitalCtx && this.digitalTex) {
+      const x = this.digitalCtx;
+      x.fillStyle = '#04070b';
+      x.fillRect(0, 0, 512, 256);
+      x.fillStyle = accent;
+      x.fillRect(0, 0, 512, 5);
+      // gear panel (left)
+      x.fillStyle = '#0b1219';
+      x.fillRect(10, 14, 136, 142);
+      x.strokeStyle = accent;
+      x.lineWidth = 4;
+      x.strokeRect(10, 14, 136, 142);
+      x.textAlign = 'center';
+      x.textBaseline = 'middle';
+      x.fillStyle = '#93a3b2';
+      x.font = `600 24px ${FONT}`;
+      x.fillText('GEAR', 78, 38);
+      x.fillStyle = flash ? '#ff5340' : accent;
+      x.font = `italic 800 106px ${FONT}`;
+      x.fillText(gearStr, 78, 102);
+      // speed (right)
+      x.textAlign = 'right';
+      x.fillStyle = '#f2f6fa';
+      x.font = `800 108px ${FONT}`;
+      x.fillText(String(Math.round(s.speed)), 500, 86);
+      x.font = `600 28px ${FONT}`;
+      x.fillStyle = '#93a3b2';
+      x.fillText('KM/H', 498, 140);
+      // rpm bar
+      x.textAlign = 'left';
+      x.fillStyle = '#cdd8e2';
+      x.font = `600 26px ${FONT}`;
+      x.fillText(`RPM ${Math.round(s.rpm)}`, 14, 174);
+      x.textAlign = 'right';
+      x.fillStyle = '#7f8d9b';
+      x.fillText(`${scaleMax / 1000}k`, 498, 174);
+      x.fillStyle = '#111a23';
+      x.fillRect(14, 188, 484, 26);
+      const frac = clamp(s.rpm / scaleMax, 0, 1);
+      const over = s.rpm >= redline;
+      x.fillStyle = flash ? '#ff5340' : over ? '#ff4a3a' : '#e9eff5';
+      x.fillRect(14, 188, 484 * frac, 26);
+      const rx = 14 + 484 * (redline / scaleMax);
+      x.fillStyle = '#ff4030';
+      x.fillRect(rx - 2, 182, 4, 38);
+      this.digitalTex.needsUpdate = true;
+    }
+
+    // ---- analogue gear window ----
+    if (this.gearCtx && this.gearTex) {
+      const x = this.gearCtx;
+      x.fillStyle = '#05090d';
+      x.fillRect(0, 0, 128, 96);
+      x.strokeStyle = flash ? '#ff5340' : accent;
+      x.lineWidth = 5;
+      x.strokeRect(3, 3, 122, 90);
+      x.textAlign = 'center';
+      x.textBaseline = 'middle';
+      x.fillStyle = flash ? '#ff5340' : accent;
+      x.font = `italic 800 76px ${FONT}`;
+      x.fillText(gearStr, 64, 50);
+      this.gearTex.needsUpdate = true;
+    }
+
+    // ---- shift light strip ----
+    if (this.shiftCtx && this.shiftTex) {
+      const x = this.shiftCtx;
+      x.fillStyle = '#05080c';
+      x.fillRect(0, 0, 512, 48);
+      const frac = clamp(s.rpm / redline, 0, 1.05);
+      const lit = flash ? 10 : clamp(Math.floor((frac - 0.68) / 0.32 * 11), 0, 10);
+      for (let i = 0; i < 10; i++) {
+        const on = i < lit;
+        const col = flash ? '#ff3a2c' : i < 5 ? '#24e07a' : i < 8 ? '#ffb31a' : '#ff3a2c';
+        x.fillStyle = on ? col : '#18202a';
+        x.beginPath();
+        x.arc(28 + i * 50.5, 24, 13, 0, Math.PI * 2);
+        x.fill();
+      }
+      this.shiftTex.needsUpdate = true;
+    }
+
+    // ---- warning telltales: TC on/off, ABS on/off/active, pit limit, engine damage, handbrake ----
+    if (this.tellCtx && this.tellTex) {
+      const x = this.tellCtx;
+      x.fillStyle = '#06090d';
+      x.fillRect(0, 0, 1024, 176);
+      const cells: Array<{ text: string; state: 'off' | 'on' | 'warn' | 'alert' }> = [
+        s.tcOn ? { text: s.tcAct ? 'TC ACT' : 'TC', state: s.tcAct ? 'warn' : 'on' } : { text: 'TC OFF', state: 'off' },
+        s.absOn ? { text: s.absAct ? 'ABS ACT' : 'ABS', state: s.absAct ? 'warn' : 'on' } : { text: 'ABS OFF', state: 'off' },
+        { text: 'PIT LIMIT', state: s.limiter ? 'alert' : 'off' },
+        s.eng > 0.02 ? { text: `ENGINE ${Math.round(s.eng * 100)}%`, state: s.eng > 0.4 ? 'alert' : 'warn' } : { text: 'ENGINE', state: 'off' },
+        { text: 'HANDBRAKE', state: s.hb ? 'alert' : 'off' },
+      ];
+      const bg = { off: '#141b23', on: '#19c37d', warn: '#f2b01e', alert: '#e8432f' };
+      const fg = { off: '#5d6b79', on: '#05130c', warn: '#1a1204', alert: '#fff5f2' };
+      for (let i = 0; i < cells.length; i++) {
+        const cw = 196;
+        const cx0 = 8 + i * 202;
+        x.fillStyle = bg[cells[i].state];
+        x.fillRect(cx0, 8, cw, 160);
+        x.fillStyle = fg[cells[i].state];
+        x.textAlign = 'center';
+        x.textBaseline = 'middle';
+        const t = cells[i].text;
+        x.font = `700 ${t.length <= 3 ? 84 : t.length <= 5 ? 66 : t.length <= 7 ? 52 : 40}px ${FONT}`;
+        x.fillText(t, cx0 + cw / 2, 90);
+      }
+      this.tellTex.needsUpdate = true;
+    }
+
+    // ---- centre data screen ----
+    if (this.dataCtx && this.dataTex) {
+      const x = this.dataCtx;
+      x.fillStyle = '#05090d';
+      x.fillRect(0, 0, 384, 224);
+      x.fillStyle = accent;
+      x.fillRect(0, 0, 384, 5);
+      x.textBaseline = 'middle';
+      x.textAlign = 'left';
+      x.fillStyle = '#8b9aa9';
+      x.font = `600 24px ${FONT}`;
+      x.fillText('LIVE DATA', 14, 28);
+      const rows: Array<[string, number, string, boolean]> = [
+        ['THR', s.thr, '#27d17c', false],
+        ['BRK', s.brk, '#ff5a3c', false],
+        ['STEER', clamp(s.steer / 0.45, -1, 1), '#4cc3ff', true],
+      ];
+      rows.forEach(([label, val, col, centred], i) => {
+        const y = 62 + i * 52;
+        x.fillStyle = '#c9d4de';
+        x.font = `600 24px ${FONT}`;
+        x.fillText(label, 14, y + 13);
+        x.fillStyle = '#111a23';
+        x.fillRect(100, y, 268, 26);
+        x.fillStyle = col;
+        if (centred) {
+          const w = Math.abs(val) * 134;
+          x.fillRect(val >= 0 ? 234 : 234 - w, y, w, 26);
+          x.fillStyle = '#34404c';
+          x.fillRect(233, y - 4, 2, 34);
+        } else {
+          x.fillRect(100, y, 268 * clamp(val, 0, 1), 26);
+        }
+      });
+      this.dataTex.needsUpdate = true;
+    }
+  }
+
   showStatic(): void {
     const cfg = this.cfg;
     const toFront = cfg.wheelbase * (1 - cfg.frontWeight);
@@ -1734,8 +2388,7 @@ export class CarModel {
       wp.steer.quaternion.identity();
       wp.spinner.rotation.x = 0;
     }
-    if (this.tachNeedle) this.tachNeedle.rotation.z = -0.65;
-    if (this.speedNeedle) this.speedNeedle.rotation.z = -0.65;
+    for (const g of this.gaugePivots) g.pivot.rotation.z = 2.356;
     if (this.steeringWheel) this.steeringWheel.rotation.z = 0;
     if (this.shadowMesh) {
       this.shadowMesh.position.set(0, 0.03, 0);
@@ -1790,16 +2443,52 @@ export class CarModel {
       this.shadowMesh.rotation.y = Math.atan2(-_shadowFwd.x, -_shadowFwd.z);
     }
 
+    // Cockpit gauges read the same live telemetry as the HUD: speed (car.speedAbs * 3.6),
+    // engine rpm, gear, rev limiter, TC / ABS state, handbrake and engine damage.
     const rpm = car.drivetrain.rpm;
-    const redline = this.cfg.engine.redlineRpm;
-    if (this.tachNeedle) {
-      this.tachNeedle.rotation.z = -(0.65 + clamp(rpm / redline, 0, 1.05) * 4.3);
-    }
-    if (this.speedNeedle) {
-      this.speedNeedle.rotation.z = -(0.65 + clamp(speedKmh / 320, 0, 1.05) * 4.3);
+    for (const g of this.gaugePivots) {
+      const v = g.source === 'rpm' ? rpm : speedKmh;
+      g.pivot.rotation.z = 2.356 - 4.712 * clamp(v / g.scale, 0, 1.02);
     }
     if (this.steeringWheel) {
-      this.steeringWheel.rotation.z = -car.steerAngle * 5.2;
+      this.steeringWheel.rotation.z = -car.steerAngle * 5.6;
+    }
+    if (this.cockpitLive) {
+      const sig = [
+        Math.round(speedKmh),
+        Math.round(rpm / 20),
+        car.drivetrain.gear,
+        car.drivetrain.limiter ? 1 : 0,
+        car.setup.tc ? 1 : 0,
+        car.tcActive ? 1 : 0,
+        car.setup.abs ? 1 : 0,
+        car.absActive ? 1 : 0,
+        car.handbrakeOn ? 1 : 0,
+        Math.round(this.engineDamage * 100),
+        Math.round(car.drivetrain.throttle * 20),
+        Math.round(car.brakePedal * 20),
+        Math.round(car.steerAngle * 20),
+      ].join('|');
+      const now = typeof performance !== 'undefined' ? performance.now() : 0;
+      if (sig !== this.cupSig || now - this.cupDrawAt > 60) {
+        this.cupSig = sig;
+        this.cupDrawAt = now;
+        this.paintCockpit({
+          speed: speedKmh,
+          rpm,
+          gear: car.drivetrain.gear,
+          limiter: car.drivetrain.limiter,
+          tcOn: car.setup.tc,
+          tcAct: car.tcActive,
+          absOn: car.setup.abs,
+          absAct: car.absActive,
+          hb: car.handbrakeOn,
+          eng: this.engineDamage,
+          thr: car.drivetrain.throttle,
+          brk: car.brakePedal,
+          steer: car.steerAngle,
+        });
+      }
     }
     this.updateWheelInstances();
   }
@@ -1927,6 +2616,12 @@ export class CarModel {
     this.tachNeedle = undefined;
     this.speedNeedle = undefined;
     this.steeringWheel = undefined;
+    this.gaugePivots = [];
+    this.digitalCtx = this.digitalTex = this.tellCtx = this.tellTex = null;
+    this.shiftCtx = this.shiftTex = this.gearCtx = this.gearTex = this.dataCtx = this.dataTex = null;
+    this.engineDamage = 0;
+    this.cupSig = '';
+    this.cupDrawAt = -1000;
   }
 
   dispose(): void {
