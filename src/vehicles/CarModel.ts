@@ -226,8 +226,14 @@ export class CarModel {
       const wp = this.wheelParts[i];
       this._pos.set(xs[i], cfg.wheelRadius - cfg.cogHeight, zs[i]).applyQuaternion(quat).add(pos);
       wp.steer.position.copy(this._pos);
-      if (i < 2) wp.steer.quaternion.setFromAxisAngle(UP, -steer);
-      else wp.steer.quaternion.identity();
+      // The steer groups are scene-level (world space): base orientation is the car body pose,
+      // plus the steering angle for the front axle only. Rear wheels never steer.
+      wp.steer.quaternion.copy(quat);
+      if (i < 2) {
+        _qYaw.setFromAxisAngle(UP, -steer);
+        wp.steer.quaternion.multiply(_qYaw);
+      }
+      wp.spinner.rotation.set(0, 0, 0);
     }
   }
 
@@ -1414,13 +1420,16 @@ export class CarModel {
       const wp = this.wheelParts[i];
       car.interpolateWheelCenter(i, alpha, wp.steer.position);
       car.interpolateWheelAngles(i, alpha, _angles);
+      // Wheel groups live in world space: rebuild the orientation from the body pose every
+      // frame, plus the steering angle for the front axle only. Nothing accumulates, and the
+      // rear wheels carry no steering angle at all.
       const steerVis = i < 2 ? _angles.steer : 0;
-      if (steerVis === 0) wp.steer.quaternion.identity();
-      else {
+      wp.steer.quaternion.copy(this._wheelQ);
+      if (steerVis !== 0) {
         _qYaw.setFromAxisAngle(UP, -steerVis);
-        wp.steer.quaternion.copy(_qYaw);
+        wp.steer.quaternion.multiply(_qYaw);
       }
-      wp.spinner.rotation.x = -_angles.spin;
+      wp.spinner.rotation.set(-_angles.spin, 0, 0);
     }
 
     const target = braking ? 3.2 : 0.6;

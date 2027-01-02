@@ -108,6 +108,7 @@ const _tmp = new Vector3();
 const _imp = new Vector3();
 const _qYaw = new Quaternion();
 const _qSpin = new Quaternion();
+const _qPose = new Quaternion();
 const _ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
 const _probeRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
 
@@ -145,6 +146,8 @@ export class Car {
   handbrakeOn = false;
   /** Extra brake torque fraction per wheel from stability control (0..1) */
   escBrake: [number, number, number, number] = [0, 0, 0, 0];
+  /** Traction-control drive torque cap per wheel (N·m), limited by the friction-circle headroom. */
+  private tcCap: [number, number, number, number] = [Infinity, Infinity, Infinity, Infinity];
   /** Surface conditions from the weather (neutral = dry, full grip). Set by DriveSession. */
   weather = { asphaltGrip: 1, offGrip: 1, snowGrip: 1, rollingAdd: 0 };
   /** Tyre wear grip multiplier (1 = new tyre, lower = worn). Set by DriveSession. */
@@ -555,17 +558,33 @@ export class Car {
     this.handbrakeOn = input.handbrake;
 
     // ---- 6. Traction control (based on driven wheel slip, forward or reverse) ----
-    let tcFactor = 1;
+    let tcTorqueMul = 1;
     let tcActive = false;
+    const tcCap = this.tcCap;
+    tcCap[0] = tcCap[1] = tcCap[2] = tcCap[3] = Infinity;
     if (this.setup.tc && pedalThrottle > 0.05) {
+      // Engage above the normal full-throttle drive slip (about 1.5 x the configured threshold):
+      // a tyre near its peak already slips a little, and cutting torque for that made the car
+      // slow down whenever it was cornering on the throttle (worst on the FWD Zephyr).
+      const tcEngage = cfg.assists.tcSlipThreshold * 1.5;
       for (let i = 0; i < 4; i++) {
         const w = wheels[i];
         if (!w.isDriven || !w.contact) continue;
         const slip = Math.abs(w.slipRatio);
-        if (slip > cfg.assists.tcSlipThreshold) {
-          tcFactor = Math.min(tcFactor, clamp(1 - (slip - cfg.assists.tcSlipThreshold) * 9, 0.12, 1));
+        if (slip > tcEngage) {
+          // Limit the excess slip with a proportional torque cut. The floor keeps a useful
+          // share of drive (never zero, never engine braking) so the car keeps pulling away
+          // even when it is rolling backwards on a slope.
+          tcTorqueMul = Math.min(tcTorqueMul, clamp(1 - (slip - tcEngage) * 8, 0.15, 1));
           tcActive = true;
         }
+        // Friction-circle cap: a driven wheel that is already working hard sideways (front
+        // wheels of a FWD car in a corner) has only (peak² - Fy²)^0.5 of grip left for drive.
+        // Capping the wheel torque to that keeps the slip (and the lateral grip) instead of
+        // letting wheelspin wash the tyre out and scrub the car's speed.
+        const fy = Math.abs(w.fyRaw);
+        const head = fy >= w.peak ? 0 : Math.sqrt(w.peak * w.peak - fy * fy);
+        tcCap[i] = head * 0.96 * w.radius;
       }
     }
     this.tcActive = tcActive;
@@ -573,9 +592,11 @@ export class Car {
     // ---- 6b. Electronic stability control (yaw-rate based) ----
     // Desired yaw rate from the bicycle model: r_des = v · tan(δ) / wheelbase.
     // Turning right (δ > 0) means negative yaw about the up axis. Actual yaw is angvel.y.
+    // ESC corrects real oversteer with a wheel brake only. It never cuts engine power and it
+    // never brakes the inner wheels for understeer: the bicycle-model target yaw is higher than
+    // any real corner delivers, so that branch was firing on every corner and scrubbing speed.
     const escBrake = this.escBrake;
     escBrake[0] = escBrake[1] = escBrake[2] = escBrake[3] = 0;
-    let escCut = 1;
     let escActive = false;
     if (this.setup.esc && this.speedAbs > 4) {
       const maxYaw = (9.81 * 0.95) / Math.max(this.speedAbs, 5);
@@ -583,26 +604,20 @@ export class Car {
       const actualYaw = this._angvel.y;
       const err = actualYaw - desiredYaw;
       const thr = 0.09;
-      if (err < -thr) {
-        // Yawing right more than asked (oversteer): brake the front-left wheel, cut a little power
+      // Only counter real oversteer: yaw in the turn direction beyond what was asked for.
+      // Yaw below the bicycle-model target is ordinary understeer (every corner at the grip
+      // limit) and must not trigger the wheel brakes, which used to scrub speed in corners.
+      if (desiredYaw < -0.02 && err < -thr) {
+        // Right turn, yawing right more than asked: brake the front-left wheel
         const amt = clamp((-err - thr) * 5, 0, 1);
         escBrake[0] = amt;
         escBrake[2] = amt * 0.45;
-        escCut = 1 - 0.55 * amt;
         escActive = true;
-      } else if (err > thr) {
-        // Yawing left more than asked: brake the front-right wheel
+      } else if (desiredYaw > 0.02 && err > thr) {
+        // Left turn, yawing left more than asked: brake the front-right wheel
         const amt = clamp((err - thr) * 5, 0, 1);
         escBrake[1] = amt;
         escBrake[3] = amt * 0.45;
-        escCut = 1 - 0.55 * amt;
-        escActive = true;
-      }
-      // Understeer: steering asks for more yaw than the car delivers -> brake the inner rear wheel
-      if (Math.abs(this.steerAngle) > 0.08 && Math.abs(actualYaw) < Math.abs(desiredYaw) - 0.18) {
-        const amt = clamp((Math.abs(desiredYaw) - Math.abs(actualYaw) - 0.18) * 2.5, 0, 0.8);
-        const inner = desiredYaw < 0 ? 3 : 2;
-        if (escBrake[inner] < amt) escBrake[inner] = amt;
         escActive = true;
       }
     }
@@ -612,7 +627,8 @@ export class Car {
       dt,
       cfg,
       {
-        throttle: pedalThrottle * tcFactor * escCut,
+        throttle: pedalThrottle,
+        torqueMul: tcTorqueMul,
         brake: pedalBrake,
         rawThrottle: input.throttle,
         rawBrake: input.brake,
@@ -630,9 +646,20 @@ export class Car {
     const brakes = cfg.brakes;
     const Iw = cfg.wheelInertia;
     let absActive = false;
+    let tcCapped = false;
     for (let i = 0; i < 4; i++) {
       const w = wheels[i];
-      const drive = this.drivetrain.wheelTorque[i];
+      let drive = this.drivetrain.wheelTorque[i];
+      if (w.isDriven && this.setup.tc && pedalThrottle > 0.05) {
+        const cap = tcCap[i];
+        if (drive > cap) {
+          drive = cap;
+          tcCapped = true;
+        } else if (drive < -cap) {
+          drive = -cap;
+          tcCapped = true;
+        }
+      }
       const bias = this.setup.brakeBias;
       const axleBrake = i < 2 ? brakes.maxTorqueTotal * bias * 0.5 : brakes.maxTorqueTotal * (1 - bias) * 0.5;
       // Service brake plus any ESC wheel brake, both reduced by ABS when the wheel starts to lock
@@ -675,6 +702,7 @@ export class Car {
       }
     }
     this.absActive = absActive;
+    if (tcCapped) this.tcActive = true;
 
     // ---- 8. Aerodynamics: drag + speed-dependent downforce ----
     const rho = 1.225;
@@ -744,15 +772,21 @@ export class Car {
     out.spin = p.spinAngle + (c.spinAngle - p.spinAngle) * alpha;
   }
 
+  /** Steering angle of one wheel in the physics (front axle only; rear wheels never steer). */
+  wheelSteerAngle(i: number): number {
+    return this.wheels[i].isFront ? this.steerAngle : 0;
+  }
+
   interpolateWheel(i: number, alpha: number, outCenter: Vector3, outQuat: Quaternion): void {
     const p = this.prevSnap.wheels[i];
     const c = this.curSnap.wheels[i];
     outCenter.lerpVectors(p.center, c.center, alpha);
-    const steer = p.steer + (c.steer - p.steer) * alpha;
+    const steer = i < 2 ? p.steer + (c.steer - p.steer) * alpha : 0;
     const spin = p.spinAngle + (c.spinAngle - p.spinAngle) * alpha;
+    _qPose.slerpQuaternions(this.prevSnap.quat, this.curSnap.quat, alpha);
     _qYaw.setFromAxisAngle(UP, -steer);
     _qSpin.setFromAxisAngle(X_AXIS, -spin);
-    outQuat.multiplyQuaternions(_qYaw, _qSpin);
+    outQuat.copy(_qPose).multiply(_qYaw).multiply(_qSpin);
   }
 
   dispose(world: RAPIER.World): void {

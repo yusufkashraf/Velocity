@@ -498,14 +498,20 @@ export class EndlessRoad {
         }
       }
     };
-    const half = Math.round(50 / this.spacing) + 8;
+    const half = Math.round(80 / this.spacing) + 8;
     scan(hint - half, hint + half);
+    const localBest = best;
+    const localD = bestD;
     const limit = Math.max(40, this.barrierOffset + 26);
-    if (best < 0 || bestD > limit * limit) {
-      best = -1;
-      bestD = Infinity;
-      scan(0, n - 1);
-    }
+    if (best >= 0 && bestD <= limit * limit) return best;
+    // The car is off the corridor: search the whole generated road, but keep continuity. On a
+    // switchback the next leg can be spatially closer than the road under the car; jumping to it
+    // would move s by hundreds of metres and unload the chunks the car is actually above.
+    best = -1;
+    bestD = Infinity;
+    scan(0, n - 1);
+    const maxJump = Math.round(150 / this.spacing);
+    if (localBest >= 0 && Math.abs(best - hint) > maxJump && localD <= limit * limit * 9) return localBest;
     return best < 0 ? 0 : best;
   }
 
@@ -583,35 +589,41 @@ export class EndlessRoad {
   // Chunk management
   // =============================================================================================
 
-  /** Build/unload chunks around distance `carS`. Builds at most `maxBuild` chunks per call. */
-  update(carS: number, maxBuild = 1): void {
+  /**
+   * Build/unload chunks around distance `carS`. Chunks are built nearest-first (ahead of the car
+   * before behind it) until `maxBuild` or the time budget is used up, and nothing is unloaded
+   * until the chunk under the car exists, so the road can never open a hole at the car.
+   */
+  update(carS: number, maxBuild = 8, budgetMs = 4): void {
     const t0 = performance.now();
     const C = this.def.chunkSamples;
     const chunkLen = C * this.spacing;
     const minK = Math.max(0, Math.floor((carS - this.def.behindChunks * chunkLen) / chunkLen));
     const maxK = Math.floor((carS + this.def.aheadChunks * chunkLen) / chunkLen);
-
-    for (const [k, ch] of [...this.chunks]) {
-      if (k < minK || k > maxK) this.unloadChunk(ch);
-    }
     this.ensureSamples((maxK + 1) * C);
 
     let built = 0;
-    const from = Math.floor(carS / chunkLen);
-    for (let pass = 0; pass < 2 && built < maxBuild; pass++) {
-      const a = pass === 0 ? from : minK;
-      const b = pass === 0 ? maxK : from - 1;
-      for (let k = a; k <= b && built < maxBuild; k++) {
-        if (k < 0 || this.chunks.has(k)) continue;
-        const b0 = performance.now();
-        this.buildChunk(k);
-        const ms = performance.now() - b0;
-        this.lastBuildMs = ms;
-        if (ms > this.maxBuildMs) this.maxBuildMs = ms;
-        built++;
+    const from = Math.max(0, Math.floor(carS / chunkLen));
+    const ensure = (k: number): boolean => {
+      if (k < 0 || this.chunks.has(k)) return true;
+      if (built >= maxBuild) return false;
+      if (built > 0 && performance.now() - t0 > budgetMs) return false;
+      const b0 = performance.now();
+      this.buildChunk(k);
+      const ms = performance.now() - b0;
+      this.lastBuildMs = ms;
+      if (ms > this.maxBuildMs) this.maxBuildMs = ms;
+      built++;
+      return true;
+    };
+    for (let k = from; k <= maxK; k++) if (!ensure(k)) break;
+    for (let k = from - 1; k >= minK; k--) if (!ensure(k)) break;
+
+    if (this.chunks.has(from)) {
+      for (const [k, ch] of [...this.chunks]) {
+        if (k < minK || k > maxK) this.unloadChunk(ch);
       }
     }
-    void minK;
     if (this.waterMesh) this.waterMesh.position.x = this.samples[Math.min(this.samples.length - 1, Math.max(0, Math.round(carS / this.spacing)))].x;
     if (this.waterMesh) this.waterMesh.position.z = this.samples[Math.min(this.samples.length - 1, Math.max(0, Math.round(carS / this.spacing)))].z;
     this.lastUpdateMs = performance.now() - t0;

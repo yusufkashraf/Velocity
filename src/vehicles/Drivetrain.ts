@@ -17,8 +17,10 @@ function sampleTorque(curve: TorquePoint[], rpm: number): number {
 }
 
 export interface DrivetrainControl {
-  /** Pedal in the current driving direction, after traction control (0..1) */
+  /** Pedal in the current driving direction (0..1) */
   throttle: number;
+  /** Traction-control torque multiplier on positive engine torque (0..1) */
+  torqueMul?: number;
   /** Brake pedal in the current driving direction (0..1) */
   brake: number;
   /** Raw forward request (W key) */
@@ -91,7 +93,9 @@ export class Drivetrain {
           this.shiftTimer = eng.shiftDelay;
           this.reverseTimer = 0;
         }
-      } else if (this.gear === -1 && ctrl.rawThrottle > 0.3 && ctrl.speed >= -0.4) {
+      } else if (this.gear === -1 && ctrl.rawThrottle > 0.3 && ctrl.speed >= -2.0) {
+        // Pressing forward while still rolling back slowly (up to ~7 km/h) hands over to
+        // first gear straight away instead of waiting for the car to stop.
         this.gear = 1;
         this.shiftTimer = eng.shiftDelay;
         this.reverseTimer = 0;
@@ -156,9 +160,13 @@ export class Drivetrain {
       this.limiter = true;
     } else {
       engineTorque = this.throttle * curveTorque - (1 - this.throttle) * friction;
+      // Traction control scales the positive engine torque only: it limits drive without ever
+      // turning throttle into engine braking (which would stop the car pulling away).
+      const tm = ctrl.torqueMul ?? 1;
       // Idle governor keeps the engine running at idle speed.
       if (this.rpm <= eng.idleRpm + 60 && engineTorque < 0) engineTorque = 0;
-      if (engineTorque > 0) engineTorque *= this.powerMul;
+      if (engineTorque > 0) engineTorque *= this.powerMul * tm;
+      else if (tm < 1 && this.throttle > 0.05) engineTorque = 0;
     }
     this.engineTorque = engineTorque;
 

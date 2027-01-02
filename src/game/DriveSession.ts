@@ -68,6 +68,9 @@ import { difficultyDef } from '../systems/AiDriver';
 
 export const FIXED_DT = 1 / 120;
 
+/** The car is rescued when its origin drops this far below the road/track surface (m). */
+const FALL_MARGIN = 5;
+
 /** Small deterministic RNG for the endless weather schedule */
 function rng32(seed: number): () => number {
   let a = seed >>> 0;
@@ -400,6 +403,8 @@ export class DriveSession {
   private readonly _mapF = new THREE.Vector3();
   private sampleIdx = 0;
   private lateral = 0;
+  /** Safety-net rescues (fell below the road or track surface) since the session started. */
+  fallRescues = 0;
   private simTime = 0;
   private physicsMs = 0;
   private readonly carPos = new THREE.Vector3();
@@ -878,6 +883,9 @@ export class DriveSession {
       this.speedHist = [];
       this.crashCooldown = 0;
       this.stuckTimer = 0;
+      // Rebuild the road around the start synchronously: the chunks near the start were unloaded
+      // as the car drove away, so a restart must not drop the car over a hole.
+      this.road.update(this.road.startS, 64, 1000);
       if (this.car) this.placeEndlessAt(this.road.startIdx);
       return;
     }
@@ -1473,6 +1481,12 @@ export class DriveSession {
     const idx = this.track.nearestSample(t.x, t.z, this.sampleIdx);
     this.sampleIdx = idx;
     this.lateral = this.track.lateralAt(t.x, t.z, idx).lateral;
+    // Safety net: a car that leaves the circuit and drops below the track surface is put back on
+    // the nearest centreline facing along the track, at rest. It can never fall forever.
+    if (t.y < this.track.yAt(idx, this.lateral) - FALL_MARGIN) {
+      this.fallRescues++;
+      this.placeCarAt(idx, false);
+    }
     this.updateRumble(dt, this.track);
     if (this.race) {
       // The player's lap timer only runs once the lights are out
@@ -1782,8 +1796,8 @@ export class DriveSession {
     }
   }
 
-  /** Endless run update: progress, crash / stuck detection and recovery, score and chunk streaming. */
-  private updateEndless(dt: number, x: number, _y: number, z: number): void {
+  /** Endless run update: progress, crash / stuck / fall recovery, score and chunk streaming. */
+  private updateEndless(dt: number, x: number, y: number, z: number): void {
     const road = this.road!;
     const run = this.run!;
     const idx = road.nearestSample(x, z, this.sampleIdx);
@@ -1810,14 +1824,30 @@ export class DriveSession {
     if (stuck) this.stuckTimer = 0;
 
     run.update(dt, s, speedKmh);
+
+    // Safety net: the car dropped below the road surface (missed chunk, launched over the
+    // barrier, anything). Put it back on the nearest centreline facing along the road, at rest,
+    // and show the recovery note.
+    if (y < road.yAt(idx, this.lateral) - FALL_MARGIN) {
+      this.fallRescues++;
+      this.crashCooldown = 1.6;
+      this.stuckTimer = 0;
+      this.speedHist = [];
+      run.notifyFall();
+      this.placeEndlessAt(idx);
+      road.update(road.samples[idx].s, 64, 1000);
+      return;
+    }
+
+    // Build several chunks per step within a small time budget so the road ahead is never late.
+    road.update(absS, 6, 4);
+
     if (stuck) run.notifyReset();
     else if (crashed) run.notifyCrash();
-
-    road.update(absS, 1);
-
     if (crashed || stuck) {
       this.crashCooldown = 1.6;
       this.placeEndlessAt(idx);
+      road.update(absS, 64, 1000);
     }
   }
 

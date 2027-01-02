@@ -100,6 +100,14 @@ export class EndlessRun {
     this.dirty = true;
   }
 
+  /** Safety net: the car fell below the road and was put back on the centreline. */
+  notifyFall(): void {
+    this.resets++;
+    this.crashFlash = 2.2;
+    this.crashText = 'OFF THE ROAD · BACK ON TRACK';
+    this.dirty = true;
+  }
+
   flush(): void {
     if (!this.dirty) return;
     saveEndlessBest(this.modeId, this.best);
