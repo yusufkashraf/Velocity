@@ -67,36 +67,44 @@ function speckle(ctx: CanvasRenderingContext2D, s: number, rng: () => number, n:
 export function makeGrassTexture(seed = 41): THREE.CanvasTexture {
   return makeTex(512, true, (ctx, s) => {
     const rng = rng32(seed * 2654435761 + 977);
-    ctx.fillStyle = '#4f6a2f';
+    ctx.fillStyle = '#3d5627';
     ctx.fillRect(0, 0, s, s);
-    // Broad colour variation (lush green / dry straw patches)
-    for (let i = 0; i < 90; i++) {
+    // Broad colour variation: deep shade, lush green and dry straw patches
+    for (let i = 0; i < 130; i++) {
       const x = rng() * s;
       const y = rng() * s;
-      const dry = rng() < 0.3;
-      const g = ctx.createRadialGradient(x, y, 2, x, y, 30 + rng() * 60);
-      g.addColorStop(0, dry ? 'rgba(150,138,74,0.35)' : `rgba(${40 + rng() * 30},${78 + rng() * 46},${30 + rng() * 20},0.4)`);
+      const dry = rng() < 0.26;
+      const shade = rng() < 0.45;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, 24 + rng() * 64);
+      g.addColorStop(
+        0,
+        dry
+          ? 'rgba(132,120,66,0.32)'
+          : shade
+            ? `rgba(${24 + rng() * 18},${44 + rng() * 24},${18 + rng() * 14},0.5)`
+            : `rgba(${44 + rng() * 30},${80 + rng() * 40},${28 + rng() * 18},0.42)`,
+      );
       g.addColorStop(1, 'rgba(0,0,0,0)');
-      wrapBlob(ctx, s, x, y, 34 + rng() * 30, g);
+      wrapBlob(ctx, s, x, y, 30 + rng() * 30, g);
     }
     // Dark soil gaps
-    for (let i = 0; i < 700; i++) {
+    for (let i = 0; i < 1100; i++) {
       const x = rng() * s;
       const y = rng() * s;
-      ctx.fillStyle = `rgba(${26 + rng() * 22},${38 + rng() * 20},${16 + rng() * 14},${0.25 + rng() * 0.35})`;
-      ctx.fillRect(x, y, 2 + rng() * 4, 1 + rng() * 2);
+      ctx.fillStyle = `rgba(${22 + rng() * 20},${32 + rng() * 18},${14 + rng() * 12},${0.28 + rng() * 0.4})`;
+      ctx.fillRect(x, y, 2 + rng() * 5, 1 + rng() * 2.4);
     }
     // Blades: short curved strokes in many greens
     ctx.lineCap = 'round';
-    for (let i = 0; i < 9000; i++) {
+    for (let i = 0; i < 10000; i++) {
       const x = rng() * s;
       const y = rng() * s;
       const len = 2 + rng() * 5;
       const lean = (rng() - 0.5) * 2.4;
-      const c = 70 + Math.floor(rng() * 90);
-      const r2 = 40 + Math.floor(rng() * 50);
-      const b = 20 + Math.floor(rng() * 34);
-      ctx.strokeStyle = `rgba(${r2},${c},${b},${0.35 + rng() * 0.45})`;
+      const c = 56 + Math.floor(rng() * 82);
+      const r2 = 30 + Math.floor(rng() * 44);
+      const b = 16 + Math.floor(rng() * 28);
+      ctx.strokeStyle = `rgba(${r2},${c},${b},${0.32 + rng() * 0.45})`;
       ctx.lineWidth = 0.8 + rng() * 0.8;
       ctx.beginPath();
       ctx.moveTo(x, y);
@@ -104,10 +112,121 @@ export function makeGrassTexture(seed = 41): THREE.CanvasTexture {
       ctx.stroke();
     }
     // Tiny clover / yellow flowers
-    for (let i = 0; i < 120; i++) {
-      ctx.fillStyle = rng() < 0.5 ? 'rgba(226,214,120,0.75)' : 'rgba(236,236,226,0.7)';
+    for (let i = 0; i < 70; i++) {
+      ctx.fillStyle = rng() < 0.5 ? 'rgba(196,184,104,0.6)' : 'rgba(210,210,198,0.55)';
       ctx.fillRect(rng() * s, rng() * s, 1.5, 1.5);
     }
+  });
+}
+
+/** Packed snow: cool white with soft blue drift shadows and a little grit. */
+export function makeSnowTexture(seed = 47): THREE.CanvasTexture {
+  return makeTex(512, true, (ctx, s) => {
+    const rng = rng32(seed * 2654435761 + 613);
+    ctx.fillStyle = '#dfe6ee';
+    ctx.fillRect(0, 0, s, s);
+    // Wind drifts and soft blue hollows
+    for (let i = 0; i < 110; i++) {
+      const x = rng() * s;
+      const y = rng() * s;
+      const cold = rng() < 0.55;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, 26 + rng() * 60);
+      g.addColorStop(0, cold ? 'rgba(150,170,196,0.32)' : 'rgba(252,253,255,0.5)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      wrapBlob(ctx, s, x, y, 32 + rng() * 26, g);
+    }
+    // Wind ripples (long soft strokes)
+    for (let i = 0; i < 70; i++) {
+      const x = rng() * s;
+      const y = rng() * s;
+      const len = 80 + rng() * 160;
+      ctx.strokeStyle = rng() < 0.5 ? `rgba(160,178,202,${0.14 + rng() * 0.16})` : `rgba(255,255,255,${0.2 + rng() * 0.22})`;
+      ctx.lineWidth = 2 + rng() * 5;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.bezierCurveTo(x + len * 0.3, y + (rng() - 0.5) * 14, x + len * 0.7, y + (rng() - 0.5) * 14, x + len, y + (rng() - 0.5) * 8);
+      ctx.stroke();
+    }
+    // Sparkle and grit
+    speckle(ctx, s, rng, 16000, 1, 2, (g) => (g < 0.55 ? `rgba(255,255,255,${0.25 + g * 0.4})` : `rgba(128,142,160,${0.12 + g * 0.2})`));
+    for (let i = 0; i < 90; i++) {
+      ctx.fillStyle = `rgba(96,100,102,${0.2 + rng() * 0.25})`;
+      ctx.fillRect(rng() * s, rng() * s, 1 + rng() * 2, 1 + rng() * 2);
+    }
+  });
+}
+
+/** Forest floor: dark soil, leaf litter and moss patches. */
+export function makeLeafLitterTexture(seed = 53): THREE.CanvasTexture {
+  return makeTex(512, true, (ctx, s) => {
+    const rng = rng32(seed * 2654435761 + 431);
+    ctx.fillStyle = '#3a3021';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 110; i++) {
+      const x = rng() * s;
+      const y = rng() * s;
+      const kind = rng();
+      const g = ctx.createRadialGradient(x, y, 2, x, y, 24 + rng() * 54);
+      g.addColorStop(
+        0,
+        kind < 0.4
+          ? 'rgba(84,104,48,0.42)'
+          : kind < 0.75
+            ? 'rgba(118,86,46,0.4)'
+            : 'rgba(34,26,16,0.45)',
+      );
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      wrapBlob(ctx, s, x, y, 28 + rng() * 26, g);
+    }
+    // Fallen leaves: small tilted ovals in browns, ochres and olive
+    for (let i = 0; i < 1700; i++) {
+      const x = rng() * s;
+      const y = rng() * s;
+      const r = 2 + rng() * 4.6;
+      const t = rng();
+      ctx.fillStyle = t < 0.35 ? `rgba(${104 + rng() * 40 | 0},${72 + rng() * 26 | 0},${34 + rng() * 20 | 0},0.8)` : t < 0.7 ? `rgba(${128 + rng() * 36 | 0},${104 + rng() * 30 | 0},${44 + rng() * 20 | 0},0.72)` : `rgba(${66 + rng() * 28 | 0},${86 + rng() * 30 | 0},${38 + rng() * 18 | 0},0.75)`;
+      ctx.beginPath();
+      ctx.ellipse(x, y, r, r * 0.6, rng() * 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(30,22,12,0.3)';
+      ctx.beginPath();
+      ctx.ellipse(x + r * 0.35, y + r * 0.35, r, r * 0.45, rng() * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Twigs
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 160; i++) {
+      const x = rng() * s;
+      const y = rng() * s;
+      const a = rng() * Math.PI * 2;
+      const len = 8 + rng() * 24;
+      ctx.strokeStyle = `rgba(${50 + rng() * 26 | 0},${38 + rng() * 20 | 0},${22 + rng() * 14 | 0},0.8)`;
+      ctx.lineWidth = 0.8 + rng() * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+      ctx.stroke();
+    }
+    speckle(ctx, s, rng, 12000, 1, 2, (g) => `rgba(${40 + g * 50 | 0},${34 + g * 40 | 0},${20 + g * 26 | 0},0.4)`);
+  });
+}
+
+/** Moss: soft green cushions with darker damp patches. Used on rocks and forest ground. */
+export function makeMossTexture(seed = 61): THREE.CanvasTexture {
+  return makeTex(256, true, (ctx, s) => {
+    const rng = rng32(seed * 2654435761 + 811);
+    ctx.fillStyle = '#3e5329';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 120; i++) {
+      const x = rng() * s;
+      const y = rng() * s;
+      const dark = rng() < 0.5;
+      const g = ctx.createRadialGradient(x, y, 1, x, y, 10 + rng() * 28);
+      g.addColorStop(0, dark ? 'rgba(42,58,28,0.55)' : `rgba(${96 + rng() * 40 | 0},${118 + rng() * 36 | 0},${52 + rng() * 26 | 0},0.55)`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      wrapBlob(ctx, s, x, y, 22, g);
+    }
+    speckle(ctx, s, rng, 7000, 1, 2, (g) => (g < 0.5 ? `rgba(140,156,72,${0.2 + g * 0.35})` : `rgba(30,44,20,${0.2 + (g - 0.5) * 0.4})`));
   });
 }
 
@@ -162,20 +281,27 @@ export function makeDirtTexture(seed = 52): THREE.CanvasTexture {
 export function makeSandTexture(seed = 63): THREE.CanvasTexture {
   return makeTex(512, true, (ctx, s) => {
     const rng = rng32(seed * 2654435761 + 719);
-    ctx.fillStyle = '#d8c193';
+    ctx.fillStyle = '#cdb07a';
     ctx.fillRect(0, 0, s, s);
-    // Wind ripples
-    for (let i = 0; i < 70; i++) {
+    // Wind ripples: long wavy ridges and troughs across the tile
+    for (let i = 0; i < 120; i++) {
       const y = rng() * s;
       const x = rng() * s;
-      const len = 60 + rng() * 140;
+      const len = 90 + rng() * 190;
       const g = 30 + rng() * 30;
       const light = rng() < 0.5;
-      ctx.strokeStyle = light ? `rgba(244,228,192,${0.25 + rng() * 0.3})` : `rgba(${150 + g},${124 + g},${86 + g},${0.2 + rng() * 0.28})`;
-      ctx.lineWidth = 2 + rng() * 4;
+      ctx.strokeStyle = light ? `rgba(246,230,194,${0.3 + rng() * 0.34})` : `rgba(${128 + g},${102 + g},${66 + g},${0.26 + rng() * 0.32})`;
+      ctx.lineWidth = 2.5 + rng() * 5.5;
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.bezierCurveTo(x + len * 0.3, y + (rng() - 0.5) * 16, x + len * 0.7, y + (rng() - 0.5) * 16, x + len, y + (rng() - 0.5) * 10);
+      ctx.bezierCurveTo(x + len * 0.3, y + (rng() - 0.5) * 12, x + len * 0.7, y + (rng() - 0.5) * 12, x + len, y + (rng() - 0.5) * 10);
+      ctx.stroke();
+      // Shadow line under each ridge
+      ctx.strokeStyle = `rgba(104,82,50,${0.14 + rng() * 0.2})`;
+      ctx.lineWidth = 1.5 + rng() * 2.5;
+      ctx.beginPath();
+      ctx.moveTo(x + 6, y + 3.5);
+      ctx.bezierCurveTo(x + len * 0.3 + 6, y + 3.5 + (rng() - 0.5) * 12, x + len * 0.7 + 6, y + 3.5 + (rng() - 0.5) * 12, x + len + 6, y + 3.5 + (rng() - 0.5) * 10);
       ctx.stroke();
     }
     for (let i = 0; i < 60; i++) {
@@ -304,15 +430,15 @@ export function makeRockTexture(seed = 87): THREE.CanvasTexture {
 export function makeAsphaltGrainTexture(seed = 7): THREE.CanvasTexture {
   return makeTex(512, true, (ctx, s) => {
     const rng = rng32(seed * 2654435761 + 911);
-    ctx.fillStyle = '#8e9094';
+    ctx.fillStyle = '#56585c';
     ctx.fillRect(0, 0, s, s);
-    // Large tonal patches
+    // Large tonal patches: kept low-contrast so the tarmac stays a flat grey in sun
     for (let i = 0; i < 70; i++) {
       const x = rng() * s;
       const y = rng() * s;
       const dark = rng() < 0.6;
       const g = ctx.createRadialGradient(x, y, 2, x, y, 20 + rng() * 70);
-      g.addColorStop(0, dark ? 'rgba(84,86,90,0.28)' : 'rgba(176,178,182,0.22)');
+      g.addColorStop(0, dark ? 'rgba(58,60,64,0.22)' : 'rgba(112,114,118,0.18)');
       g.addColorStop(1, 'rgba(0,0,0,0)');
       wrapBlob(ctx, s, x, y, 40, g);
     }
@@ -359,13 +485,13 @@ export function makeAsphaltGrainTexture(seed = 7): THREE.CanvasTexture {
     }
     // Fine aggregate
     speckle(ctx, s, rng, 26000, 0.8, 2.2, (g) => {
-      const v = 112 + Math.floor(g * 112);
-      return `rgba(${v},${v},${v + 3},${0.3 + g * 0.45})`;
+      const v = 68 + Math.floor(g * 86);
+      return `rgba(${v},${v},${v + 3},${0.28 + g * 0.4})`;
     });
     // Larger aggregate stones
     for (let i = 0; i < 700; i++) {
-      const g = 96 + Math.floor(rng() * 132);
-      ctx.fillStyle = `rgba(${g},${g},${g + 2},${0.45 + rng() * 0.35})`;
+      const g = 62 + Math.floor(rng() * 96);
+      ctx.fillStyle = `rgba(${g},${g},${g + 2},${0.4 + rng() * 0.3})`;
       const r = 1.1 + rng() * 2.4;
       ctx.beginPath();
       ctx.ellipse(rng() * s, rng() * s, r, r * 0.75, rng() * 3, 0, Math.PI * 2);
@@ -539,33 +665,33 @@ export function makeConcretePanelTexture(seed = 37): THREE.CanvasTexture {
   });
 }
 
-/** Catch fence: alpha map of a chain-link diamond grid. */
+/** Catch fence: alpha map of a chain-link diamond grid (fine, light wire mesh). */
 export function makeChainLinkTexture(seed = 91): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
+  c.width = 256;
+  c.height = 256;
   const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, 128, 128);
-  ctx.strokeStyle = 'rgba(188,194,200,0.95)';
-  ctx.lineWidth = 2.2;
+  ctx.clearRect(0, 0, 256, 256);
+  ctx.strokeStyle = 'rgba(236,240,244,0.78)';
+  ctx.lineWidth = 1.25;
   const step = 16;
-  for (let i = -128; i < 256; i += step) {
+  for (let i = -256; i < 512; i += step) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
-    ctx.lineTo(i + 128, 128);
+    ctx.lineTo(i + 256, 256);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(i + 128, 0);
-    ctx.lineTo(i, 128);
+    ctx.moveTo(i + 256, 0);
+    ctx.lineTo(i, 256);
     ctx.stroke();
   }
-  // Slightly darker horizontal tension wires
-  ctx.strokeStyle = 'rgba(140,146,152,0.9)';
-  ctx.lineWidth = 2.5;
-  for (const y of [0, 64]) {
+  // Faint horizontal tension wires
+  ctx.strokeStyle = 'rgba(214,220,226,0.7)';
+  ctx.lineWidth = 1.6;
+  for (const y of [0, 128]) {
     ctx.beginPath();
     ctx.moveTo(0, y);
-    ctx.lineTo(128, y);
+    ctx.lineTo(256, y);
     ctx.stroke();
   }
   void seed;

@@ -70,6 +70,8 @@ const COMPOSITE_FRAG = /* glsl */ `
   uniform float uBlur;
   uniform mat4 uInvViewProj;
   uniform mat4 uPrevViewProj;
+  uniform float uHeat;
+  uniform float uTime;
   ${GLASS_GLSL}
 
   vec3 toneMapACES(vec3 x) {
@@ -84,6 +86,11 @@ const COMPOSITE_FRAG = /* glsl */ `
       vec2 dOff = vec2(0.0);
       glass = glassMaskAt(vUv, dOff);
       uv += dOff * uGlassOn;
+    }
+    // Desert heat shimmer: a cheap horizontal wobble of the scene just above the horizon
+    if (uHeat > 0.001) {
+      float band = smoothstep(0.5, 0.62, vUv.y) * (1.0 - smoothstep(0.78, 0.96, vUv.y));
+      uv.x += (sin(vUv.y * 240.0 + uTime * 6.5 + vUv.x * 18.0) * 0.0015 + sin(vUv.y * 83.0 - uTime * 3.1) * 0.0011) * uHeat * band;
     }
     vec3 col = texture2D(tScene, clamp(uv, vec2(0.001), vec2(0.999))).rgb;
 
@@ -191,6 +198,10 @@ export interface PostOpts {
   blurStrength?: number;
   invViewProj?: THREE.Matrix4;
   prevViewProj?: THREE.Matrix4;
+  /** 0..1 strength of the desert heat shimmer over the horizon. */
+  heat?: number;
+  /** Time in seconds for animated post effects. */
+  time?: number;
 }
 
 export class PostFx {
@@ -263,6 +274,8 @@ export class PostFx {
         uBlur: { value: 0 },
         uInvViewProj: { value: new THREE.Matrix4() },
         uPrevViewProj: { value: new THREE.Matrix4() },
+        uHeat: { value: 0 },
+        uTime: { value: 0 },
       },
     });
     this.quad = new THREE.Mesh(this.geo, this.compositeMat);
@@ -381,6 +394,8 @@ export class PostFx {
       (u.uInvViewProj.value as THREE.Matrix4).copy(opts.invViewProj as THREE.Matrix4);
       (u.uPrevViewProj.value as THREE.Matrix4).copy(opts.prevViewProj as THREE.Matrix4);
     }
+    u.uHeat.value = opts.heat ?? 0;
+    u.uTime.value = opts.time ?? 0;
     this.quad.material = this.compositeMat;
     renderer.setRenderTarget(null);
     renderer.render(this.scene, this.cam);

@@ -334,6 +334,11 @@ export class DriveSession {
   private readonly curViewProj = new THREE.Matrix4();
   private readonly invViewProj = new THREE.Matrix4();
   private prevViewProj: THREE.Matrix4 | null = null;
+  /** Set on teleports, respawns and camera-mode switches: motion blur must not reproject across the cut. */
+  private camCutPending = false;
+  private readonly _prevCamPos = new THREE.Vector3();
+  private readonly _prevCamDir = new THREE.Vector3(0, 0, -1);
+  private hasPrevCam = false;
   private readonly _sunProj = new THREE.Vector3();
   private readonly _camFwd = new THREE.Vector3();
   private gradeLookNow = 'neutral';
@@ -1016,6 +1021,7 @@ export class DriveSession {
     this.throttleHeld = false;
     this.chase.reset(this.carPos, this.carQuat);
     this.cameraMode = 0;
+    this.camCutPending = true;
     this.timer.resetSession(p.idx);
     this.timer.setSampleIndex(p.idx);
     this.condition.reset();
@@ -1196,6 +1202,7 @@ export class DriveSession {
     }
     this.chase.reset(this.carPos, this.carQuat);
     if (this.cameraMode >= 2) this.cameraMode = 0;
+    this.camCutPending = true;
   }
 
   private resetToTrack(): void {
@@ -1360,6 +1367,7 @@ export class DriveSession {
     this.lateral = 0;
     this.speedHist = [];
     this.chase.reset(this.carPos, this.carQuat);
+    this.camCutPending = true;
   }
 
   fixedUpdate(dt: number, input: Input): void {
@@ -1380,6 +1388,7 @@ export class DriveSession {
     if (input.consumePress('KeyC') || input.consumePress('PadY')) {
       const count = this.road ? 4 : CAMERA_NAMES.length;
       this.cameraMode = ((this.cameraMode + 1) % count) as CameraMode;
+      this.camCutPending = true;
     }
 
     // Keyboard steering gets a speed-dependent lock limit: full lock up to 12 m/s, easing to
@@ -2119,9 +2128,26 @@ export class DriveSession {
       camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
       this.curViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       this.invViewProj.copy(this.curViewProj).invert();
-      const blurAllowed = this.gfxDef.motionBlur && this.envUser.motionBlur;
+      // Camera cut guard: after a respawn, teleport, reset or camera-mode change the view jumps
+      // to a completely different place. Reprojecting this frame through the previous camera
+      // would paint ghost copies of the old view over the new one, so skip blur for that frame
+      // and restart the history from the new camera.
+      camera.getWorldDirection(this._camFwd);
+      let camCut = this.camCutPending;
+      this.camCutPending = false;
+      if (!camCut && this.hasPrevCam) {
+        const jump = this._prevCamPos.distanceTo(camera.position);
+        const turn = Math.acos(Math.max(-1, Math.min(1, this._prevCamDir.dot(this._camFwd))));
+        if (jump > 4.5 || turn > 0.3) camCut = true;
+      }
+      this._prevCamPos.copy(camera.position);
+      this._prevCamDir.copy(this._camFwd);
+      this.hasPrevCam = true;
+      const blurAllowed = this.gfxDef.motionBlur && this.envUser.motionBlur && !camCut;
       const blurStrength = blurAllowed && this.prevViewProj ? Math.min(1, this.car.speedAbs / 55) * 0.75 : 0;
       const blurOn = blurStrength > 0.02;
+      // Desert heat haze over the horizon (cheap UV wobble in the composite pass)
+      const heat = this.track && !this.road && this.track.def.theme === 'desert' ? 0.85 * (1 - this.nightLevelNow) : 0;
       // Sun screen position and visibility for the crepuscular ray pass (High / Ultra)
       const raysWanted = this.gfxDef.godRays > 0;
       let sunUv: [number, number] = [0.5, 0.9];
@@ -2137,7 +2163,7 @@ export class DriveSession {
             (1 - this.nightLevelNow);
         }
       }
-      const postOn = glassOn || bloomOn || gradeOn || (raysWanted && sunVis > 0.002) || blurOn;
+      const postOn = glassOn || bloomOn || gradeOn || (raysWanted && sunVis > 0.002) || blurOn || heat > 0.02;
       if (postOn) {
         this.postFx.resize(this.renderer.domElement.width, this.renderer.domElement.height);
         this.postFx.beginScene(this.renderer);
@@ -2160,6 +2186,8 @@ export class DriveSession {
           blurStrength,
           invViewProj: this.invViewProj,
           prevViewProj: this.prevViewProj ?? undefined,
+          heat,
+          time: this.simTime,
         });
         tR = this.lapProf('render.post', tR);
       } else {

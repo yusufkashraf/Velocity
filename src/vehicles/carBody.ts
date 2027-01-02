@@ -1128,11 +1128,7 @@ export function civilianGeometry(kind: CivilianKind, paint?: number): THREE.Buff
     }
   }
   // Wheels
-  const wVis = sp.wheelWidth * 1.14;
-  const wxs = sp.width * 0.5 - wVis * 0.5 - 0.012;
-  for (const [z, mirror] of [[sp.wheelZFront, false], [sp.wheelZFront, true], [sp.wheelZRear, false], [sp.wheelZRear, true]] as Array<[number, boolean]>) {
-    for (const g of civWheel(sp.wheelRadius, wVis, mirror ? -wxs : wxs, z, mirror)) parts.push(g);
-  }
+  for (const g of civWheels(sp)) parts.push(g);
 
   // Normalise every part (position/normal/uv/color, indexed) so the merge never fails.
   const norm = parts.map((g) => {
@@ -1166,6 +1162,59 @@ export function civilianGeometry(kind: CivilianKind, paint?: number): THREE.Buff
     }
     attr.needsUpdate = true;
   }
+  if (merged) {
+    merged.computeBoundingSphere();
+    merged.computeBoundingBox();
+  }
+  return merged ?? new THREE.BufferGeometry();
+}
+
+/** Wheel geometries (tyre, rim, spokes, hub) for a civilian vehicle in car-local space. */
+function civWheels(sp: (typeof CIV_SPECS)[CivilianKind]): THREE.BufferGeometry[] {
+  const out: THREE.BufferGeometry[] = [];
+  const wVis = sp.wheelWidth * 1.14;
+  const wxs = sp.width * 0.5 - wVis * 0.5 - 0.012;
+  for (const [z, mirror] of [[sp.wheelZFront, false], [sp.wheelZFront, true], [sp.wheelZRear, false], [sp.wheelZRear, true]] as Array<[number, boolean]>) {
+    for (const g of civWheel(sp.wheelRadius, wVis, mirror ? -wxs : wxs, z, mirror)) out.push(g);
+  }
+  return out;
+}
+
+/** Normalise part attributes (position/normal/uv/color, indexed) so merges never fail. */
+function normalizeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry[] {
+  return parts.map((g) => {
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) {
+      const n = g.getAttribute('position').count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+    }
+    if (!g.getAttribute('color')) {
+      const n = g.getAttribute('position').count;
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+    }
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== 'position' && name !== 'normal' && name !== 'uv' && name !== 'color') g.deleteAttribute(name);
+    }
+    if (!g.index) {
+      const n = g.getAttribute('position').count;
+      const seq = new Uint32Array(n);
+      for (let i = 0; i < n; i++) seq[i] = i;
+      g.setIndex(new THREE.BufferAttribute(seq, 1));
+    }
+    return g;
+  });
+}
+
+/**
+ * Wheel-only geometry for the same civilian vehicle, in car-local space. Drawn with its own
+ * un-tinted material (vertex colours: dark tyre, grey rim) so per-instance body paint never
+ * colours the wheels or rims.
+ */
+export function civilianWheelGeometry(kind: CivilianKind): THREE.BufferGeometry {
+  const sp = CIV_SPECS[kind];
+  const parts = civWheels(sp);
+  const merged = mergeGeometries(normalizeParts(parts), false);
+  for (const p of parts) p.dispose();
   if (merged) {
     merged.computeBoundingSphere();
     merged.computeBoundingBox();

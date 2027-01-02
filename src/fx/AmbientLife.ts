@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { CenterSample } from '../tracks/centerline';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { civilianGeometry, CIVILIAN_COLOURS, type CivilianKind } from '../vehicles/carBody';
+import { civilianGeometry, civilianWheelGeometry, CIVILIAN_COLOURS, type CivilianKind } from '../vehicles/carBody';
 
 /**
  * Ambient life: cheap, pooled and switchable (user setting + graphics preset).
@@ -90,6 +90,8 @@ export class AmbientLife {
 
   private traffic: Traffic[] = [];
   private trafficMesh: THREE.InstancedMesh | null = null;
+  /** Traffic wheels drawn with their own un-tinted vertex-colour material (never body paint). */
+  private trafficWheels: THREE.InstancedMesh | null = null;
   /** Parked civilian vehicles: one merged mesh for the full set, one small one for Low */
   private civMesh: THREE.Mesh | null = null;
   private civLowMesh: THREE.Mesh | null = null;
@@ -229,6 +231,16 @@ export class AmbientLife {
     this.group.add(tmesh);
     this.trafficMesh = tmesh;
     this.disposables.push(merged, tm, tmesh);
+    // Wheels: same instances, own material without the per-instance body colour
+    const wheelGeo = civilianWheelGeometry('hatch');
+    const wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.2 });
+    const wheels = new THREE.InstancedMesh(wheelGeo, wheelMat, TRAFFIC_N);
+    wheels.frustumCulled = false;
+    wheels.name = 'distantTrafficWheels';
+    wheels.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.group.add(wheels);
+    this.trafficWheels = wheels;
+    this.disposables.push(wheelGeo, wheelMat, wheels);
   }
 
   /** Parked civilian vehicles: one merged, vertex-coloured mesh for the whole scene. */
@@ -336,7 +348,7 @@ export class AmbientLife {
   }
 
   private clearCoast(): void {
-    for (const m of [this.hullMesh, this.sailMesh, this.foamMesh, this.trafficMesh]) {
+    for (const m of [this.hullMesh, this.sailMesh, this.foamMesh, this.trafficMesh, this.trafficWheels]) {
       if (m) this.group.remove(m);
     }
     // Dispose the coast-only resources but keep the shared bird mesh / material / geometry
@@ -353,6 +365,7 @@ export class AmbientLife {
     this.foamMesh = null;
     this.foamMat = null;
     this.trafficMesh = null;
+    this.trafficWheels = null;
     this.boats = [];
     this.foams = [];
     this.traffic = [];
@@ -392,7 +405,7 @@ export class AmbientLife {
     const on = this.enabled && !!this.track;
     this.group.visible = on;
     const full = on && this.presetOn;
-    for (const m of [this.birdMesh, this.hullMesh, this.sailMesh, this.foamMesh, this.trafficMesh]) {
+    for (const m of [this.birdMesh, this.hullMesh, this.sailMesh, this.foamMesh, this.trafficMesh, this.trafficWheels]) {
       if (m) m.visible = full;
     }
     // Parked civilians: one merged draw either way; Low uses the smaller merged mesh
@@ -507,8 +520,10 @@ export class AmbientLife {
         _s.set(1, 1, 1);
         _m.compose(_p, _q, _s);
         this.trafficMesh.setMatrixAt(k, _m);
+        this.trafficWheels?.setMatrixAt(k, _m);
       }
       this.trafficMesh.instanceMatrix.needsUpdate = true;
+      if (this.trafficWheels) this.trafficWheels.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -576,6 +591,7 @@ export class AmbientLife {
     this.sailMesh = null;
     this.foamMesh = null;
     this.trafficMesh = null;
+    this.trafficWheels = null;
     this.civMesh = null;
     this.civLowMesh = null;
   }

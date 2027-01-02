@@ -28,13 +28,13 @@ export function makeAsphaltTexture(seed = 7): THREE.CanvasTexture {
   const w = 512;
   const h = 512;
   const rng = rng32(seed);
-  ctx.fillStyle = '#c4c4c4';
+  ctx.fillStyle = '#77797d';
   ctx.fillRect(0, 0, w, h);
 
-  // Old patches / repairs
+  // Old patches / repairs (low contrast)
   for (let i = 0; i < 46; i++) {
     const dark = rng() < 0.6;
-    ctx.fillStyle = dark ? `rgba(40,42,46,${0.035 + rng() * 0.06})` : `rgba(230,230,232,${0.03 + rng() * 0.05})`;
+    ctx.fillStyle = dark ? `rgba(38,40,44,${0.04 + rng() * 0.05})` : `rgba(150,152,156,${0.035 + rng() * 0.045})`;
     ctx.beginPath();
     ctx.ellipse(rng() * w, rng() * h, 18 + rng() * 90, 10 + rng() * 46, rng() * 3.14, 0, Math.PI * 2);
     ctx.fill();
@@ -76,15 +76,15 @@ export function makeAsphaltTexture(seed = 7): THREE.CanvasTexture {
 
   // Fine aggregate
   for (let i = 0; i < 16000; i++) {
-    const g = 140 + Math.floor(rng() * 100);
+    const g = 86 + Math.floor(rng() * 76);
     ctx.fillStyle = `rgba(${g},${g},${g + 2},${0.22 + rng() * 0.4})`;
     const s = 0.8 + rng() * 1.7;
     ctx.fillRect(rng() * w, rng() * h, s, s);
   }
   // Larger stones
   for (let i = 0; i < 420; i++) {
-    const g = 110 + Math.floor(rng() * 120);
-    ctx.fillStyle = `rgba(${g},${g},${g},${0.35 + rng() * 0.3})`;
+    const g = 74 + Math.floor(rng() * 86);
+    ctx.fillStyle = `rgba(${g},${g},${g},${0.32 + rng() * 0.28})`;
     ctx.beginPath();
     ctx.ellipse(rng() * w, rng() * h, 1.2 + rng() * 2.6, 1 + rng() * 2, rng() * 3, 0, Math.PI * 2);
     ctx.fill();

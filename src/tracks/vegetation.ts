@@ -287,3 +287,197 @@ export function makeLeafBlobMaterial(): THREE.MeshStandardMaterial {
   m.name = 'sway';
   return m;
 }
+
+/** Dry desert grass tuft texture (straw and olive blades). */
+export function makeDryGrassTuftTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 128, 128);
+  let seed = 613;
+  const rnd = (): number => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 80; i++) {
+    const x = 12 + rnd() * 104;
+    const h = 22 + rnd() * 74;
+    const lean = (rnd() - 0.5) * 40;
+    const g = 116 + Math.floor(rnd() * 62);
+    const r = 128 + Math.floor(rnd() * 48);
+    ctx.strokeStyle = `rgba(${r},${g},${40 + Math.floor(rnd() * 30)},0.95)`;
+    ctx.lineWidth = 1.4 + rnd() * 2.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, 128);
+    ctx.quadraticCurveTo(x + lean * 0.3, 128 - h * 0.6, x + lean, 128 - h);
+    ctx.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  return t;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Alpine spruce: tall bare lower trunk, whorls of branches, layered dark needle tiers
+// ---------------------------------------------------------------------------------------------
+
+export function makeAlpineSpruceGeometries(): TreeGeometrySet {
+  const trunkParts: THREE.BufferGeometry[] = [];
+  const t0 = new THREE.CylinderGeometry(0.1, 0.26, 12.5, 6);
+  t0.translate(0, 6.25, 0);
+  trunkParts.push(t0);
+  // Whorls of down-swept branches from 3 m up to the crown
+  for (let k = 0; k < 9; k++) {
+    const y = 3.2 + k * 1.05;
+    const a = k * 2.399;
+    const r = 1.9 - k * 0.16;
+    trunkParts.push(branch(y, Math.cos(a) * r, y + 0.5, Math.sin(a) * r, 0.07, 0.03, 4));
+    trunkParts.push(branch(y + 0.35, Math.cos(a + 2.0) * r * 0.9, y + 0.8, Math.sin(a + 2.0) * r * 0.9, 0.06, 0.03, 4));
+  }
+  const trunk = merge(trunkParts);
+  const blobs: THREE.BufferGeometry[] = [];
+  // Needle tiers: squashed blobs, wide at the bottom and narrow at the top
+  for (let k = 0; k < 7; k++) {
+    const t = k / 6;
+    const y = 3.0 + k * 1.35;
+    const r = 2.5 * (1 - t * 0.68) + 0.25;
+    const b = blob(r, 1, 301 + k * 17, 0.5);
+    b.translate((k % 2 === 0 ? 0.16 : -0.16), y, (k % 3 === 0 ? 0.12 : -0.12));
+    blobs.push(b);
+  }
+  const crown = merge(blobs);
+  tint(crown, new THREE.Color(0x1d3524), new THREE.Color(0x35543a), 23, 'y');
+  return { trunk, crown };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Forest broadleaf: tall clear trunk, spreading limbs and a wide high canopy
+// ---------------------------------------------------------------------------------------------
+
+export function makeForestTreeGeometries(): TreeGeometrySet {
+  const trunkParts: THREE.BufferGeometry[] = [];
+  const t0 = new THREE.CylinderGeometry(0.2, 0.36, 7.4, 7);
+  t0.translate(0, 3.7, 0);
+  trunkParts.push(t0);
+  trunkParts.push(branch(5.2, 2.0, 7.6, 0.9, 0.17, 0.08, 5));
+  trunkParts.push(branch(5.6, -1.8, 7.9, -1.0, 0.16, 0.08, 5));
+  trunkParts.push(branch(6.0, 0.4, 8.4, 1.9, 0.14, 0.07, 5));
+  trunkParts.push(branch(6.2, -0.5, 8.3, -2.0, 0.14, 0.07, 5));
+  trunkParts.push(branch(6.6, 1.3, 9.2, -0.6, 0.12, 0.06, 5));
+  const trunk = merge(trunkParts);
+  const blobs: THREE.BufferGeometry[] = [];
+  const spots: Array<[number, number, number, number]> = [
+    [0, 9.6, 0, 3.1],
+    [2.4, 8.8, 0.8, 2.3],
+    [-2.2, 8.9, -0.9, 2.4],
+    [0.6, 9.0, 2.5, 2.2],
+    [-0.8, 8.8, -2.4, 2.1],
+    [1.5, 10.4, -1.6, 1.9],
+  ];
+  spots.forEach(([x, y, z, r], i) => {
+    const b = blob(r, 1, 401 + i * 13, 0.82);
+    b.translate(x, y, z);
+    blobs.push(b);
+  });
+  const crown = merge(blobs);
+  tint(crown, new THREE.Color(0x27461f), new THREE.Color(0x557a2e), 29, 'y');
+  return { trunk, crown };
+}
+
+/** Moss-covered boulder: a displaced rock with green vertex colour on the upward faces. */
+export function makeMossyRockGeometry(seed = 7): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(1, 1);
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  const cols = new Float32Array(p.count * 3);
+  const stone = new THREE.Color(0x8a8c84);
+  const moss = new THREE.Color(0x4f6a38);
+  const tmp = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const n = valueNoise2D(x * 1.8 + seed * 2.3, z * 1.8 + y * 1.4);
+    const k = 0.74 + n * 0.5;
+    p.setXYZ(i, x * k, y * k * 0.8, z * k);
+    const up = Math.max(0, Math.min(1, y * 0.9 + n * 0.35));
+    tmp.copy(stone).lerp(moss, up * 0.85);
+    cols[i * 3] = tmp.r;
+    cols[i * 3 + 1] = tmp.g;
+    cols[i * 3 + 2] = tmp.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Log pile: a few stacked cut logs (bark cylinders with a pale sawn end). */
+export function makeLogPileGeometries(): { bark: THREE.BufferGeometry; end: THREE.BufferGeometry } {
+  const barkParts: THREE.BufferGeometry[] = [];
+  const endParts: THREE.BufferGeometry[] = [];
+  const rows: Array<[number, number, number]> = [
+    [-0.42, 0.24, 0],
+    [0, 0.24, 0.02],
+    [0.42, 0.24, -0.02],
+    [-0.21, 0.7, 0.01],
+    [0.21, 0.7, -0.01],
+    [0, 1.14, 0],
+  ];
+  for (const [x, y, z] of rows) {
+    const log = new THREE.CylinderGeometry(0.23, 0.24, 3.4, 8);
+    log.rotateZ(Math.PI / 2);
+    log.translate(x, y, z);
+    barkParts.push(log);
+    const end = new THREE.CircleGeometry(0.2, 8);
+    end.rotateY(Math.PI / 2);
+    end.translate(x + 1.71, y, z);
+    endParts.push(end);
+    const end2 = new THREE.CircleGeometry(0.2, 8);
+    end2.rotateY(-Math.PI / 2);
+    end2.translate(x - 1.71, y, z);
+    endParts.push(end2);
+  }
+  return { bark: merge(barkParts), end: merge(endParts) };
+}
+
+/** Desert scrub: low dry sage bush, olive and straw tones. */
+export function makeDesertShrubGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const spots: Array<[number, number, number, number]> = [
+    [0, 0.42, 0, 0.7],
+    [0.55, 0.34, 0.2, 0.5],
+    [-0.5, 0.36, -0.18, 0.52],
+    [0.1, 0.62, -0.5, 0.42],
+  ];
+  spots.forEach(([x, y, z, r], i) => {
+    const b = blob(r, 1, 501 + i * 11, 0.62);
+    b.translate(x, y, z);
+    parts.push(b);
+  });
+  const g = merge(parts);
+  tint(g, new THREE.Color(0x5c6236), new THREE.Color(0x8c8448), 31, 'y');
+  return g;
+}
+
+/** Mesa / butte: tapered rock tower with a flat cap and strata UVs. */
+export function makeMesaGeometry(seed = 3): THREE.BufferGeometry {
+  const segs = 9;
+  const geo = new THREE.CylinderGeometry(0.78, 1.0, 1, segs, 5, false);
+  const p = geo.getAttribute('position') as THREE.BufferAttribute;
+  const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const n = valueNoise2D(x * 2.2 + seed * 3.7, z * 2.2 + y * 3.1);
+    const k = 0.82 + n * 0.36;
+    p.setX(i, x * k);
+    p.setZ(i, z * k);
+    // Strata bands run along height: stretch V so the rock texture reads as layers
+    uv.setXY(i, (x + z) * 1.6, (y + 0.5) * 3.2);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}

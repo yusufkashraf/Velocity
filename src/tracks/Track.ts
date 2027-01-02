@@ -14,8 +14,11 @@ import {
   makeGrassTexture,
   makeGravelTexture,
   makeKerbBlockTexture,
+  makeLeafLitterTexture,
+  makeMossTexture,
   makeRockTexture,
   makeSandTexture,
+  makeSnowTexture,
   makeWoodTexture,
   makeWornLineTexture,
   makeConcretePanelTexture,
@@ -28,11 +31,17 @@ import {
   type SeaHeightField,
 } from '../fx/CoastScenery';
 import {
+  makeAlpineSpruceGeometries,
   makeBushGeometry,
   makeCypressGeometries,
+  makeDesertShrubGeometry,
+  makeDryGrassTuftTexture,
+  makeForestTreeGeometries,
   makeGrassTuftGeometry,
   makeGrassTuftTexture,
   makeLeafBlobMaterial,
+  makeMesaGeometry,
+  makeMossyRockGeometry,
   makeOakGeometries,
   makePalmGeometries,
   makePineGeometries,
@@ -54,6 +63,18 @@ interface RibbonArrays {
   positions: number[];
   uvs: number[];
   indices: number[];
+  colors?: number[];
+}
+
+/** Themes that use the detailed (coast-grade) surface, terrain splat and modelled trackside kit. */
+const DETAILED_THEMES = new Set(['coast', 'alpine', 'forest', 'desert']);
+
+const hexCss = (n: number): string => '#' + n.toString(16).padStart(6, '0');
+
+/** Small deterministic hash used for verge / bank tone variation. */
+function h01(x: number, z: number): number {
+  const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  return v - Math.floor(v);
 }
 
 function mulberry32(seed: number): () => number {
@@ -395,11 +416,19 @@ export class Track {
   // Surface geometry (road, lines, kerbs, run-off, barriers, start line)
   // =============================================================================================
 
-  private ribbonData(latA: number, latB: number, yOff: number, uScale: number, filter?: (idx: number) => boolean): RibbonArrays {
+  private ribbonData(
+    latA: number,
+    latB: number,
+    yOff: number,
+    uScale: number,
+    filter?: (idx: number) => boolean,
+    tone?: (s: CenterSample, d: number, corner: 0 | 1) => number,
+  ): RibbonArrays {
     const N = this.sampleCount;
     const rows = N + 1;
     const positions = new Array<number>(rows * 2 * 3);
     const uvs = new Array<number>(rows * 2 * 2);
+    const colors = tone ? new Array<number>(rows * 2 * 3) : undefined;
     const indices: number[] = [];
     let seg = 0;
     for (let i = 0; i < rows; i++) {
@@ -420,6 +449,16 @@ export class Track {
       uvs[q + 1] = 0;
       uvs[q + 2] = d / uScale;
       uvs[q + 3] = 1;
+      if (colors && tone) {
+        const cA = tone(s, d, 0);
+        const cB = tone(s, d, 1);
+        colors[p] = cA;
+        colors[p + 1] = cA * 0.985;
+        colors[p + 2] = cA * 0.95;
+        colors[p + 3] = cB;
+        colors[p + 4] = cB * 0.985;
+        colors[p + 5] = cB * 0.95;
+      }
     }
     for (let i = 0; i < N; i++) {
       if (filter && !(filter(i) && filter((i + 1) % N))) continue;
@@ -433,42 +472,52 @@ export class Track {
       indices[t + 5] = a + 3;
       seg++;
     }
-    return { positions, uvs, indices };
+    return { positions, uvs, indices, colors };
   }
 
   private mergedRibbon(parts: RibbonArrays[]): THREE.BufferGeometry {
     let vCount = 0;
     let pCount = 0;
     let uCount = 0;
+    let cCount = 0;
     let iCount = 0;
+    let anyColor = false;
     for (const p of parts) {
       vCount += p.positions.length / 3;
       pCount += p.positions.length;
       uCount += p.uvs.length;
       iCount += p.indices.length;
+      if (p.colors) {
+        anyColor = true;
+        cCount += p.colors.length;
+      }
     }
     const positions = new Float32Array(pCount);
     const uvs = new Float32Array(uCount);
     const indices = new Uint32Array(iCount);
+    const colors = anyColor ? new Float32Array(vCount * 3).fill(1) : null;
     let vOff = 0;
     let iOff = 0;
     for (const p of parts) {
       positions.set(p.positions, vOff * 3);
       uvs.set(p.uvs, vOff * 2);
+      if (colors && p.colors) colors.set(p.colors, vOff * 3);
       for (let k = 0; k < p.indices.length; k++) indices[iOff + k] = p.indices[k] + vOff;
       vOff += p.positions.length / 3;
       iOff += p.indices.length;
     }
+    void cCount;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    if (colors) geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.setIndex(new THREE.BufferAttribute(indices, 1));
     geo.computeVertexNormals();
     return geo;
   }
 
   private buildSurface(): void {
-    if (this.def.theme === 'coast') {
+    if (DETAILED_THEMES.has(this.def.theme)) {
       this.buildCoastSurface();
       return;
     }
@@ -704,16 +753,19 @@ export class Track {
 
   private buildCoastSurface(): void {
     const pal = this.def.palette;
+    const theme = this.def.theme;
     // ---- Materials ----
     const asphaltMap = makeAsphaltGrainTexture();
     const asphaltBump = makeAsphaltBumpTexture();
     const roadDetailU = { value: 1 };
     this.roadDetailU = roadDetailU;
+    // Grey tarmac in sun: darker grain texture + mid-grey base tint for every detailed circuit
+    const asphaltBase = theme === 'coast' ? 0xc6c9cd : 0xbcbfc2;
     const asphaltMat = new THREE.MeshStandardMaterial({
       map: asphaltMap,
       bumpMap: asphaltBump,
       bumpScale: 0.7,
-      color: 0xc9cdd2,
+      color: asphaltBase,
       roughness: 0.9,
       metalness: 0.0,
     });
@@ -722,14 +774,39 @@ export class Track {
       shader.uniforms.uRoadDetail = roadDetailU;
       shader.fragmentShader = 'uniform float uRoadDetail;\n' + NOISE_GLSL + shader.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n' + COAST_ROAD_GLSL);
     };
-    const kerbTex = makeKerbBlockTexture('#c8232a', '#eeeee8');
+    const kerbTex = makeKerbBlockTexture(hexCss(pal.kerbA), hexCss(pal.kerbB));
     const kerbMat = new THREE.MeshStandardMaterial({ map: kerbTex, roughness: 0.62, side: THREE.DoubleSide });
     const lineTex = makeWornLineTexture();
     const lineMat = new THREE.MeshStandardMaterial({ map: lineTex, color: pal.lineColor, roughness: 0.62, side: THREE.DoubleSide });
     const gravelTex = makeGravelTexture();
-    const gravelMat = new THREE.MeshStandardMaterial({ map: gravelTex, color: 0xd8d2c6, roughness: 1.0, side: THREE.DoubleSide });
-    const grassTex = makeGrassTexture();
-    const vergeMat = new THREE.MeshStandardMaterial({ map: grassTex, color: 0xc8d8b8, roughness: 1.0, side: THREE.DoubleSide });
+    const gravelTint = theme === 'coast' ? 0xc4beb2 : theme === 'desert' ? 0xc9a878 : theme === 'alpine' ? 0xc2c4c2 : 0x8f8172;
+    const gravelMat = new THREE.MeshStandardMaterial({ map: gravelTex, color: gravelTint, roughness: 1.0, side: THREE.DoubleSide });
+    // Verge ground by theme: grass (coast), snow (alpine), leaf litter (forest), sand (desert)
+    let vergeMap: THREE.Texture;
+    let vergeTint: number;
+    let vergeUV = 2.0;
+    let vergeTone: (s: CenterSample, d: number, corner: 0 | 1) => number;
+    if (theme === 'alpine') {
+      vergeMap = makeSnowTexture(47);
+      vergeTint = 0xd6dde5;
+      vergeTone = (s, d, c) => 0.84 + 0.12 * h01(Math.floor(d * 0.22) + c * 3.1, s.x * 0.05);
+    } else if (theme === 'forest') {
+      vergeMap = makeLeafLitterTexture(53);
+      vergeTint = 0x9c8e78;
+      vergeUV = 2.4;
+      vergeTone = (s, d, c) => 0.6 + 0.36 * h01(Math.floor(d * 0.35) + c * 5.3, s.z * 0.06) + 0.06 * Math.sin(d * 0.21 + c * 2.0);
+    } else if (theme === 'desert') {
+      vergeMap = makeSandTexture(63);
+      vergeTint = 0xcdb083;
+      vergeUV = 2.6;
+      vergeTone = (s, d, c) => 0.82 + 0.16 * h01(Math.floor(d * 0.18) + c * 4.7, s.x * 0.04);
+    } else {
+      vergeMap = makeGrassTexture(41);
+      vergeTint = 0x9aa886;
+      vergeTone = (s, d, c) =>
+        0.68 + 0.24 * h01(Math.floor(d * 0.3) + c * 4.1, s.x * 0.05 + s.z * 0.03) + 0.08 * Math.sin(d * 0.17 + c * 1.7);
+    }
+    const vergeMat = new THREE.MeshStandardMaterial({ map: vergeMap, color: vergeTint, vertexColors: true, roughness: 1.0, side: THREE.DoubleSide });
     const startTex = makeTexture(256, 32, (ctx, w, h) => {
       const cols = 16;
       const rows = 2;
@@ -741,11 +818,11 @@ export class Track {
       }
     });
     const startMat = new THREE.MeshStandardMaterial({ map: startTex, roughness: 0.7, side: THREE.DoubleSide });
-    this.disposables.push(asphaltMap, asphaltBump, kerbTex, lineTex, gravelTex, grassTex, startTex, asphaltMat, kerbMat, lineMat, gravelMat, vergeMat, startMat);
+    this.disposables.push(asphaltMap, asphaltBump, kerbTex, lineTex, gravelTex, vergeMap, startTex, asphaltMat, kerbMat, lineMat, gravelMat, vergeMat, startMat);
     this.wetMats.push(
-      { mat: asphaltMat, rough: 0.9, color: new THREE.Color(0xc9cdd2) },
+      { mat: asphaltMat, rough: 0.9, color: new THREE.Color(asphaltBase) },
       { mat: kerbMat, rough: 0.62, color: new THREE.Color(0xffffff) },
-      { mat: gravelMat, rough: 1.0, color: new THREE.Color(0xd8d2c6) },
+      { mat: gravelMat, rough: 1.0, color: new THREE.Color(gravelTint) },
     );
 
     // ---- Road ----
@@ -778,20 +855,20 @@ export class Track {
     this.group.add(kerb);
     this.disposables.push(kerbGeo);
 
-    // ---- Run-off: gravel strip + grass verge (collider surface unchanged) ----
+    // ---- Run-off: gravel strip + themed verge (collider surface unchanged) ----
     const runParts: RibbonArrays[] = [];
     const vergeParts: RibbonArrays[] = [];
-    const gravelW = 2.1;
+    const gravelW = theme === 'coast' ? 2.1 : theme === 'alpine' ? 0.9 : 1.4;
     for (const side of [-1, 1]) {
       const innerA = this.halfWidth + this.kerbWidth;
       const innerB = innerA + gravelW;
       const outer = this.barrierOffset;
       if (side > 0) {
         runParts.push(this.ribbonData(innerA, innerB, -0.01, 3.0));
-        vergeParts.push(this.ribbonData(innerB, outer, -0.012, 2.0));
+        vergeParts.push(this.ribbonData(innerB, outer, -0.012, vergeUV, undefined, vergeTone));
       } else {
         runParts.push(this.ribbonData(-innerB, -innerA, -0.01, 3.0));
-        vergeParts.push(this.ribbonData(-outer, -innerB, -0.012, 2.0));
+        vergeParts.push(this.ribbonData(-outer, -innerB, -0.012, vergeUV, undefined, vergeTone));
       }
     }
     const runGeo = this.mergedRibbon(runParts);
@@ -832,25 +909,101 @@ export class Track {
       this.disposables.push(geo);
     }
     // The barrier visuals on the coast are the modelled Armco in TracksideDetail (colliders unchanged).
+    // Alpine / forest / desert keep the coloured barrier walls from the base circuit, themed by palette.
+    if (theme !== 'coast') {
+      const barrierTex = makeTexture(128, 64, (ctx, w, h) => {
+        ctx.fillStyle = hexCss(pal.barrierA);
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = hexCss(pal.barrierB);
+        if (theme === 'alpine') {
+          // Red / white snow barrier: one red block per white run
+          ctx.fillRect(0, 0, w * 0.42, h);
+        } else {
+          ctx.fillRect(0, 0, w / 2, h);
+        }
+        if (theme === 'forest') {
+          // Weathered plank grain
+          const r = mulberry32(77);
+          for (let i = 0; i < 60; i++) {
+            ctx.fillStyle = `rgba(0,0,0,${0.05 + r() * 0.1})`;
+            ctx.fillRect(0, r() * h, w, 1 + r() * 2);
+          }
+        }
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.fillRect(0, h - 9, w, 9);
+      });
+      const barrierMat = new THREE.MeshStandardMaterial({ map: barrierTex, roughness: theme === 'forest' ? 0.9 : 0.55, side: THREE.DoubleSide });
+      this.disposables.push(barrierTex, barrierMat);
+      for (const side of [-1, 1]) {
+        const geo = this.buildBarrierGeometry(side);
+        const wall = new THREE.Mesh(geo, barrierMat);
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+        wall.name = 'barrier';
+        this.group.add(wall);
+        this.disposables.push(geo);
+      }
+    }
   }
 
-  /** Texture splatting for the coast terrain: real sampled grass / sand / dirt / gravel / rock. */
-  private applyCoastSplat(mat: THREE.MeshStandardMaterial, detailU: { value: number }): void {
+  /** Texture splatting for the detailed terrain (coast, alpine, forest, desert). */
+  private applyThemeSplat(mat: THREE.MeshStandardMaterial, detailU: { value: number }): void {
+    const theme = this.def.theme;
     const grassTex = makeGrassTexture(41);
-    const sandTex = makeSandTexture(63);
     const dirtTex = makeDirtTexture(52);
-    const gravelTex = makeGravelTexture(74);
     const rockTex = makeRockTexture(87);
-    this.disposables.push(grassTex, sandTex, dirtTex, gravelTex, rockTex);
-    mat.customProgramCacheKey = () => 'velocity-terrain-coast-splat';
+    this.disposables.push(grassTex, dirtTex, rockTex);
+    const uniforms: Record<string, THREE.IUniform> = {
+      uSplat: detailU,
+      uGrass: { value: grassTex },
+      uDirt: { value: dirtTex },
+      uRock: { value: rockTex },
+    };
+    let decl = 'uniform float uSplat; uniform sampler2D uGrass; uniform sampler2D uDirt; uniform sampler2D uRock;';
+    let glsl: string;
+    if (theme === 'alpine') {
+      const snowTex = makeSnowTexture(47);
+      const mossTex = makeMossTexture(61);
+      this.disposables.push(snowTex, mossTex);
+      uniforms.uSnow = { value: snowTex };
+      uniforms.uMoss = { value: mossTex };
+      // Snow line sits a little above the average track height; high ground turns white, lower slopes stay forest green
+      let sum = 0;
+      for (const s of this.samples) sum += s.y;
+      let maxY = -Infinity;
+      for (const s of this.samples) maxY = Math.max(maxY, s.y);
+      uniforms.uSnowLine = { value: Math.max(sum / this.samples.length + 12, maxY + 3) };
+      decl = 'uniform float uSplat; uniform float uSnowLine; uniform sampler2D uGrass; uniform sampler2D uDirt; uniform sampler2D uRock; uniform sampler2D uSnow; uniform sampler2D uMoss;';
+      glsl = ALPINE_SPLAT_GLSL;
+    } else if (theme === 'forest') {
+      const leafTex = makeLeafLitterTexture(53);
+      const mossTex = makeMossTexture(61);
+      this.disposables.push(leafTex, mossTex);
+      uniforms.uLeaf = { value: leafTex };
+      uniforms.uMoss = { value: mossTex };
+      decl = 'uniform float uSplat; uniform sampler2D uGrass; uniform sampler2D uDirt; uniform sampler2D uRock; uniform sampler2D uLeaf; uniform sampler2D uMoss;';
+      glsl = FOREST_SPLAT_GLSL;
+    } else if (theme === 'desert') {
+      const sandTex = makeSandTexture(63);
+      const dryTex = makeDryGrassTuftTexture();
+      this.disposables.push(sandTex, dryTex);
+      uniforms.uSand = { value: sandTex };
+      uniforms.uDry = { value: dryTex };
+      decl = 'uniform float uSplat; uniform sampler2D uGrass; uniform sampler2D uDirt; uniform sampler2D uRock; uniform sampler2D uSand; uniform sampler2D uDry;';
+      glsl = DESERT_SPLAT_GLSL;
+    } else {
+      const sandTex = makeSandTexture(63);
+      const gravelTex = makeGravelTexture(74);
+      this.disposables.push(sandTex, gravelTex);
+      uniforms.uSand = { value: sandTex };
+      uniforms.uGravel = { value: gravelTex };
+      uniforms.uWaterY = { value: this.waterY };
+      decl = 'uniform float uSplat; uniform float uWaterY; uniform sampler2D uGrass; uniform sampler2D uSand; uniform sampler2D uDirt; uniform sampler2D uGravel; uniform sampler2D uRock;';
+      glsl = COAST_SPLAT_GLSL;
+    }
+    mat.customProgramCacheKey = () => 'velocity-terrain-' + theme + '-splat';
     mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uSplat = detailU;
-      shader.uniforms.uWaterY = { value: this.waterY };
-      shader.uniforms.uGrass = { value: grassTex };
-      shader.uniforms.uSand = { value: sandTex };
-      shader.uniforms.uDirt = { value: dirtTex };
-      shader.uniforms.uGravel = { value: gravelTex };
-      shader.uniforms.uRock = { value: rockTex };
+      Object.assign(shader.uniforms, uniforms);
       shader.vertexShader =
         'attribute float aSediment; attribute float aSlope; varying vec3 vWPos; varying float vSed; varying float vSlope;\n' +
         shader.vertexShader.replace(
@@ -858,9 +1011,10 @@ export class Track {
           '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vSed = aSediment; vSlope = aSlope;',
         );
       shader.fragmentShader =
-        'uniform float uSplat; uniform float uWaterY; uniform sampler2D uGrass; uniform sampler2D uSand; uniform sampler2D uDirt; uniform sampler2D uGravel; uniform sampler2D uRock; varying vec3 vWPos; varying float vSed; varying float vSlope;\n' +
+        decl +
+        ' varying vec3 vWPos; varying float vSed; varying float vSlope;\n' +
         NOISE_GLSL +
-        shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + COAST_SPLAT_GLSL);
+        shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + glsl);
     };
   }
 
@@ -1180,8 +1334,9 @@ export class Track {
     this.terrainPosEroded = posEroded;
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1.0, metalness: 0.0 });
     const detailU = this.terrainDetailU;
-    if (this.def.theme === 'coast') this.applyCoastSplat(mat, detailU);
-    mat.customProgramCacheKey = this.def.theme === 'coast' ? () => 'velocity-terrain-coast-splat' : () => 'velocity-terrain-splat';
+    if (DETAILED_THEMES.has(this.def.theme)) this.applyThemeSplat(mat, detailU);
+    if (!DETAILED_THEMES.has(this.def.theme)) {
+    mat.customProgramCacheKey = () => 'velocity-terrain-splat';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uSplat = detailU;
       shader.vertexShader =
@@ -1220,8 +1375,7 @@ export class Track {
           }`,
         );
     };
-    // Coast: replace the generic splat hook with the sampled grass / dirt / sand / gravel / rock set
-    if (this.def.theme === 'coast') this.applyCoastSplat(mat, detailU);
+    }
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     mesh.name = 'terrain';
@@ -1447,22 +1601,6 @@ export class Track {
   // =============================================================================================
   // Scenery (trees, rocks, buildings, street furniture)
   // =============================================================================================
-
-  /** Low grass tufts at the edge of the run-off (one instanced draw call, swaying with the wind). */
-  private scatterGrass(rng: () => number, count: number, spread: number): void {
-    const pts = this.scatter(rng, count, { minClear: 0, maxSpread: spread, radius: 0.4, minLat: this.barrierOffset + 0.8 });
-    if (pts.length === 0) return;
-    const geo = new THREE.ConeGeometry(0.16, 0.7, 3);
-    geo.translate(0, 0.35, 0);
-    const mat = new THREE.MeshStandardMaterial({ color: 0x5c7a3a, roughness: 1, flatShading: true });
-    mat.name = 'sway';
-    this.disposables.push(geo, mat);
-    this.addInstanced(
-      geo,
-      mat,
-      pts.map((p) => ({ x: p.x, y: p.y - 0.02, z: p.z, yaw: rng() * 6, sx: 1 + rng() * 0.6, sy: 0.7 + rng() * 0.9, sz: 1 + rng() * 0.6 })),
-    );
-  }
 
   /** Patch foliage materials so vertices sway with wind and push away from a car at speed. */
   private setupSway(): void {
@@ -1732,150 +1870,347 @@ export class Track {
     this.addInstanced(tuftGeo, tuftMat, tufts, false);
   }
 
-  private sceneryAlpine(rng: () => number): void {
-    // Pines on both sides
-    const pts = this.scatter(rng, 260, { minClear: 0, maxSpread: 45, radius: 2.4 });
-    const trunkGeo = new THREE.CylinderGeometry(0.12, 0.22, 1.6, 5);
-    trunkGeo.translate(0, 0.8, 0);
-    const crownGeo = new THREE.ConeGeometry(1.7, 5.2, 6);
-    crownGeo.translate(0, 3.4, 0);
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 0.95 });
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0x24483a, roughness: 0.9 })
-    crownMat.name = 'sway';
-    this.disposables.push(trunkGeo, crownGeo, trunkMat, crownMat);
-    const items = pts.map((p) => ({ x: p.x, y: p.y - 0.1, z: p.z, yaw: rng() * 6, sx: 1, sy: 0.8 + rng() * 0.8, sz: 1 }));
-    this.addInstanced(trunkGeo, trunkMat, items, true);
-    this.addInstanced(crownGeo, crownMat, items, true);
-
-    // Boulders
-    const rocks = this.scatter(rng, 70, { minClear: 0, maxSpread: 60, radius: 2 });
-    const rockGeo = new THREE.DodecahedronGeometry(1.2, 0);
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x8a9098, roughness: 1, flatShading: true });
-    this.disposables.push(rockGeo, rockMat);
-    this.addInstanced(
-      rockGeo,
-      rockMat,
-      rocks.map((p) => ({ x: p.x, y: p.y + 0.3, z: p.z, yaw: rng() * 6, sx: 0.8 + rng() * 1.4, sy: 0.6 + rng() * 0.9, sz: 0.8 + rng() * 1.4 })),
-      true,
-    );
-
-    // Snow-capped peaks in the distance
+  /** Wide ground disc under the terrain so its square edge blends into the haze from the orbit view. */
+  private addGroundSkirt(color: number): void {
+    let minY = Infinity;
+    for (let i = 0; i < this.terrainHeights.length; i++) minY = Math.min(minY, this.terrainHeights[i]);
     const cx = (this.bounds.minX + this.bounds.maxX) / 2;
     const cz = (this.bounds.minZ + this.bounds.maxZ) / 2;
     const span = Math.max(this.bounds.maxX - this.bounds.minX, this.bounds.maxZ - this.bounds.minZ);
-    const peakGeo = new THREE.ConeGeometry(1, 1, 6);
-    peakGeo.translate(0, 0.5, 0);
-    const rockPeakMat = new THREE.MeshStandardMaterial({ color: 0x6c7a86, roughness: 1, flatShading: true });
-    const snowPeakMat = new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.9, flatShading: true });
-    this.disposables.push(peakGeo, rockPeakMat, snowPeakMat);
-    const base: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
-    const caps: typeof base = [];
-    const peakCount = 12;
-    for (let i = 0; i < peakCount; i++) {
-      const a = (i / peakCount) * Math.PI * 2 + 0.3;
-      const r = span * (0.9 + rng() * 0.5);
-      const h = 120 + rng() * 190;
-      const w = h * (0.55 + rng() * 0.25);
-      const x = cx + Math.cos(a) * r;
-      const z = cz + Math.sin(a) * r;
-      base.push({ x, y: -10, z, yaw: rng() * 6, sx: w, sy: h, sz: w });
-      caps.push({ x, y: -10 + h * 0.7, z, yaw: rng() * 6, sx: w * 0.3, sy: h * 0.3 + 0.5, sz: w * 0.3 });
+    const geo = new THREE.CircleGeometry(span * 9, 40);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshStandardMaterial({ color, roughness: 1, metalness: 0 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(cx, minY - 1.5, cz);
+    mesh.name = 'groundSkirt';
+    mesh.receiveShadow = false;
+    this.group.add(mesh);
+    this.disposables.push(geo, mat);
+  }
+
+  /** Tall grass tufts near the road edge for the non-coast detailed themes (one instanced draw call). */
+  private scatterTufts(rng: () => number, count: number, spread: number, tint: number, densityPow = 1.6): void {
+    const N = this.sampleCount;
+    const pts: Array<{ x: number; y: number; z: number }> = [];
+    let guard = 0;
+    while (pts.length < count && guard < count * 12) {
+      guard++;
+      const idx = Math.floor(rng() * N);
+      const s = this.samples[idx];
+      const side = rng() < 0.5 ? 1 : -1;
+      const off = this.barrierOffset + 0.9 + Math.pow(rng(), densityPow) * spread;
+      const lat = side * off;
+      const along = (rng() - 0.5) * 3;
+      const x = s.x + s.rx * lat + s.tx * along;
+      const z = s.z + s.rz * lat + s.tz * along;
+      // Keep tufts off the tarmac / run-off in case of tight hairpins
+      if (Math.abs(this.terrainHeightAt(x, z) - s.y) < 0.05 && off < this.barrierOffset + 1.0) continue;
+      pts.push({ x, y: this.terrainHeightAt(x, z), z });
     }
-    this.addInstanced(peakGeo, rockPeakMat, base, false);
-    this.addInstanced(peakGeo, snowPeakMat, caps, false);
-    this.scatterGrass(rng, 160, 24);
-  }
-
-  private sceneryForest(rng: () => number): void {
-    // Dense broadleaf trees close to the barriers
-    const pts = this.scatter(rng, 520, { minClear: 0, maxSpread: 48, radius: 2.2 });
-    const trunkGeo = new THREE.CylinderGeometry(0.16, 0.28, 3.2, 6);
-    trunkGeo.translate(0, 1.6, 0);
-    const crownGeo = new THREE.IcosahedronGeometry(2.6, 0);
-    crownGeo.translate(0, 5.2, 0);
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x40301f, roughness: 0.95 });
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0x3d6a2c, roughness: 0.95, flatShading: true })
-    crownMat.name = 'sway';
-    this.disposables.push(trunkGeo, crownGeo, trunkMat, crownMat);
-    const greens = [new THREE.Color(0x3d6a2c), new THREE.Color(0x4f7a30), new THREE.Color(0x2f5c2c), new THREE.Color(0x5b8238)];
-    const items = pts.map((p) => ({
-      x: p.x,
-      y: p.y - 0.1,
-      z: p.z,
-      yaw: rng() * 6,
-      sx: 0.8 + rng() * 0.6,
-      sy: 0.75 + rng() * 0.75,
-      sz: 0.8 + rng() * 0.6,
-      color: greens[Math.floor(rng() * greens.length)],
-    }));
-    this.addInstanced(trunkGeo, trunkMat, items, true);
-    this.addInstanced(crownGeo, crownMat, items, true);
-
-    // Undergrowth
-    const bushes = this.scatter(rng, 220, { minClear: 0, maxSpread: 40, radius: 1.4 });
-    const bushGeo = new THREE.IcosahedronGeometry(1.0, 0);
-    const bushMat = new THREE.MeshStandardMaterial({ color: 0x4d7a34, roughness: 1, flatShading: true })
-    bushMat.name = 'sway';
-    this.disposables.push(bushGeo, bushMat);
+    if (pts.length === 0) return;
+    const geo = makeGrassTuftGeometry();
+    const tex = makeGrassTuftTexture();
+    const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 1.0, color: tint });
+    mat.name = 'sway';
     this.addInstanced(
-      bushGeo,
-      bushMat,
-      bushes.map((p) => ({ x: p.x, y: p.y + 0.3, z: p.z, yaw: rng() * 6, sx: 0.8 + rng() * 1.2, sy: 0.5 + rng() * 0.6, sz: 0.8 + rng() * 1.2 })),
+      geo,
+      mat,
+      pts.map((p) => {
+        const sc = 0.8 + rng() * 1.1;
+        return { x: p.x, y: p.y - 0.03, z: p.z, yaw: rng() * Math.PI, sx: sc, sy: sc * (0.75 + rng() * 0.8), sz: sc };
+      }),
+      false,
     );
-    this.scatterGrass(rng, 180, 24);
+    this.disposables.push(geo, tex, mat);
   }
 
-  private sceneryDesert(rng: () => number): void {
-    // Mesas and buttes around the circuit
-    const pts = this.scatter(rng, 46, { minClear: 0, maxSpread: 110, radius: 7 });
-    const mesaGeo = new THREE.CylinderGeometry(0.78, 1, 1, 7);
-    mesaGeo.translate(0, 0.5, 0);
-    const mesaMat = new THREE.MeshStandardMaterial({ color: 0xb26a3c, roughness: 1, flatShading: true });
-    const capMat = new THREE.MeshStandardMaterial({ color: 0xd09055, roughness: 1, flatShading: true });
-    this.disposables.push(mesaGeo, mesaMat, capMat);
-    const cols = [new THREE.Color(0xb26a3c), new THREE.Color(0xc47a48), new THREE.Color(0x9a5a34)];
-    const mesaItems = pts.map((p) => {
-      const r = 6 + rng() * 12;
-      const h = 10 + rng() * 24;
-      return { x: p.x, y: p.y - 1, z: p.z, yaw: rng() * 6, sx: r, sy: h, sz: r * (0.8 + rng() * 0.4), color: cols[Math.floor(rng() * cols.length)] };
-    });
-    this.addInstanced(mesaGeo, mesaMat, mesaItems, true);
+  private sceneryAlpine(rng: () => number): void {
+    this.addGroundSkirt(0xcfd8e0);
+    const woodTex = makeWoodTexture(43);
+    const rockTex = makeRockTexture(87);
+    const barkMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0x6a5a48, roughness: 0.95 });
+    const crownMat = makeLeafBlobMaterial();
+    const spruce = makeAlpineSpruceGeometries();
+    const pine = makePineGeometries();
+    const cypress = makeCypressGeometries();
+    this.disposables.push(woodTex, rockTex, barkMat, crownMat, spruce.trunk, spruce.crown, pine.trunk, pine.crown, cypress.trunk, cypress.crown);
 
-    // Rocks
-    const rocks = this.scatter(rng, 170, { minClear: 0, maxSpread: 70, radius: 2 });
-    const rockGeo = new THREE.DodecahedronGeometry(1.3, 0);
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0xb87a4c, roughness: 1, flatShading: true });
+    const place = (pts: ScatterPoint[], sMin: number, sMax: number, hMin: number, hMax: number, draw = true) =>
+      pts.map((p) => {
+        const sx = sMin + rng() * (sMax - sMin);
+        return {
+          x: p.x,
+          y: p.y - 0.25,
+          z: p.z,
+          yaw: rng() * Math.PI * 2,
+          sx,
+          sy: hMin + rng() * (hMax - hMin),
+          sz: sx,
+          color: draw ? new THREE.Color().setRGB(0.86 + rng() * 0.22, 0.9 + rng() * 0.2, 0.86 + rng() * 0.2) : undefined,
+        };
+      });
+
+    // Spruce forest: dense on the lower slopes (below the snow line), thinning as the ground climbs
+    let sum = 0;
+    for (const s of this.samples) sum += s.y;
+    let maxY = -Infinity;
+    for (const s of this.samples) maxY = Math.max(maxY, s.y);
+    const snowLine = Math.max(sum / this.samples.length + 12, maxY + 3);
+    const sprucePts = this.scatter(rng, 600, { minClear: 0, maxSpread: 82, radius: 2.0 }).filter((p) => p.y < snowLine + 4);
+    const spruceItems = place(sprucePts, 0.75, 1.3, 0.78, 1.35);
+    this.addInstanced(spruce.trunk, barkMat, spruceItems, true);
+    this.addInstanced(spruce.crown, crownMat, spruceItems, true);
+
+    // A few mountain pines and dark cypress on the upper slopes and ridge tops
+    const upper = this.scatter(rng, 150, { minClear: 0, maxSpread: 110, radius: 2.2 }).filter((p) => p.y >= snowLine - 6);
+    const pineItems = place(upper, 0.7, 1.1, 0.72, 1.15);
+    this.addInstanced(cypress.trunk, barkMat, pineItems, true);
+    this.addInstanced(cypress.crown, crownMat, pineItems, true);
+    const ridge = this.scatter(rng, 90, { minClear: 0, maxSpread: 130, radius: 2.4 }).filter((p) => p.y >= snowLine + 2);
+    const ridgeItems = place(ridge, 0.7, 1.1, 0.7, 1.15);
+    this.addInstanced(pine.trunk, barkMat, ridgeItems, true);
+    this.addInstanced(pine.crown, crownMat, ridgeItems, true);
+
+    // Boulders and outcrops: grey alpine rock blocks, many half buried in the slope
+    const rockGeo = makeRockGeometry(5, 1);
+    const rockMat = new THREE.MeshStandardMaterial({ map: rockTex, color: 0x9a9c9e, roughness: 1.0, flatShading: true });
     this.disposables.push(rockGeo, rockMat);
+    const rocks = this.scatter(rng, 150, { minClear: 0, maxSpread: 95, radius: 2.0 });
     this.addInstanced(
       rockGeo,
       rockMat,
-      rocks.map((p) => ({ x: p.x, y: p.y + 0.35, z: p.z, yaw: rng() * 6, sx: 0.8 + rng() * 1.6, sy: 0.6 + rng() * 1.1, sz: 0.8 + rng() * 1.6 })),
+      rocks.map((p) => ({ x: p.x, y: p.y + 0.1, z: p.z, yaw: rng() * 6, sx: 0.8 + rng() * 2.6, sy: 0.6 + rng() * 1.5, sz: 0.8 + rng() * 2.6 })),
+      true,
     );
 
-    // Cacti
-    const cacti = this.scatter(rng, 70, { minClear: 0, maxSpread: 45, radius: 1.6 });
-    const cactusGeo = new THREE.CylinderGeometry(0.24, 0.3, 3.6, 6);
-    cactusGeo.translate(0, 1.8, 0);
+    // Distant snow-capped peaks ringing the valley (rock-textured, snow on the upper faces)
+    const cx = (this.bounds.minX + this.bounds.maxX) / 2;
+    const cz = (this.bounds.minZ + this.bounds.maxZ) / 2;
+    const span = Math.max(this.bounds.maxX - this.bounds.minX, this.bounds.maxZ - this.bounds.minZ);
+    const peakGeo = makeRockGeometry(11, 2);
+    {
+      const pos = peakGeo.getAttribute('position') as THREE.BufferAttribute;
+      const cols = new Float32Array(pos.count * 3);
+      const stone = new THREE.Color(0x4c5866);
+      const snow = new THREE.Color(0xf4f8fc);
+      const tmp = new THREE.Color();
+      for (let i = 0; i < pos.count; i++) {
+        const n = vnoise(pos.getX(i) * 3.1 + 2.0, pos.getZ(i) * 3.1 + 7.0);
+        tmp.copy(stone).lerp(snow, clamp01((pos.getY(i) - 0.32 + (n - 0.5) * 0.28) * 3.2));
+        cols[i * 3] = tmp.r;
+        cols[i * 3 + 1] = tmp.g;
+        cols[i * 3 + 2] = tmp.b;
+      }
+      peakGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    }
+    const peakMat = new THREE.MeshStandardMaterial({ map: rockTex, color: 0x8f99a6, vertexColors: true, roughness: 0.95, flatShading: true });
+    this.disposables.push(peakGeo, peakMat);
+    const peaks: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
+    const peakCount = 16;
+    for (let i = 0; i < peakCount; i++) {
+      const a = (i / peakCount) * Math.PI * 2 + 0.3 + rng() * 0.2;
+      const r = span * (1.15 + rng() * 0.65);
+      const h = 150 + rng() * 230;
+      const w = h * (0.75 + rng() * 0.35);
+      peaks.push({ x: cx + Math.cos(a) * r, y: -30 - rng() * 20, z: cz + Math.sin(a) * r, yaw: rng() * 6, sx: w, sy: h, sz: w * (0.8 + rng() * 0.3) });
+    }
+    this.addInstanced(peakGeo, peakMat, peaks, false);
+    this.scatterTufts(rng, 260, 22, 0x8a9878);
+  }
+
+  private sceneryForest(rng: () => number): void {
+    this.addGroundSkirt(0x3b3d2c);
+    const woodTex = makeWoodTexture(43);
+    const rockTex = makeRockTexture(87);
+    const barkMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0x6e5a44, roughness: 0.95 });
+    const crownMat = makeLeafBlobMaterial();
+    const tree = makeForestTreeGeometries();
+    const oak = makeOakGeometries();
+    const pine = makePineGeometries();
+    this.disposables.push(woodTex, rockTex, barkMat, crownMat, tree.trunk, tree.crown, oak.trunk, oak.crown, pine.trunk, pine.crown);
+
+    const greens = [
+      new THREE.Color().setRGB(0.68, 0.84, 0.64),
+      new THREE.Color().setRGB(0.78, 0.9, 0.72),
+      new THREE.Color().setRGB(0.88, 0.9, 0.68),
+      new THREE.Color().setRGB(0.62, 0.8, 0.66),
+    ];
+    const items = (pts: ScatterPoint[], sMin: number, sMax: number, hMin: number, hMax: number) =>
+      pts.map((p) => {
+        const sx = sMin + rng() * (sMax - sMin);
+        return {
+          x: p.x,
+          y: p.y - 0.3,
+          z: p.z,
+          yaw: rng() * Math.PI * 2,
+          sx,
+          sy: hMin + rng() * (hMax - hMin),
+          sz: sx,
+          color: greens[Math.floor(rng() * greens.length)],
+        };
+      });
+
+    // Dense tall broadleaf canopy right up to the barriers
+    const treePts = this.scatter(rng, 880, { minClear: 0, maxSpread: 68, radius: 2.4 });
+    const treeItems = items(treePts, 0.9, 1.5, 0.9, 1.42);
+    this.addInstanced(tree.trunk, barkMat, treeItems, true);
+    this.addInstanced(tree.crown, crownMat, treeItems, true);
+
+    // Mid-story oaks and a few tall forest pines for a broken canopy with gaps of light
+    const oakPts = this.scatter(rng, 200, { minClear: 0, maxSpread: 50, radius: 2.2 });
+    const oakItems = items(oakPts, 0.8, 1.25, 0.8, 1.25);
+    this.addInstanced(oak.trunk, barkMat, oakItems, true);
+    this.addInstanced(oak.crown, crownMat, oakItems, true);
+    const pinePts = this.scatter(rng, 140, { minClear: 0, maxSpread: 86, radius: 2.2 });
+    const pineItems = items(pinePts, 0.85, 1.3, 0.9, 1.35);
+    this.addInstanced(pine.trunk, barkMat, pineItems, true);
+    this.addInstanced(pine.crown, crownMat, pineItems, true);
+
+    // Undergrowth: bushes and saplings crowding the forest floor
+    const bushGeo = makeBushGeometry();
+    const bushMat = makeLeafBlobMaterial();
+    this.disposables.push(bushGeo, bushMat);
+    const bushPts = this.scatter(rng, 600, { minClear: 0, maxSpread: 44, radius: 1.1 });
+    this.addInstanced(
+      bushGeo,
+      bushMat,
+      bushPts.map((p) => ({
+        x: p.x,
+        y: p.y - 0.12,
+        z: p.z,
+        yaw: rng() * 6,
+        sx: 0.7 + rng() * 1.1,
+        sy: 0.6 + rng() * 0.9,
+        sz: 0.7 + rng() * 1.1,
+        color: greens[Math.floor(rng() * greens.length)],
+      })),
+    );
+
+    // Mossy boulders
+    const mossGeo = makeMossyRockGeometry(7);
+    const mossMat = new THREE.MeshStandardMaterial({ map: rockTex, vertexColors: true, roughness: 1.0, flatShading: true, color: 0xdfe8d8 });
+    this.disposables.push(mossGeo, mossMat);
+    const rocks = this.scatter(rng, 110, { minClear: 0, maxSpread: 48, radius: 1.4 });
+    this.addInstanced(
+      mossGeo,
+      mossMat,
+      rocks.map((p) => ({ x: p.x, y: p.y + 0.1, z: p.z, yaw: rng() * 6, sx: 0.7 + rng() * 1.8, sy: 0.5 + rng() * 1.0, sz: 0.7 + rng() * 1.8 })),
+      true,
+    );
+
+    this.scatterTufts(rng, 760, 22, 0x6f8a5a, 1.5);
+  }
+
+  private sceneryDesert(rng: () => number): void {
+    this.addGroundSkirt(0xcaa877);
+    const rockTex = makeRockTexture(87);
+    const woodTex = makeWoodTexture(43);
+
+    // ---- Mesas and buttes: flat-topped rock towers with banded strata, set back from the road
+    const mesaGeo = makeMesaGeometry(3);
+    mesaGeo.translate(0, 0.5, 0);
+    const mesaMat = new THREE.MeshStandardMaterial({ map: rockTex, color: 0xc27a48, roughness: 1.0, flatShading: true });
+    this.disposables.push(mesaGeo, mesaMat);
+    const mesaPts = this.scatter(rng, 44, { minClear: 0, maxSpread: 190, radius: 12 });
+    const mesaCols = [new THREE.Color(0.95, 0.82, 0.72), new THREE.Color(1.0, 0.88, 0.76), new THREE.Color(0.82, 0.68, 0.6), new THREE.Color(1.0, 0.78, 0.62)];
+    this.addInstanced(
+      mesaGeo,
+      mesaMat,
+      mesaPts.map((p) => {
+        const r = 12 + rng() * 26;
+        const h = 12 + rng() * 40;
+        return {
+          x: p.x,
+          y: p.y - 2,
+          z: p.z,
+          yaw: rng() * 6,
+          sx: r,
+          sy: h,
+          sz: r * (0.7 + rng() * 0.5),
+          color: mesaCols[Math.floor(rng() * mesaCols.length)],
+        };
+      }),
+      true,
+    );
+
+    // ---- Rock formations and boulders: red sandstone blocks, some tall hoodoos
+    const rockGeo = makeRockGeometry(9, 1);
+    const rockMat = new THREE.MeshStandardMaterial({ map: rockTex, color: 0xbf7a4e, roughness: 1.0, flatShading: true });
+    this.disposables.push(rockGeo, rockMat);
+    const near = this.scatter(rng, 130, { minClear: 0, maxSpread: 70, radius: 2.0 });
+    const far = this.scatter(rng, 70, { minClear: 0, maxSpread: 160, radius: 6.0 });
+    this.addInstanced(
+      rockGeo,
+      rockMat,
+      [...near, ...far].map((p, i) => {
+        const big = i >= near.length;
+        return {
+          x: p.x,
+          y: p.y + (big ? -1.5 : 0.1),
+          z: p.z,
+          yaw: rng() * 6,
+          sx: big ? 4 + rng() * 9 : 0.8 + rng() * 2.6,
+          sy: big ? 5 + rng() * 14 : 0.6 + rng() * 1.8,
+          sz: big ? 4 + rng() * 9 : 0.8 + rng() * 2.6,
+          color: rng() < 0.5 ? new THREE.Color().setRGB(0.96, 0.84, 0.74) : new THREE.Color().setRGB(1.04, 0.86, 0.7),
+        };
+      }),
+      true,
+    );
+
+    // ---- Dry scrub: low sage bushes in olive and straw tones
+    const shrubGeo = makeDesertShrubGeometry();
+    const shrubMat = makeLeafBlobMaterial();
+    this.disposables.push(shrubGeo, shrubMat);
+    const shrubPts = this.scatter(rng, 520, { minClear: 0, maxSpread: 56, radius: 0.8 });
+    const shrubCols = [new THREE.Color().setRGB(0.95, 0.95, 0.82), new THREE.Color().setRGB(1.05, 1.0, 0.82), new THREE.Color().setRGB(0.86, 0.88, 0.74)];
+    this.addInstanced(
+      shrubGeo,
+      shrubMat,
+      shrubPts.map((p) => {
+        const sc = 0.6 + rng() * 1.1;
+        return {
+          x: p.x,
+          y: p.y - 0.05,
+          z: p.z,
+          yaw: rng() * 6,
+          sx: sc,
+          sy: sc * (0.7 + rng() * 0.5),
+          sz: sc,
+          color: shrubCols[Math.floor(rng() * shrubCols.length)],
+        };
+      }),
+    );
+
+    // ---- Cacti: tall saguaro-style columns with a couple of arms on some
+    const cacti = this.scatter(rng, 60, { minClear: 0, maxSpread: 60, radius: 1.6 });
+    const cactusGeo = new THREE.CylinderGeometry(0.24, 0.3, 3.8, 7);
+    cactusGeo.translate(0, 1.9, 0);
     const cactusMat = new THREE.MeshStandardMaterial({ color: 0x5c7a44, roughness: 0.9 });
     this.disposables.push(cactusGeo, cactusMat);
     this.addInstanced(
       cactusGeo,
       cactusMat,
-      cacti.map((p) => ({ x: p.x, y: p.y - 0.1, z: p.z, yaw: rng() * 6, sx: 1, sy: 0.7 + rng() * 0.7, sz: 1 })),
+      cacti.map((p) => ({ x: p.x, y: p.y - 0.1, z: p.z, yaw: rng() * 6, sx: 0.9 + rng() * 0.3, sy: 0.7 + rng() * 0.8, sz: 0.9 + rng() * 0.3 })),
       true,
     );
 
-    // Dry grass tufts
-    const tufts = this.scatter(rng, 160, { minClear: 0, maxSpread: 50, radius: 1.0 });
-    const tuftGeo = new THREE.ConeGeometry(0.7, 1.0, 5);
-    tuftGeo.translate(0, 0.5, 0);
-    const tuftMat = new THREE.MeshStandardMaterial({ color: 0xbda268, roughness: 1 });
-    this.disposables.push(tuftGeo, tuftMat);
+    // ---- Dry grass tufts and roadside scrub near the road edges
+    const tuftGeo = makeGrassTuftGeometry();
+    const tuftTex = makeDryGrassTuftTexture();
+    const tuftMat = new THREE.MeshStandardMaterial({ map: tuftTex, alphaTest: 0.34, side: THREE.DoubleSide, roughness: 1.0, color: 0xd8c090 });
+    tuftMat.name = 'sway';
+    this.disposables.push(tuftGeo, tuftTex, tuftMat);
+    const tuftPts = this.scatter(rng, 760, { minClear: 0, maxSpread: 46, radius: 0.5 });
     this.addInstanced(
       tuftGeo,
       tuftMat,
-      tufts.map((p) => ({ x: p.x, y: p.y, z: p.z, yaw: rng() * 6, sx: 0.8 + rng() * 0.9, sy: 0.7 + rng() * 0.8, sz: 0.8 + rng() * 0.9 })),
+      tuftPts.map((p) => {
+        const sc = 0.8 + rng() * 0.9;
+        return { x: p.x, y: p.y - 0.03, z: p.z, yaw: rng() * Math.PI, sx: sc, sy: sc * (0.7 + rng() * 0.7), sz: sc };
+      }),
     );
+    void woodTex;
   }
 
   private sceneryUrban(rng: () => number): void {
@@ -2048,7 +2383,8 @@ export class Track {
 
   private buildGantry(): void {
     // The coast uses the modelled lattice start gantry built in TracksideDetail.
-    if (this.def.theme === 'coast') return;
+    // The detailed circuits (coast, alpine, forest, desert) get the lattice gantry from TracksideDetail.
+    if (DETAILED_THEMES.has(this.def.theme)) return;
     const s = this.samples[0];
     const g = new THREE.Group();
     g.position.set(s.x, s.y, s.z);
@@ -2403,37 +2739,118 @@ const COAST_SPLAT_GLSL = /* glsl */ `
 if (uSplat > 0.001) {
   vec2 wp = vWPos.xz;
   float hAbove = vWPos.y - uWaterY;
-  float macro = vFbm(wp * 0.016 + 4.2);
-  float mid = vFbm(wp * 0.085 + 1.3);
+  float macro = vFbm(wp * 0.014 + 4.2);
+  float mid = vFbm(wp * 0.06 + 1.3);
   float micro = vFbm(wp * 3.1 + 7.7);
-  float rockW = smoothstep(0.86, 1.0, vSlope + (mid - 0.5) * 0.12);
+  float rockW = smoothstep(0.76, 1.02, vSlope + (mid - 0.5) * 0.22);
   // Cliff rock: strata run along height, warped by noise so the bands are not ruler straight
-  vec2 ruv = vec2((wp.x + wp.y) * 0.045 + vFbm(wp * 0.03) * 0.1, vWPos.y * 0.085 + vFbm(wp * 0.045) * 0.22);
+  vec2 ruv = vec2((wp.x + wp.y) * 0.04 + vFbm(wp * 0.03) * 0.16, vWPos.y * 0.075 + vFbm(wp * 0.04) * 0.26);
   vec3 rock = texture2D(uRock, ruv).rgb * vec3(0.52, 0.47, 0.41);
   rock *= 0.62 + 0.7 * texture2D(uRock, ruv * 1.7 + 0.37).g;
-  rock *= 0.66 + 0.55 * vFbm(wp * 0.9 + 3.3);
-  // Sand at the shore: low ground just above the sea and on gentle slopes
-  float sandW = (1.0 - smoothstep(1.2, 3.8 + macro * 2.2, hAbove + (mid - 0.5) * 1.4)) * (1.0 - rockW);
-  vec3 sand = texture2D(uSand, wp * 0.15).rgb * (0.62 + 0.5 * texture2D(uSand, wp * 0.52 + 0.3).g);
+  rock *= 0.68 + 0.5 * vFbm(wp * 0.5 + 3.3);
+  // Sand at the shore: low ground just above the sea; a soft, wide, noisy edge
+  float sandW = (1.0 - smoothstep(0.6, 5.5 + macro * 3.0, hAbove + (mid - 0.5) * 2.4)) * (1.0 - rockW * 0.85);
+  vec3 sand = texture2D(uSand, wp * 0.15).rgb * (0.64 + 0.46 * texture2D(uSand, wp * 0.52 + 0.3).g);
   // Grass on the hills
-  vec3 grass = texture2D(uGrass, wp * 0.11).rgb * (0.55 + 0.6 * texture2D(uGrass, wp * 0.37 + 0.31).g);
-  // Dirt patches
-  float dirtW = smoothstep(0.5, 0.72, vFbm(wp * 0.035 + 8.1) + (mid - 0.5) * 0.3) * (1.0 - sandW);
-  vec3 dirt = texture2D(uDirt, wp * 0.13).rgb * (0.64 + 0.5 * texture2D(uDirt, wp * 0.5 + 0.2).g);
-  // Gravel patches
-  float gravelW = smoothstep(0.64, 0.80, vFbm(wp * 0.06 + 2.7)) * (1.0 - sandW) * (1.0 - rockW * 0.7);
-  vec3 gravel = texture2D(uGravel, wp * 0.19).rgb * (0.64 + 0.5 * texture2D(uGravel, wp * 0.71 + 0.5).g);
-  grass *= 0.82 + 0.36 * vFbm(wp * 0.55 + 6.1);
-  vec3 base = mix(grass, dirt, dirtW * 0.85);
-  base = mix(base, gravel, gravelW * 0.8);
+  vec3 grass = texture2D(uGrass, wp * 0.11).rgb * (0.6 + 0.52 * texture2D(uGrass, wp * 0.37 + 0.31).g);
+  // Dirt patches: broad, soft-edged and low contrast
+  float dirtW = smoothstep(0.4, 0.82, vFbm(wp * 0.028 + 8.1) + (mid - 0.5) * 0.45) * (1.0 - sandW);
+  vec3 dirt = texture2D(uDirt, wp * 0.13).rgb * (0.7 + 0.42 * texture2D(uDirt, wp * 0.5 + 0.2).g);
+  // Gravel patches: small soft flecks, not slabs
+  float gravelW = smoothstep(0.52, 0.86, vFbm(wp * 0.05 + 2.7) + (mid - 0.5) * 0.35) * (1.0 - sandW) * (1.0 - rockW * 0.7);
+  vec3 gravel = texture2D(uGravel, wp * 0.19).rgb * (0.72 + 0.4 * texture2D(uGravel, wp * 0.71 + 0.5).g);
+  grass *= 0.84 + 0.32 * vFbm(wp * 0.45 + 6.1);
+  vec3 base = mix(grass, dirt, dirtW * 0.6);
+  base = mix(base, gravel, gravelW * 0.45);
   base = mix(base, sand * 0.88, clamp(sandW, 0.0, 1.0));
   base = mix(base, rock, rockW);
-  base *= 0.88 + 0.24 * micro;
+  base *= 0.9 + 0.2 * micro;
   // Wet dark band just above the waterline
   float wet = 1.0 - smoothstep(0.1, 1.1, hAbove);
   base *= 1.0 - 0.38 * wet;
   // Keep a little of the track palette colour
   base = mix(base, base * (diffuseColor.rgb * 2.2), 0.14);
+  diffuseColor.rgb = mix(diffuseColor.rgb, base, uSplat);
+}
+`;
+
+/** Alpine: pine-forest floor on the lower slopes, bare rock faces, snow on the high ground. */
+const ALPINE_SPLAT_GLSL = /* glsl */ `
+if (uSplat > 0.001) {
+  vec2 wp = vWPos.xz;
+  float macro = vFbm(wp * 0.015 + 2.2);
+  float mid = vFbm(wp * 0.07 + 5.3);
+  float micro = vFbm(wp * 3.0 + 1.7);
+  float slopeW = vSlope + (mid - 0.5) * 0.28;
+  // Rock faces on the steep valley sides (bands read as strata, snow only gathers on the tops)
+  float rockW = smoothstep(0.5, 0.94, slopeW);
+  float snowW = smoothstep(uSnowLine - 6.0, uSnowLine + 8.0, vWPos.y + (macro - 0.5) * 12.0 + (mid - 0.5) * 3.0);
+  snowW *= 1.0 - rockW * 0.82;
+  // Small snow dusting patches on the forest floor near the road
+  float lowSnow = smoothstep(0.7, 0.92, vFbm(wp * 0.04 + 9.4) + (mid - 0.5) * 0.25) * 0.5 * (1.0 - rockW);
+  snowW = clamp(max(snowW, lowSnow), 0.0, 1.0);
+  vec2 ruv = vec2((wp.x + wp.y) * 0.035 + macro * 0.26, vWPos.y * 0.07 + mid * 0.34);
+  vec3 rock = texture2D(uRock, ruv).rgb * vec3(0.58, 0.58, 0.58);
+  rock *= 0.64 + 0.62 * texture2D(uRock, ruv * 1.6 + 0.37).g;
+  rock *= 0.72 + 0.46 * vFbm(wp * 0.5 + 3.3);
+  vec3 grass = texture2D(uGrass, wp * 0.12).rgb * (0.55 + 0.55 * texture2D(uGrass, wp * 0.4 + 0.3).g);
+  grass = mix(grass, texture2D(uMoss, wp * 0.1).rgb, 0.4) * vec3(0.72, 0.82, 0.68);
+  vec3 dirt = texture2D(uDirt, wp * 0.15).rgb * (0.62 + 0.4 * texture2D(uDirt, wp * 0.55 + 0.2).g);
+  float dirtW = smoothstep(0.4, 0.82, vFbm(wp * 0.03 + 8.1) + (mid - 0.5) * 0.4) * (1.0 - rockW) * (1.0 - snowW);
+  vec3 snow = texture2D(uSnow, wp * 0.13).rgb * (0.86 + 0.22 * texture2D(uSnow, wp * 0.5 + 0.2).g);
+  snow *= 0.88 + 0.22 * mid;
+  vec3 base = mix(grass, dirt, dirtW * 0.55);
+  base = mix(base, rock, rockW);
+  base = mix(base, snow, snowW);
+  base *= 0.86 + 0.22 * micro;
+  diffuseColor.rgb = mix(diffuseColor.rgb, base, uSplat);
+}
+`;
+
+/** Forest: soft leaf-litter and soil floor with grass and moss patches, rock only where steep. */
+const FOREST_SPLAT_GLSL = /* glsl */ `
+if (uSplat > 0.001) {
+  vec2 wp = vWPos.xz;
+  float macro = vFbm(wp * 0.03 + 1.2);
+  float mid = vFbm(wp * 0.1 + 4.3);
+  float micro = vFbm(wp * 3.2 + 2.7);
+  float rockW = smoothstep(0.7, 1.05, vSlope + (mid - 0.5) * 0.25);
+  vec3 leaf = texture2D(uLeaf, wp * 0.14).rgb * (0.44 + 0.36 * texture2D(uLeaf, wp * 0.5 + 0.3).g);
+  vec3 grass = texture2D(uGrass, wp * 0.12).rgb * (0.36 + 0.42 * texture2D(uGrass, wp * 0.42 + 0.31).g);
+  grass *= 0.74 + 0.3 * mid;
+  vec3 moss = texture2D(uMoss, wp * 0.16 + 0.4).rgb * (0.46 + 0.36 * texture2D(uMoss, wp * 0.6 + 0.1).g);
+  vec3 rock = texture2D(uRock, wp * 0.12).rgb * vec3(0.34, 0.37, 0.31) * (0.66 + 0.46 * micro);
+  float mossW = smoothstep(0.38, 0.8, vFbm(wp * 0.06 + 6.7) + (mid - 0.5) * 0.4);
+  float grassW = smoothstep(0.42, 0.82, vFbm(wp * 0.035 + 9.1) + (macro - 0.5) * 0.4);
+  vec3 base = mix(leaf, grass, grassW * 0.62);
+  base = mix(base, moss, mossW * 0.55);
+  base = mix(base, rock, rockW * 0.85);
+  base *= 0.86 + 0.26 * micro;
+  diffuseColor.rgb = mix(diffuseColor.rgb, base, uSplat);
+}
+`;
+
+/** Desert: rippled sand, dry scrub soil and red banded rock on steep slopes. */
+const DESERT_SPLAT_GLSL = /* glsl */ `
+if (uSplat > 0.001) {
+  vec2 wp = vWPos.xz;
+  float macro = vFbm(wp * 0.013 + 3.2);
+  float mid = vFbm(wp * 0.06 + 6.3);
+  float micro = vFbm(wp * 3.1 + 0.7);
+  float rockW = smoothstep(0.5, 0.92, vSlope + (mid - 0.5) * 0.25);
+  // Wind ripples: warped uv stretched across the wind direction, broken into dune drifts
+  vec2 ruv = vec2(wp.x * 0.14 + wp.y * 0.2, wp.y * 0.5 - wp.x * 0.12) + vec2(mid, macro) * 0.6;
+  float ripple = sin((ruv.y * 2.2 + sin(ruv.x * 1.7) * 0.9) * 6.2831) * 0.5 + 0.5;
+  vec3 sand = texture2D(uSand, wp * 0.22 + ruv * 0.04).rgb * vec3(0.94, 0.87, 0.77);
+  sand *= 0.84 + 0.26 * ripple * (0.5 + 0.5 * mid);
+  sand *= 0.92 + 0.16 * micro;
+  vec3 dry = texture2D(uDirt, wp * 0.15).rgb * vec3(1.25, 1.1, 0.86) * (0.7 + 0.45 * texture2D(uDirt, wp * 0.6 + 0.2).g);
+  float dryW = smoothstep(0.46, 0.84, vFbm(wp * 0.032 + 8.1) + (mid - 0.5) * 0.4) * (1.0 - rockW);
+  vec2 kuv = vec2((wp.x + wp.y) * 0.05 + macro * 0.2, vWPos.y * 0.09 + mid * 0.32);
+  vec3 rock = texture2D(uRock, kuv).rgb * vec3(0.82, 0.5, 0.3) * (0.7 + 0.55 * texture2D(uRock, kuv * 1.6 + 0.3).g);
+  rock *= 0.74 + 0.45 * vFbm(wp * 0.6 + 4.3);
+  vec3 base = mix(sand, dry, dryW * 0.5);
+  base = mix(base, rock, rockW);
   diffuseColor.rgb = mix(diffuseColor.rgb, base, uSplat);
 }
 `;

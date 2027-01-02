@@ -183,12 +183,14 @@ export class Sea {
   makeOuterOcean(size = 9000): THREE.Mesh {
     const geo = new THREE.PlaneGeometry(size, size, 1, 1);
     geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshStandardMaterial({ color: 0x0b3355, roughness: 0.12, metalness: 0.35 });
+    // Same deep-water tone as the detailed sea shader (no glossy sky reflection, so the far
+    // plane can never flash pale where it meets the wave patch), and fogged into the haze.
+    const mat = new THREE.MeshBasicMaterial({ color: 0x133449, fog: true });
     const outer = new THREE.Mesh(geo, mat);
     outer.position.copy(this.mesh.position);
-    // Kept well below the wave troughs so the moving surface never dips under it (that made
-    // white per-triangle sparkle patches where the two planes crossed)
-    outer.position.y -= 3.0;
+    // Just below the wave troughs so the moving surface never dips under it, but close enough
+    // that the seam has no visible step from the orbit view.
+    outer.position.y -= 1.05;
     outer.name = 'seaOuter';
     outer.userData.sharedMat = true;
     return outer;

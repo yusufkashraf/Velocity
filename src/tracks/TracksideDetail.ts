@@ -5,7 +5,14 @@ import {
   makeChainLinkTexture,
   makeConcretePanelTexture,
   makeGravelTexture,
+  makeRockTexture,
+  makeSandTexture,
+  makeSnowTexture,
+  makeWoodTexture,
 } from '../fx/procTextures';
+import { makeLogPileGeometries } from './vegetation';
+
+const DETAILED = new Set(['coast', 'alpine', 'forest', 'desert']);
 
 /**
  * Trackside detail that reads as a real circuit:
@@ -257,6 +264,11 @@ export class TracksideDetail {
     this.buildGrandstands();
     this.buildSponsors();
     if (this.t.coastal) this.buildCoastal();
+    else if (this.t.theme === 'alpine') this.buildAlpine();
+    else if (this.t.theme === 'forest') this.buildForest();
+    else if (this.t.theme === 'desert') this.buildDesert();
+    // Lattice start-line gantry on every detailed circuit (urban keeps its own)
+    if (DETAILED.has(this.t.theme) && !this.t.coastal) this.buildCoastGantry();
     this.counts.draws = this.group.children.length;
   }
 
@@ -570,11 +582,12 @@ export class TracksideDetail {
       const i = Math.round(((k + 0.5) / count) * N);
       const side = this.t.coastal ? 1 : k % 2 === 0 ? 1 : -1;
       const s = this.sampleAt(i);
-      // Coastal: hut stands on the sea-side terrace behind the grandstand line
-      const lat = side * (this.t.barrierOffset + (this.t.coastal ? 2.2 : 1.0));
+      // Huts stand just behind the barrier line; alpine keeps clear of the snow banks
+      const off = this.t.coastal ? 2.2 : this.t.theme === 'alpine' ? 3.9 : this.t.theme === 'urban' ? 1.0 : 2.6;
+      const lat = side * (this.t.barrierOffset + off);
       const x = s.x + s.rx * lat;
       const z = s.z + s.rz * lat;
-      const y = this.t.coastal ? s.y - 0.36 : s.y + lat * s.bank;
+      const y = this.t.coastal || this.t.theme !== 'urban' ? s.y - 0.36 : s.y + lat * s.bank;
       const yaw = Math.atan2(s.tx, s.tz);
       // Cabin on a concrete plinth, observation window facing the track
       bodyParts.push(placed(box, x, y + 0.18, z, yaw, 0, 1.9, 0.36, 1.6));
@@ -635,7 +648,7 @@ export class TracksideDetail {
       const lat = st.side * (this.t.barrierOffset + (coast ? 1.15 : 1.4));
       const cx = s.x + s.rx * lat;
       const cz = s.z + s.rz * lat;
-      const y = coast ? s.y - 0.47 : s.y + lat * s.bank - 0.6;
+      const y = coast ? s.y - 0.47 : this.t.theme === 'urban' ? s.y + lat * s.bank - 0.6 : s.y - 0.44;
       const ex = s.rx * st.side;
       const ez = s.rz * st.side;
       const ax = -ez;
@@ -817,6 +830,294 @@ export class TracksideDetail {
   // ------------------------------------------------------------------------------------------
   // Coastal extras: armco, concrete retaining wall, catch fencing, gantry
   // ------------------------------------------------------------------------------------------
+
+  // ------------------------------------------------------------------------------------------
+  // Theme trackside extras: alpine snow kit, forest timber kit, desert sand drifts
+  // ------------------------------------------------------------------------------------------
+
+  /** True where a grandstand (or its apron) sits outside the barrier on this side of the start straight. */
+  private nearGrandstand(gm: number, side: number): boolean {
+    return side === 1 ? gm > -35 && gm < 2 : gm > 8 && gm < 45;
+  }
+
+  /** Metres along the lap from the grid line (wraps at the start). */
+  private gridMeters(i: number): number {
+    const N = this.t.sampleCount;
+    let d = (((i - this.t.gridSample) % N) + N) % N;
+    if (d > N / 2) d -= N;
+    return d * this.t.spacing;
+  }
+
+  /** A soft mound ribbon outside the barrier on both sides (snow bank / sand drift). */
+  private buildMoundBank(
+    name: string,
+    mat: THREE.Material,
+    width: number,
+    hMin: number,
+    hMax: number,
+    skip: (gm: number, side: number) => boolean,
+  ): void {
+    const N = this.t.sampleCount;
+    const b = this.t.barrierOffset;
+    const cols = 4;
+    // Cross profile: base, inner shoulder, crest, outer shoulder
+    const prof: Array<[number, number]> = [
+      [0.0, 0],
+      [0.3, 0.72],
+      [0.62, 1.0],
+      [1.0, 0.08],
+    ];
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const col: number[] = [];
+    const idx: number[] = [];
+    for (const side of [-1, 1]) {
+      const base = pos.length / 3;
+      let prevOk = false;
+      for (let i = 0; i <= N; i++) {
+        const s = this.sampleAt(i % N);
+        const d = i === N ? this.t.length : s.dist;
+        const gm = this.gridMeters(i % N);
+        const ok = !skip(gm, side);
+        const hN = 0.5 + 0.5 * Math.sin(d * 0.11 + side * 2.3) * Math.sin(d * 0.037 + 0.8);
+        const h = hMin + (hMax - hMin) * Math.max(0, hN);
+        for (let k = 0; k < cols; k++) {
+          const lat = side * (b + 0.04 + prof[k][0] * width);
+          const bump = (k === 1 || k === 2 ? 1 : 0.25) * (0.88 + 0.24 * Math.sin(d * 0.23 + k * 1.9 + side));
+          const y = s.y - 0.34 + prof[k][1] * h * (ok ? 1 : 0.12) * bump;
+          pos.push(s.x + s.rx * lat, y, s.z + s.rz * lat);
+          uv.push(d / 3.2, prof[k][0] * (width / 3.2));
+          const shade = 0.78 + 0.26 * prof[k][1];
+          col.push(shade, shade, shade);
+        }
+        if (i < N && ok && prevOk) {
+          for (let k = 0; k < cols - 1; k++) {
+            const a = base + i * cols + k;
+            const c = a + cols;
+            idx.push(a, c, a + 1, a + 1, c, c + 1);
+          }
+        }
+        prevOk = ok;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = name;
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    this.group.add(mesh);
+    this.disposables.push(geo, mat);
+  }
+
+  /** Alpine: real snow banks along both barriers, red/white snow poles and boards, a rock face beside the road. */
+  private buildAlpine(): void {
+    const N = this.t.sampleCount;
+    const b = this.t.barrierOffset;
+    const nearStand = (gm: number, side: number): boolean => this.nearGrandstand(gm, side);
+
+    // ---- Snow banks (ploughed off the road, 3.4 m wide, 0.65-1.5 m high) ----
+    const snowTex = this.tex('snowBank', () => makeSnowTexture(47));
+    const bankMat = new THREE.MeshStandardMaterial({ map: snowTex, color: 0xe9eff5, vertexColors: true, roughness: 0.92, metalness: 0 });
+    this.buildMoundBank('snowBanks', bankMat, 3.4, 0.65, 1.5, (gm, side) => nearStand(gm, side));
+
+    // ---- Snow poles: slim red/white banded poles every ~7 m on both sides ----
+    const poleTex = this.tex('snowPole', () => {
+      const c = document.createElement('canvas');
+      c.width = 8;
+      c.height = 64;
+      const ctx = c.getContext('2d')!;
+      for (let k = 0; k < 8; k++) {
+        ctx.fillStyle = k % 2 === 0 ? '#d92b26' : '#f2f2ee';
+        ctx.fillRect(0, k * 8, 8, 8);
+      }
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.needsUpdate = true;
+      return t;
+    });
+    const poleGeo = new THREE.CylinderGeometry(0.05, 0.055, 2.1, 6);
+    const poleMat = new THREE.MeshStandardMaterial({ map: poleTex, roughness: 0.6 });
+    const step = Math.max(2, Math.round(7 / this.t.spacing));
+    const poles: InstItem[] = [];
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < N; i += step) {
+        if (nearStand(this.gridMeters(i), side)) continue;
+        const s = this.sampleAt(i);
+        const lat = side * (b + 0.42);
+        poles.push({ x: s.x + s.rx * lat, y: s.y - 0.34 + 1.05, z: s.z + s.rz * lat, q: facingQuat(s.tx, s.tz) });
+      }
+    }
+    this.addInst(poleGeo, poleMat, poles, 'snowPoles');
+
+    // ---- Red/white marker boards standing on the bank crest every ~11 m ----
+    const boardTex = this.tex('snowBoard', () => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 16;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#f2f2ee';
+      ctx.fillRect(0, 0, 64, 16);
+      ctx.fillStyle = '#d92b26';
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.fillRect(32, 0, 16, 16);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.needsUpdate = true;
+      return t;
+    });
+    const boardGeo = new THREE.BoxGeometry(1.7, 0.28, 0.07);
+    const boardMat = new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.6 });
+    const bStep = Math.max(2, Math.round(11 / this.t.spacing));
+    const boards: InstItem[] = [];
+    for (const side of [-1, 1]) {
+      for (let i = bStep; i < N; i += bStep) {
+        if (nearStand(this.gridMeters(i), side)) continue;
+        const s = this.sampleAt(i);
+        const lat = side * (b + 2.15);
+        boards.push({ x: s.x + s.rx * lat, y: s.y - 0.34 + 0.98, z: s.z + s.rz * lat, q: basisQuat(s.tx, s.tz) });
+      }
+    }
+    this.addInst(boardGeo, boardMat, boards, 'snowBarrierBoards', true);
+
+    // ---- Rock face beside the road: a cut cliff ribbon on the outer side of several stretches ----
+    const rockTex = this.tex('alpineRock', () => makeRockTexture(87));
+    const rockMat = new THREE.MeshStandardMaterial({ map: rockTex, color: 0xb2b6ba, roughness: 1.0, side: THREE.DoubleSide });
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    const stretches: Array<[number, number, number]> = [
+      [0.05, 0.11, -1],
+      [0.16, 0.23, 1],
+      [0.3, 0.36, -1],
+      [0.42, 0.49, 1],
+      [0.55, 0.62, -1],
+      [0.68, 0.75, 1],
+      [0.8, 0.87, -1],
+      [0.9, 0.97, 1],
+    ];
+    const latFace = (end: number): number => b + 4.8 + end * 1.9;
+    for (const [f0, f1, side] of stretches) {
+      const i0 = Math.round(f0 * N);
+      const i1 = Math.round(f1 * N);
+      const base = pos.length / 3;
+      for (let i = i0; i <= i1; i++) {
+        const s = this.sampleAt(i);
+        const d = s.dist;
+        // Height rises and falls along the cut, with a wavy lip
+        const t = (i - i0) / Math.max(1, i1 - i0);
+        const taper = Math.min(1, t * 5, (1 - t) * 5);
+        const h = (4.2 + 4.6 * (0.5 + 0.5 * Math.sin(d * 0.07 + side * 1.3)) + 1.6 * Math.sin(d * 0.19 + 0.4)) * taper;
+        const lat = side * latFace(0);
+        const latTop = side * latFace(1);
+        const yb = s.y - 0.5;
+        pos.push(s.x + s.rx * lat, yb, s.z + s.rz * lat);
+        pos.push(s.x + s.rx * latTop, yb + h, s.z + s.rz * latTop);
+        uv.push(d / 7, 0, d / 7, h / 3.4);
+        if (i < i1) {
+          const a = base + (i - i0) * 2;
+          if (side > 0) idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+          else idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
+      }
+    }
+    if (pos.length > 0) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      const face = new THREE.Mesh(geo, rockMat);
+      face.name = 'rockFace';
+      face.castShadow = true;
+      face.receiveShadow = true;
+      this.group.add(face);
+      this.disposables.push(geo, rockMat);
+    }
+  }
+
+  /** Forest: post-and-rail wooden fences on both sides, plus stacked log piles beside the run-off. */
+  private buildForest(): void {
+    const N = this.t.sampleCount;
+    const b = this.t.barrierOffset;
+    const farFromStart = (gm: number): boolean => !(gm > -42 && gm < 54);
+    const woodTex = this.tex('fenceWood', () => makeWoodTexture(43));
+    const fenceMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0x8a6c48, roughness: 0.92 });
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const parts: Part[] = [];
+    const step = Math.max(2, Math.round(2.5 / this.t.spacing));
+    for (const side of [-1, 1]) {
+      const lat = side * (b + 0.62);
+      for (let i = 0; i < N; i += step) {
+        if (!farFromStart(this.gridMeters(i))) continue;
+        const s = this.sampleAt(i);
+        const x = s.x + s.rx * lat;
+        const z = s.z + s.rz * lat;
+        const y = s.y - 0.34;
+        // Post
+        parts.push(placed(box, x, y + 0.55, z, Math.atan2(s.tx, s.tz), 0, 0.13, 1.1, 0.13));
+        // Two rails spanning to the next post
+        const s2 = this.sampleAt(i + step);
+        if (farFromStart(this.gridMeters(i + step))) {
+          const x2 = s2.x + s2.rx * lat;
+          const z2 = s2.z + s2.rz * lat;
+          const y2 = s2.y - 0.34;
+          const mx = (x + x2) / 2;
+          const mz = (z + z2) / 2;
+          const my = (y + y2) / 2;
+          const len = Math.hypot(x2 - x, z2 - z);
+          const yaw = Math.atan2(s2.x - s.x, s2.z - s.z);
+          const tilt = Math.atan2(y2 - y, len);
+          for (const hh of [0.42, 0.82]) {
+            parts.push(placed(box, mx, my + hh, mz, yaw, -tilt, 0.07, 0.15, len + 0.12));
+          }
+        }
+      }
+    }
+    box.dispose();
+    this.addMesh(parts, fenceMat, 'woodFences');
+
+    // Log piles: a handful of stacked timber stacks on the land side outside the barrier
+    const logs = makeLogPileGeometries();
+    const barkMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0x6b5540, roughness: 0.95 });
+    const endMat = new THREE.MeshStandardMaterial({ color: 0xd9c39a, roughness: 0.9 });
+    const piles: InstItem[] = [];
+    let seed = 91;
+    const rnd = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let k = 0; k < 16; k++) {
+      const i = Math.round(((k + 0.35) / 16) * N);
+      const gm = this.gridMeters(i);
+      if (!farFromStart(gm)) continue;
+      const s = this.sampleAt(i);
+      const side = k % 2 === 0 ? -1 : 1;
+      const lat = side * (b + 2.7 + rnd() * 0.8);
+      piles.push({
+        x: s.x + s.rx * lat,
+        y: s.y - 0.36,
+        z: s.z + s.rz * lat,
+        q: facingQuat(s.tx, s.tz),
+        sx: 0.9 + rnd() * 0.25,
+        sy: 0.9 + rnd() * 0.25,
+        sz: 0.9 + rnd() * 0.25,
+      });
+    }
+    this.addInst(logs.bark, barkMat, piles, 'logPileBark', true);
+    this.addInst(logs.end, endMat, piles, 'logPileEnds');
+  }
+
+  /** Desert: wind-blown sand drifts piled against the barrier base on both sides. */
+  private buildDesert(): void {
+    const sandTex = this.tex('sandDrift', () => makeSandTexture(63));
+    const mat = new THREE.MeshStandardMaterial({ map: sandTex, color: 0xd9bd8c, vertexColors: true, roughness: 1.0, metalness: 0 });
+    this.buildMoundBank('sandDrifts', mat, 1.9, 0.18, 0.42, (gm, side) => this.nearGrandstand(gm, side));
+  }
 
   private buildCoastal(): void {
     this.buildArmco();
@@ -1021,11 +1322,11 @@ export class TracksideDetail {
       map: chain,
       alphaMap: chain,
       transparent: false,
-      alphaTest: 0.28,
+      alphaTest: 0.22,
       side: THREE.DoubleSide,
-      roughness: 0.5,
-      metalness: 0.5,
-      color: 0xdfe4e8,
+      roughness: 0.72,
+      metalness: 0.22,
+      color: 0xe6eaee,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = 'catchFence';
