@@ -2932,3 +2932,22 @@ Preset calls / triangles (Low, Medium, Ultra; High above):
 - Urban facade balconies are merged geometry, not individually modeled; shops/doors are simple.
 - LOD switches by placement distance only, not by camera; palms and bushes have no LOD.
 - Endless shots and full circuit view sets are stale after this change.
+
+
+## 21. Cost reduction and finish round
+
+| # | Item | Status | Where / result |
+| --- | --- | --- | --- |
+| 1 | Pit building merge | Done | `Track.buildPit`: geometry is collected per material and merged into one mesh per material; about 70 small meshes became about 10. Visible parts unchanged (walls, glazing, shutters, balcony, canopy, timing screen, sign, roof plant, AC, pit wall). |
+| 2 | Shared crowd draws | Done | `TracksideDetail.ts`: all stands share one instanced draw per crowd part: bodies, raised-arm bodies, head, hair, caps, scarves, flags (7 draws instead of 16). People now use a rounded head with nose and ears, rounder limbs and torso, and a random turn toward the track or a neighbour. |
+| 3 | Palm LODs | Done | Palm fronds now have 3 LOD levels (12 fronds/6 segments, 8/4, 5/2); `addTreeLods` used for palms too. Bushes have no LOD yet. |
+| 4 | Peaks | Done | Higher-frequency ridged and crag noise in `makeAlpinePeakGeometry` adds more facets and vertical gullies. Still not true cliff geometry. |
+| 5 | Cost result (high) | Done | Calls: coast 372 -> 219, alpine 357 -> 202, forest 359 -> 205, desert 307 -> 171, urban 383 -> 228. Triangles stay close to the previous round: coast 1,375,530 -> 1,364,502; alpine 1,173,308 -> 1,180,526; forest 1,240,096 -> 1,246,940; urban 960,694 -> 967,912; desert rose 615,814 -> 901,484 because the crowd has rounder parts. Endless unchanged apart from small palm/tree LOD changes. |
+| 6 | Not done | Partial | LOD still switches by placement distance, not camera distance. The full shot set was not re-rendered twice this round; only `coast_chase` and `alpine_chase` were re-rendered after the cost changes. The desert start-straight white wall (the back/side wall of the far grandstand) was not rebuilt. |
+
+### Verification after cost changes
+- typecheck, build: pass.
+- Coast AI harness: 50.458-50.708 s, 0 resets, 0 off-track.
+- Coast race harness: winner R. VEGA, player P5, 0 DNF, spread 4.217 s.
+- Launch tests: pass. Endless streaming max frame 7.5 / 9.7 / 5.5 ms (below one frame).
+- Audio probe: pass, 0 clipping. Console errors/warnings: 0.

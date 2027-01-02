@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makeAsphaltTexture } from '../fx/Textures';
 import RAPIER from '@dimforge/rapier3d';
 import { SURFACES, type SurfaceDef } from '../engine/Surface';
@@ -107,7 +108,9 @@ function makeAlpinePeakGeometry(seed = 11): THREE.BufferGeometry {
     // Rock irregularity: broad buttresses and finer crags
     const n1 = vnoise(x * 2.6 + s, z * 2.6 + 3.1) - 0.5;
     const n2 = vnoise(x * 7.5 + 1.3, z * 7.5 + s * 2.0) - 0.5;
-    return Math.max(0, h * (0.86 + 0.26 * n1 + 0.1 * n2) + n2 * 0.045 * Math.min(1, h * 3));
+    const ridged = 1 - Math.abs(vnoise(x * 5.2 + 0.7, z * 5.2 + s) * 2 - 1);
+    const crag = vnoise(x * 13 + s * 1.9, z * 13 + 4.4) - 0.5;
+    return Math.max(0, h * (0.84 + 0.24 * n1 + 0.13 * n2 + (ridged - 0.45) * 0.2) + crag * 0.07 * Math.min(1, h * 4));
   };
   const NX = nx;
   const NZ = nz;
@@ -1952,7 +1955,9 @@ export class Track {
     const barkMat = makeBarkMaterial(81);
     const crownMat = makeLeafBlobMaterial();
     const coniferMat = makeConiferMaterial(0xccdcc4);
-    const palm = makePalmGeometries(frondMat, palmTrunkMat);
+    const palm = makePalmGeometries(frondMat, palmTrunkMat, 0);
+    const palmMid = makePalmGeometries(frondMat, palmTrunkMat, 1);
+    const palmFar = makePalmGeometries(frondMat, palmTrunkMat, 2);
     const cypress = makeCypressGeometries(0);
     const cypressMid = makeCypressGeometries(1);
     const cypressFar = makeCypressGeometries(2);
@@ -1962,7 +1967,7 @@ export class Track {
     const oak = makeOakGeometries(0);
     const oakMid = makeOakGeometries(1);
     const oakFar = makeOakGeometries(2);
-    this.disposables.push(frondTex, frondMat, woodTex, palmTrunkMat, barkMat, crownMat, coniferMat, palm.trunk, palm.crown, cypress.trunk, cypress.crown, cypressMid.crown, cypressFar.crown, pine.trunk, pine.crown, pineMid.crown, pineFar.crown, oak.trunk, oak.crown, oakMid.crown, oakFar.crown);
+    this.disposables.push(frondTex, frondMat, woodTex, palmTrunkMat, barkMat, crownMat, coniferMat, palm.trunk, palm.crown, palmMid.crown, palmFar.crown, cypress.trunk, cypress.crown, cypressMid.crown, cypressFar.crown, pine.trunk, pine.crown, pineMid.crown, pineFar.crown, oak.trunk, oak.crown, oakMid.crown, oakFar.crown);
 
     const makeItems = (pts: ScatterPoint[], sMin: number, sMax: number, hMin: number, hMax: number): Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> =>
       pts.map((p) => {
@@ -1974,8 +1979,7 @@ export class Track {
     const palmSea = this.scatterCoast(rng, 200, { side: 1, minLat: bOff + 14, maxLat: 50, radius: 1.6, minY: wY + 1.1, maxY: wY + 15 });
     const palmLand = this.scatterCoast(rng, 90, { side: -1, minLat: bOff + 14, maxLat: 38, radius: 1.8, minY: wY + 1.1 });
     const palmPts = [...palmSea, ...palmLand];
-    this.addInstanced(palm.trunk, palm.trunkMat, makeItems(palmPts, 0.85, 1.25, 0.85, 1.25), true);
-    this.addInstanced(palm.crown, palm.frondMat, makeItems(palmPts, 0.85, 1.25, 0.85, 1.25), true);
+    this.addTreeLods(palm.trunk, palm.trunkMat, [palm.crown, palmMid.crown, palmFar.crown], palm.frondMat, makeItems(palmPts, 0.85, 1.25, 0.85, 1.25), palmPts, true);
 
     // Cypress: dark wind-bent evergreens on the hills and the bluff
     const cypPts = [...this.scatterCoast(rng, 190, { side: -1, minLat: bOff + 15, maxLat: 100, radius: 2.2 }), ...this.scatterCoast(rng, 60, { side: 1, minLat: bOff + 16, maxLat: 70, radius: 2.2, minY: wY + 1.6 })];
@@ -2691,14 +2695,19 @@ export class Track {
     const signMat = new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false });
     this.disposables.push(concTex, wallTex, shutterTex, timingTex, signTex, wallMat, concMat, roofMat, glassMat, frameMat, shutterMat, awningMat, timingMat, signMat);
 
-    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, cast = false): THREE.Mesh => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y, z);
-      m.castShadow = cast;
-      m.receiveShadow = true;
-      g.add(m);
-      this.disposables.push(geo);
-      return m;
+    // Collect geometry per material and merge into one mesh per material (about 10 draws total)
+    const buckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; cast: boolean }>();
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, cast = false): void => {
+      geo.translate(x, y, z);
+      const flat = geo.index ? geo.toNonIndexed() : geo;
+      if (flat !== geo) geo.dispose();
+      let b = buckets.get(mat);
+      if (!b) {
+        b = { geos: [], cast: false };
+        buckets.set(mat, b);
+      }
+      b.geos.push(flat);
+      b.cast = b.cast || cast;
     };
     const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
 
@@ -2743,7 +2752,7 @@ export class Track {
       add(box(0.22, 2.7, 0.3), concMat, gx - 2.32, 1.35, faceZ - 0.14);
       add(box(0.22, 2.7, 0.3), concMat, gx + 2.32, 1.35, faceZ - 0.14);
       // painted team stripe above each garage
-      add(box(3.0, 0.16, 0.06), frameMat, gx, 5.05, faceZ - 0.08).material = i % 2 === 0 ? frameMat : concMat;
+      add(box(3.0, 0.16, 0.06), i % 2 === 0 ? frameMat : concMat, gx, 5.05, faceZ - 0.08);
     }
     // side door with frame and stairs
     add(box(1.1, 2.2, 0.12), frameMat, 10.8, 1.15, faceZ - 0.05);
@@ -2798,6 +2807,16 @@ export class Track {
     add(box(0.12, 1.1, 0.12), frameMat, -9.9, 0.55, faceZ - 1.5);
     add(box(0.12, 1.1, 0.12), frameMat, -6.9, 0.55, faceZ - 1.5);
 
+    for (const [mat, b] of buckets) {
+      const merged = mergeGeometries(b.geos, false);
+      for (const gg of b.geos) gg.dispose();
+      if (!merged) continue;
+      const m = new THREE.Mesh(merged, mat);
+      m.castShadow = b.cast;
+      m.receiveShadow = true;
+      g.add(m);
+      this.disposables.push(merged);
+    }
     this.group.add(g);
   }
 

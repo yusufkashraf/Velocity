@@ -115,3 +115,9 @@ ridged alpine peaks, more desert scrub and warmer haze, urban balconies and shop
 
 Not re-rendered this round: close, hood, cockpit, orbit, start-line, night, rain, endless modes
 and per-car cockpit shots. They still show the previous scenery.
+
+
+## Cost reduction round
+
+Re-rendered and read: `coast_chase`, `alpine_chase` (pit merge and crowd changes verified, no
+visible loss). The rest of the shot set was not re-rendered this round.

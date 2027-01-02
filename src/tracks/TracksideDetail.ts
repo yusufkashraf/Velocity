@@ -732,7 +732,10 @@ export class TracksideDetail {
           if (rnd() > fill) continue;
           const [px, py, pz] = P(FRONT_X + r * ROW_D + 0.1, rowTop + 0.02, z + (rnd() - 0.5) * 0.06);
           // Face the track: track is at local -x, so facing direction is (-ex, -ez)
-          const pq = facingQuat(-ex, -ez);
+          const pq0 = facingQuat(-ex, -ez);
+          // Some people turn a little toward a neighbour or along the row
+          const turn = (rnd() - 0.5) * (rnd() < 0.45 ? 0.7 : 0.16);
+          const pq = pq0.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn));
           const scale = 0.9 + rnd() * 0.18;
           const shirt = new THREE.Color(shirtCols[Math.floor(rnd() * shirtCols.length)]);
           const skin = new THREE.Color(skinCols[Math.floor(rnd() * skinCols.length)]);
@@ -867,19 +870,19 @@ export class TracksideDetail {
       return g;
     };
     const limb = (r: number, len: number, x: number, y: number, z: number, rx = 0, rz = 0): THREE.BufferGeometry =>
-      part(new THREE.CylinderGeometry(r * 0.85, r, len, 6), x, y, z, rx, 0, rz);
+      part(new THREE.CylinderGeometry(r * 0.8, r, len, 6), x, y, z, rx, 0, rz);
     const makeBody = (raised: boolean): THREE.BufferGeometry => {
       const parts: THREE.BufferGeometry[] = [];
       // torso (tapered) and hips
-      const torso = new THREE.CylinderGeometry(0.2, 0.17, 0.56, 8, 1);
+      const torso = new THREE.CylinderGeometry(0.2, 0.17, 0.56, 9, 1);
       torso.scale(1, 1, 0.72);
       parts.push(part(torso, 0, 0.84, 0));
-      const shoulders = new THREE.SphereGeometry(0.205, 8, 5);
+      const shoulders = new THREE.SphereGeometry(0.205, 9, 5);
       shoulders.scale(1.08, 0.55, 0.68);
       parts.push(part(shoulders, 0, 1.07, 0));
       parts.push(part(new THREE.BoxGeometry(0.34, 0.16, 0.3), 0, 0.52, 0.02));
       // neck
-      parts.push(part(new THREE.CylinderGeometry(0.052, 0.06, 0.11, 6), 0, 1.16, 0));
+      parts.push(part(new THREE.CylinderGeometry(0.052, 0.062, 0.11, 6), 0, 1.16, 0));
       // legs: thighs forward, shins down to the stand floor
       for (const sx of [-0.105, 0.105]) {
         parts.push(limb(0.082, 0.42, sx, 0.5, 0.2, Math.PI / 2));
@@ -901,8 +904,17 @@ export class TracksideDetail {
     };
     const bodyGeo = makeBody(false);
     const bodyGeoB = makeBody(true);
-    const head = new THREE.IcosahedronGeometry(0.104, 2);
-    head.scale(0.92, 1.14, 0.98);
+    const headBase = new THREE.SphereGeometry(0.104, 10, 7);
+    headBase.scale(0.92, 1.14, 0.98);
+    const nose = new THREE.SphereGeometry(0.022, 5, 3);
+    nose.scale(0.8, 1.0, 1.4);
+    nose.translate(0, -0.005, 0.101);
+    const earL = new THREE.SphereGeometry(0.026, 5, 3);
+    earL.scale(0.45, 1.0, 0.75);
+    earL.translate(-0.098, 0.0, 0.005);
+    const earR = earL.clone();
+    earR.translate(0.196, 0, 0);
+    const head = mergeParts([headBase, nose, earL, earR].map((g) => ({ geo: g, matrix: new THREE.Matrix4() })));
     const hair = new THREE.SphereGeometry(0.112, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.58);
     hair.scale(0.98, 1.02, 1.02);
     const capParts: THREE.BufferGeometry[] = [
@@ -950,24 +962,22 @@ export class TracksideDetail {
     patchCrowd(crowdCapMat, 0.018);
     patchCrowd(crowdScarfMat, 0.018);
     patchCrowd(crowdFlagMat, 0.03);
-    standBodies.forEach((items, k) => {
-      this.addInst(bodyGeo, crowdBodyMat, items, k === 0 ? 'crowdBodies' : 'crowdBodies' + k, false, this.detailGroup);
-      this.counts.crowdPeople += items.length;
-    });
-    standBodiesB.forEach((items, k) => {
-      if (items.length) this.addInst(bodyGeoB, crowdBodyMat, items, k === 0 ? 'crowdBodiesRaised' : 'crowdBodiesRaised' + k, false, this.detailGroup);
-    });
-    standHeads.forEach((items, k) => this.addInst(head, crowdHeadMat, items, k === 0 ? 'crowdHeads' : 'crowdHeads' + k, false, this.detailGroup));
-    standHair.forEach((items, k) => this.addInst(hair, crowdHairMat, items, k === 0 ? 'crowdHair' : 'crowdHair' + k, false, this.detailGroup));
-    standCaps.forEach((items, k) => {
-      if (items.length) this.addInst(capGeo, crowdCapMat, items, k === 0 ? 'crowdCaps' : 'crowdCaps' + k, false, this.detailGroup);
-    });
-    standScarves.forEach((items, k) => {
-      if (items.length) this.addInst(scarfGeo, crowdScarfMat, items, k === 0 ? 'crowdScarves' : 'crowdScarves' + k, false, this.detailGroup);
-    });
-    standFlags.forEach((items, k) => {
-      if (items.length) this.addInst(flagGeo, crowdFlagMat, items, k === 0 ? 'crowdFlags' : 'crowdFlags' + k, false, this.detailGroup);
-    });
+    // One shared instanced draw per body part for all stands (7 draws, not 16)
+    const all = (arrs: InstItem[][]): InstItem[] => arrs.flat();
+    const bA = all(standBodies);
+    const bB = all(standBodiesB);
+    this.addInst(bodyGeo, crowdBodyMat, bA, 'crowdBodies', false, this.detailGroup);
+    this.counts.crowdPeople += bA.length + bB.length;
+    if (bB.length) this.addInst(bodyGeoB, crowdBodyMat, bB, 'crowdBodiesRaised', false, this.detailGroup);
+    this.addInst(head, crowdHeadMat, all(standHeads), 'crowdHeads', false, this.detailGroup);
+    const hairAll = all(standHair);
+    if (hairAll.length) this.addInst(hair, crowdHairMat, hairAll, 'crowdHair', false, this.detailGroup);
+    const capsAll = all(standCaps);
+    if (capsAll.length) this.addInst(capGeo, crowdCapMat, capsAll, 'crowdCaps', false, this.detailGroup);
+    const scarvesAll = all(standScarves);
+    if (scarvesAll.length) this.addInst(scarfGeo, crowdScarfMat, scarvesAll, 'crowdScarves', false, this.detailGroup);
+    const flagsAll = all(standFlags);
+    if (flagsAll.length) this.addInst(flagGeo, crowdFlagMat, flagsAll, 'crowdFlags', false, this.detailGroup);
   }
 
   private crowdTime: { value: number } | null = null;

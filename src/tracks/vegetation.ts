@@ -193,7 +193,7 @@ function cardCloud(
 // Palm: curved ringed trunk + arched frond crown
 // ---------------------------------------------------------------------------------------------
 
-export function makePalmGeometries(frondMat: THREE.Material, trunkMat: THREE.Material): TreeGeometrySet & { frondMat: THREE.Material; trunkMat: THREE.Material } {
+export function makePalmGeometries(frondMat: THREE.Material, trunkMat: THREE.Material, lod: 0 | 1 | 2 = 0): TreeGeometrySet & { frondMat: THREE.Material; trunkMat: THREE.Material } {
   const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.15, 3.2, 0), new THREE.Vector3(0.85, 6.0, 0));
   const trunk = new THREE.TubeGeometry(curve, 10, 0.2, 7, false);
   const tp = trunk.getAttribute('position') as THREE.BufferAttribute;
@@ -207,12 +207,12 @@ export function makePalmGeometries(frondMat: THREE.Material, trunkMat: THREE.Mat
   trunk.computeVertexNormals();
 
   const frondParts: THREE.BufferGeometry[] = [];
-  const fronds = 12;
+  const fronds = lod === 0 ? 12 : lod === 1 ? 8 : 5;
   for (let f = 0; f < fronds; f++) {
     const yaw = (f / fronds) * Math.PI * 2 + (f % 3) * 0.18;
     const droop = 0.35 + (f % 4) * 0.13;
     const len = 3.0 + (f % 3) * 0.35;
-    const segs = 6;
+    const segs = lod === 0 ? 6 : lod === 1 ? 4 : 2;
     const pos: number[] = [];
     const uv: number[] = [];
     const idx: number[] = [];
