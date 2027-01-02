@@ -94,7 +94,7 @@
           {
             "order": 3,
             "hz": 1212.5,
-            "db": -0.3
+            "db": -0.4
           },
           {
             "order": 4,
@@ -109,11 +109,11 @@
           {
             "order": 6,
             "hz": 2425,
-            "db": -10.8
+            "db": -10.7
           }
         ],
         "centroidHz": 1977,
-        "rms": 0.16372,
+        "rms": 0.16375,
         "highShare": 0.779,
         "crackleEvents": 0
       },
@@ -139,7 +139,7 @@
           {
             "order": 1,
             "hz": 708.3,
-            "db": -19.5
+            "db": -19.6
           },
           {
             "order": 2,
@@ -154,48 +154,48 @@
           {
             "order": 4,
             "hz": 2833.3,
-            "db": -16.5
+            "db": -16.7
           },
           {
             "order": 5,
             "hz": 3541.7,
-            "db": -13.4
+            "db": -13.5
           },
           {
             "order": 6,
             "hz": 4250,
-            "db": -46.8
+            "db": -47.7
           }
         ],
-        "centroidHz": 2461,
-        "rms": 0.26297,
+        "centroidHz": 2457,
+        "rms": 0.26276,
         "highShare": 0.988,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.617,
-        "tcModDepth": 0.51,
-        "liftPops": 15,
+        "limiterModDepth": 0.606,
+        "tcModDepth": 0.538,
+        "liftPops": 19,
         "liftBovs": 0,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.7963,
-        "rms": 0.12425,
-        "centroidHz": 2364,
-        "highShare": 0.651,
+        "peak": 0.8058,
+        "rms": 0.12211,
+        "centroidHz": 2371,
+        "highShare": 0.656,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8625,
-        "rms": 0.25559,
-        "centroidHz": 2441,
+        "peak": 0.8696,
+        "rms": 0.25593,
+        "centroidHz": 2426,
         "highShare": 0.923,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -6.26,
-        "centroidRatio": 0.97,
+        "engineDb": -6.43,
+        "centroidRatio": 0.98,
         "highRatio": 0.71
       },
       "cost": 0
@@ -312,8 +312,8 @@
             "db": -8.9
           }
         ],
-        "centroidHz": 1394,
-        "rms": 0.1609,
+        "centroidHz": 1393,
+        "rms": 0.16091,
         "highShare": 0.697,
         "crackleEvents": 0
       },
@@ -359,7 +359,7 @@
           {
             "order": 5,
             "hz": 2312.5,
-            "db": -15.9
+            "db": -15.8
           },
           {
             "order": 6,
@@ -368,34 +368,34 @@
           }
         ],
         "centroidHz": 1861,
-        "rms": 0.25086,
+        "rms": 0.25087,
         "highShare": 0.796,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.633,
-        "tcModDepth": 0.511,
-        "liftPops": 22,
+        "limiterModDepth": 0.652,
+        "tcModDepth": 0.512,
+        "liftPops": 19,
         "liftBovs": 0,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.7915,
-        "rms": 0.16081,
-        "centroidHz": 1399,
-        "highShare": 0.434,
+        "peak": 0.7894,
+        "rms": 0.16135,
+        "centroidHz": 1395,
+        "highShare": 0.44,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8721,
-        "rms": 0.24463,
+        "peak": 0.8717,
+        "rms": 0.24679,
         "centroidHz": 1737,
         "highShare": 0.811,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -3.64,
-        "centroidRatio": 0.81,
+        "engineDb": -3.69,
+        "centroidRatio": 0.8,
         "highRatio": 0.54
       },
       "cost": 0
@@ -454,7 +454,7 @@
           {
             "order": 6,
             "hz": 285,
-            "db": -35.2
+            "db": -35.3
           }
         ],
         "centroidHz": 97,
@@ -504,7 +504,7 @@
           {
             "order": 5,
             "hz": 993.8,
-            "db": -7.9
+            "db": -7.8
           },
           {
             "order": 6,
@@ -512,9 +512,9 @@
             "db": -24.8
           }
         ],
-        "centroidHz": 1010,
-        "rms": 0.13864,
-        "highShare": 0.304,
+        "centroidHz": 1011,
+        "rms": 0.13869,
+        "highShare": 0.306,
         "crackleEvents": 0
       },
       "redlineSpec": {
@@ -534,7 +534,7 @@
           {
             "order": 0.5,
             "hz": 175,
-            "db": -30.6
+            "db": -30.5
           },
           {
             "order": 1,
@@ -564,39 +564,39 @@
           {
             "order": 6,
             "hz": 2100,
-            "db": -21.4
+            "db": -21.6
           }
         ],
         "centroidHz": 1748,
-        "rms": 0.23222,
-        "highShare": 0.811,
+        "rms": 0.23194,
+        "highShare": 0.81,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.579,
-        "tcModDepth": 0.461,
-        "liftPops": 15,
+        "limiterModDepth": 0.57,
+        "tcModDepth": 0.452,
+        "liftPops": 20,
         "liftBovs": 1,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.8298,
-        "rms": 0.18826,
-        "centroidHz": 2546,
-        "highShare": 0.554,
+        "peak": 0.8402,
+        "rms": 0.18816,
+        "centroidHz": 2544,
+        "highShare": 0.549,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8759,
-        "rms": 0.23194,
-        "centroidHz": 1610,
-        "highShare": 0.557,
+        "peak": 0.8769,
+        "rms": 0.23223,
+        "centroidHz": 1632,
+        "highShare": 0.566,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -1.81,
-        "centroidRatio": 1.58,
-        "highRatio": 0.99
+        "engineDb": -1.83,
+        "centroidRatio": 1.56,
+        "highRatio": 0.97
       },
       "cost": 0
     },
@@ -709,12 +709,12 @@
           {
             "order": 6,
             "hz": 1700,
-            "db": -32.3
+            "db": -32.4
           }
         ],
         "centroidHz": 645,
-        "rms": 0.14595,
-        "highShare": 0.228,
+        "rms": 0.14594,
+        "highShare": 0.227,
         "crackleEvents": 0
       },
       "redlineSpec": {
@@ -764,7 +764,7 @@
           {
             "order": 6,
             "hz": 3000,
-            "db": -24.1
+            "db": -24.4
           }
         ],
         "centroidHz": 1003,
@@ -773,30 +773,30 @@
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.668,
-        "tcModDepth": 0.544,
-        "liftPops": 21,
+        "limiterModDepth": 0.672,
+        "tcModDepth": 0.514,
+        "liftPops": 25,
         "liftBovs": 0,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.7891,
-        "rms": 0.2129,
+        "peak": 0.7993,
+        "rms": 0.21291,
         "centroidHz": 638,
-        "highShare": 0.073,
+        "highShare": 0.072,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8626,
-        "rms": 0.24033,
-        "centroidHz": 933,
-        "highShare": 0.322,
+        "peak": 0.8653,
+        "rms": 0.24065,
+        "centroidHz": 932,
+        "highShare": 0.323,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -1.05,
+        "engineDb": -1.06,
         "centroidRatio": 0.68,
-        "highRatio": 0.23
+        "highRatio": 0.22
       },
       "cost": 0
     },
@@ -849,12 +849,12 @@
           {
             "order": 5,
             "hz": 479.2,
-            "db": -14.6
+            "db": -14.7
           },
           {
             "order": 6,
             "hz": 575,
-            "db": -33.6
+            "db": -33.7
           }
         ],
         "centroidHz": 221,
@@ -884,7 +884,7 @@
           {
             "order": 1,
             "hz": 402.1,
-            "db": -2.7
+            "db": -2.6
           },
           {
             "order": 2,
@@ -899,12 +899,12 @@
           {
             "order": 4,
             "hz": 1608.3,
-            "db": -6.4
+            "db": -6.3
           },
           {
             "order": 5,
             "hz": 2010.4,
-            "db": -3.7
+            "db": -3.8
           },
           {
             "order": 6,
@@ -912,8 +912,8 @@
             "db": -20.4
           }
         ],
-        "centroidHz": 1871,
-        "rms": 0.16573,
+        "centroidHz": 1872,
+        "rms": 0.16585,
         "highShare": 0.78,
         "crackleEvents": 0
       },
@@ -934,12 +934,12 @@
           {
             "order": 0.5,
             "hz": 354.2,
-            "db": -26.7
+            "db": -26.6
           },
           {
             "order": 1,
             "hz": 708.3,
-            "db": -16
+            "db": -16.1
           },
           {
             "order": 2,
@@ -959,44 +959,44 @@
           {
             "order": 5,
             "hz": 3541.7,
-            "db": -11.3
+            "db": -11.4
           },
           {
             "order": 6,
             "hz": 4250,
-            "db": -23.3
+            "db": -23.6
           }
         ],
-        "centroidHz": 2321,
-        "rms": 0.25498,
+        "centroidHz": 2318,
+        "rms": 0.2548,
         "highShare": 0.981,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.63,
-        "tcModDepth": 0.481,
-        "liftPops": 16,
+        "limiterModDepth": 0.612,
+        "tcModDepth": 0.496,
+        "liftPops": 20,
         "liftBovs": 0,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.8073,
-        "rms": 0.13871,
-        "centroidHz": 2486,
-        "highShare": 0.646,
+        "peak": 0.8154,
+        "rms": 0.13985,
+        "centroidHz": 2462,
+        "highShare": 0.644,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8599,
-        "rms": 0.26116,
-        "centroidHz": 2264,
-        "highShare": 0.891,
+        "peak": 0.8721,
+        "rms": 0.26086,
+        "centroidHz": 2271,
+        "highShare": 0.893,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -5.5,
-        "centroidRatio": 1.1,
-        "highRatio": 0.73
+        "engineDb": -5.41,
+        "centroidRatio": 1.08,
+        "highRatio": 0.72
       },
       "cost": 0
     },
@@ -1089,7 +1089,7 @@
           {
             "order": 2,
             "hz": 530,
-            "db": -22.2
+            "db": -22.3
           },
           {
             "order": 3,
@@ -1109,11 +1109,11 @@
           {
             "order": 6,
             "hz": 1590,
-            "db": -27.6
+            "db": -27.2
           }
         ],
-        "centroidHz": 839,
-        "rms": 0.1513,
+        "centroidHz": 840,
+        "rms": 0.15135,
         "highShare": 0.306,
         "crackleEvents": 0
       },
@@ -1159,44 +1159,44 @@
           {
             "order": 5,
             "hz": 2333.3,
-            "db": -9
+            "db": -9.1
           },
           {
             "order": 6,
             "hz": 2800,
-            "db": -16.9
+            "db": -17.1
           }
         ],
-        "centroidHz": 1337,
-        "rms": 0.24387,
-        "highShare": 0.46,
+        "centroidHz": 1331,
+        "rms": 0.24341,
+        "highShare": 0.458,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.601,
-        "tcModDepth": 0.493,
-        "liftPops": 14,
+        "limiterModDepth": 0.595,
+        "tcModDepth": 0.469,
+        "liftPops": 15,
         "liftBovs": 1,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.8376,
-        "rms": 0.19393,
-        "centroidHz": 1612,
-        "highShare": 0.332,
+        "peak": 0.8192,
+        "rms": 0.19626,
+        "centroidHz": 1641,
+        "highShare": 0.346,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.869,
-        "rms": 0.24461,
-        "centroidHz": 1252,
-        "highShare": 0.46,
+        "peak": 0.8659,
+        "rms": 0.24706,
+        "centroidHz": 1234,
+        "highShare": 0.455,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -2.02,
-        "centroidRatio": 1.29,
-        "highRatio": 0.72
+        "engineDb": -2,
+        "centroidRatio": 1.33,
+        "highRatio": 0.76
       },
       "cost": 0
     },
@@ -1309,11 +1309,11 @@
           {
             "order": 6,
             "hz": 1750,
-            "db": -23.5
+            "db": -23.6
           }
         ],
         "centroidHz": 822,
-        "rms": 0.15121,
+        "rms": 0.15123,
         "highShare": 0.321,
         "crackleEvents": 0
       },
@@ -1359,7 +1359,7 @@
           {
             "order": 5,
             "hz": 2600,
-            "db": -9.4
+            "db": -9.5
           },
           {
             "order": 6,
@@ -1367,34 +1367,34 @@
             "db": -18.7
           }
         ],
-        "centroidHz": 1223,
-        "rms": 0.24194,
+        "centroidHz": 1222,
+        "rms": 0.24202,
         "highShare": 0.371,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.671,
-        "tcModDepth": 0.498,
-        "liftPops": 18,
+        "limiterModDepth": 0.674,
+        "tcModDepth": 0.492,
+        "liftPops": 21,
         "liftBovs": 0,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.8001,
-        "rms": 0.21697,
+        "peak": 0.7964,
+        "rms": 0.21754,
         "centroidHz": 739,
-        "highShare": 0.074,
+        "highShare": 0.073,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8687,
-        "rms": 0.25151,
-        "centroidHz": 1102,
-        "highShare": 0.347,
+        "peak": 0.8665,
+        "rms": 0.2511,
+        "centroidHz": 1099,
+        "highShare": 0.345,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -1.28,
+        "engineDb": -1.25,
         "centroidRatio": 0.67,
         "highRatio": 0.21
       },
@@ -1454,11 +1454,11 @@
           {
             "order": 6,
             "hz": 400,
-            "db": -39.7
+            "db": -39.4
           }
         ],
         "centroidHz": 167,
-        "rms": 0.02975,
+        "rms": 0.02976,
         "highShare": 0.006,
         "crackleEvents": 0
       },
@@ -1509,12 +1509,12 @@
           {
             "order": 6,
             "hz": 1700,
-            "db": -20.3
+            "db": -20.2
           }
         ],
-        "centroidHz": 1405,
-        "rms": 0.17159,
-        "highShare": 0.58,
+        "centroidHz": 1404,
+        "rms": 0.17152,
+        "highShare": 0.579,
         "crackleEvents": 0
       },
       "redlineSpec": {
@@ -1554,7 +1554,7 @@
           {
             "order": 4,
             "hz": 2000,
-            "db": -26.1
+            "db": -26
           },
           {
             "order": 5,
@@ -1567,44 +1567,44 @@
             "db": -11.7
           }
         ],
-        "centroidHz": 1886,
-        "rms": 0.2579,
+        "centroidHz": 1883,
+        "rms": 0.25807,
         "highShare": 0.722,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.597,
-        "tcModDepth": 0.51,
-        "liftPops": 17,
+        "limiterModDepth": 0.589,
+        "tcModDepth": 0.516,
+        "liftPops": 16,
         "liftBovs": 1,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.8469,
-        "rms": 0.18148,
-        "centroidHz": 2528,
-        "highShare": 0.615,
+        "peak": 0.8311,
+        "rms": 0.18118,
+        "centroidHz": 2533,
+        "highShare": 0.611,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8766,
-        "rms": 0.26054,
-        "centroidHz": 1876,
-        "highShare": 0.785,
+        "peak": 0.8675,
+        "rms": 0.2613,
+        "centroidHz": 1890,
+        "highShare": 0.79,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -3.14,
-        "centroidRatio": 1.35,
-        "highRatio": 0.78
+        "engineDb": -3.18,
+        "centroidRatio": 1.34,
+        "highRatio": 0.77
       },
       "cost": 0
     }
   ],
   "cost": {
-    "avgMs": 0.073,
+    "avgMs": 0.065,
     "p95Ms": 0.2,
-    "perUpdateEngineMs": 0.067,
+    "perUpdateEngineMs": 0.06,
     "others": 5
   }
 }

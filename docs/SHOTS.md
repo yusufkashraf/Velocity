@@ -101,3 +101,17 @@ Notes:
   peaks are smooth displaced meshes.
 - Not re-rendered this round (still from the previous pass): close, hood, orbit and start-line
   shots, night and rain shots, per-car cockpit shots, civilian close-ups.
+
+
+## Structures and close-up round
+
+Re-rendered and read: `coast_chase`, `alpine_chase`, `forest_chase`, `desert_chase`,
+`urban_chase`.
+
+Notes: new crowd parts (torso, limbs, head, hair, caps, scarves, flags, raised arms), painted
+seat blocks, stairs and handrails, entry tunnels, rebuilt pit building with canopy, shutters,
+balcony and live timing screen, real torus tyre walls, denser leaf cards with LODs, darker
+ridged alpine peaks, more desert scrub and warmer haze, urban balconies and shop doors.
+
+Not re-rendered this round: close, hood, cockpit, orbit, start-line, night, rain, endless modes
+and per-car cockpit shots. They still show the previous scenery.

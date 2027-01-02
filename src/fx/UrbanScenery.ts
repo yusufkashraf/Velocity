@@ -536,6 +536,34 @@ export class UrbanScenery {
         // ledges / floor bands on every floor so the storeys read from the chase camera
         for (let f = 1; f < floors; f++) {
           concreteParts[sec].push(boxAt(w + 0.34, 0.16, d + 0.34, x, ground + baseH + f * 3.2, z, yaw));
+          // Balconies on the street face: concrete slab, metal rails and brackets on some bays
+          if (rng() < 0.55 && f >= 2) {
+            const balN = rng() < 0.4 ? 2 : 1;
+            for (let b = 0; b < balN; b++) {
+              const lz = (b === 0 ? -1 : 1) * (w * 0.22) + (rng() - 0.5) * 1.2;
+              const bl = 2.5 + rng() * 1.0;
+              const by = ground + baseH + (f - 1) * 3.2 + 0.55;
+              const bx = sm.x + sm.rx * (side * (bo + 11.2 - 0.55)) + sm.tx * lz;
+              const bz = sm.z + sm.rz * (side * (bo + 11.2 - 0.55)) + sm.tz * lz;
+              concreteParts[sec].push(boxAt(bl, 0.14, 1.05, bx, by, bz, yaw));
+              // rail: top bar, mid bar and end posts
+              metalParts[sec].push(boxAt(bl, 0.06, 0.05, bx - sm.rx * side * 0.42, by + 1.0, bz - sm.rz * side * 0.42, yaw));
+              metalParts[sec].push(boxAt(bl, 0.045, 0.04, bx - sm.rx * side * 0.42, by + 0.55, bz - sm.rz * side * 0.42, yaw));
+              for (const e of [-bl * 0.46, 0, bl * 0.46]) {
+                metalParts[sec].push(boxAt(0.05, 1.0, 0.05, bx - sm.rx * side * 0.42 + sm.tx * e, by + 0.5, bz - sm.rz * side * 0.42 + sm.tz * e, yaw));
+              }
+            }
+          }
+        }
+        // Recessed shop door with frame beside the glass
+        {
+          const dlz = -(w / 2 - 1.0);
+          const dx = sm.x + sm.rx * (side * (bo + 11.2 + 0.2)) + sm.tx * dlz;
+          const dz = sm.z + sm.rz * (side * (bo + 11.2 + 0.2)) + sm.tz * dlz;
+          const dg = boxAt(1.05, 2.2, 0.12, dx, ground + 1.12, dz, yaw);
+          metalParts[sec].push(dg);
+          concreteParts[sec].push(boxAt(1.35, 0.14, 0.22, dx, ground + 2.3, dz, yaw));
+          concreteParts[sec].push(boxAt(0.12, 2.3, 0.22, dx, ground + 1.15, dz, yaw));
         }
         // cornice / roof slab
         const top = ground + baseH + h;

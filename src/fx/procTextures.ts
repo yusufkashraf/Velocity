@@ -791,7 +791,7 @@ export function makeLeafClusterTexture(seed = 67, hue = 0): THREE.CanvasTexture 
     ctx.stroke();
   }
   // Dense clump of leaves with lighter sunlit tops and darker undersides
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 380; i++) {
     const a = rng() * Math.PI * 2;
     const r = Math.pow(rng(), 0.62) * 104;
     const x = 128 + Math.cos(a) * r;
@@ -804,7 +804,17 @@ export function makeLeafClusterTexture(seed = 67, hue = 0): THREE.CanvasTexture 
     const lh = 2.6 + rng() * 4.2;
     ctx.fillStyle = `rgba(${Math.min(200, rr) | 0},${Math.min(196, g) | 0},${26 + shade * 0.36 | 0},0.96)`;
     ctx.beginPath();
-    ctx.ellipse(x, y, lw, lh, rot, 0, Math.PI * 2);
+    if (rng() < 0.45) {
+      // Pointed leaf: two arcs meeting at the tip
+      ctx.ellipse(x, y, lw, lh, rot, 0, Math.PI * 2);
+    } else {
+      // Long lanceolate leaf
+      const c0 = Math.cos(rot) * lw, s0 = Math.sin(rot) * lw;
+      const nx2 = -Math.sin(rot) * lh, ny2 = Math.cos(rot) * lh;
+      ctx.moveTo(x - c0, y - s0);
+      ctx.quadraticCurveTo(x + nx2 * 1.5, y + ny2 * 1.5, x + c0, y + s0);
+      ctx.quadraticCurveTo(x - nx2 * 1.5, y - ny2 * 1.5, x - c0, y - s0);
+    }
     ctx.fill();
     // Midrib highlight
     if (rng() < 0.5) {
@@ -818,11 +828,11 @@ export function makeLeafClusterTexture(seed = 67, hue = 0): THREE.CanvasTexture 
   }
   // A few gaps of sky at the edges keep the silhouette broken
   ctx.globalCompositeOperation = 'destination-out';
-  for (let i = 0; i < 55; i++) {
+  for (let i = 0; i < 110; i++) {
     const a = rng() * Math.PI * 2;
-    const r = 56 + rng() * 66;
+    const r = 40 + rng() * 88;
     ctx.beginPath();
-    ctx.ellipse(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, 4 + rng() * 8, 3 + rng() * 6, rng() * 3, 0, Math.PI * 2);
+    ctx.ellipse(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, 5 + rng() * 11, 4 + rng() * 8, rng() * 3, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalCompositeOperation = 'source-over';

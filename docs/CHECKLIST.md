@@ -2867,3 +2867,68 @@ Preset table (calls / triangles):
 - Distant alpine peaks are smooth and pale under fog; rock strata are weak at distance.
 - Desert start straight has little visible vegetation and plain white pit walls.
 - Full shot set (close, hood, orbit, start, night, rain, per-car cockpit) and docs/SHOTS.md stale shots were not all re-rendered this round.
+
+
+## 20. Structures and close-up round
+
+Scope: scenery only. Cars, cockpits, physics, handling, audio, HUD, menus, track layouts and
+driving colliders unchanged.
+
+| # | Item | Status | Where / result |
+| --- | --- | --- | --- |
+| 1 | Crowd | Done | `TracksideDetail.ts`: people are built from real parts: tapered torso, rounded shoulders, hips, upper and lower arms, thighs, shins and shoes, neck. Two poses (arms down, arm raised), separate head, hair cap, billed cap, scarf and occasional flag. Muted shirt/cap/flag colours, varied scale and skin tones. Materials get a small instanced bob/sway shader driven by `Track.setSway -> TracksideDetail.setTime`. Crowd stays in `detailGroup` (Medium+; heaviest on High/Ultra). |
+| 2 | Grandstands | Done | Painted seat blocks (four-colour pattern alternating by row), concrete stair treads in both aisles, stepped handrails and posts, entry tunnels with concrete frames and dark openings, plus the existing tiers, back wall, roof, trusses and columns. |
+| 3 | Pit building | Done | `Track.buildPit`: full rebuild: textured concrete-panel walls with joints and stains, plinth, parapet, roof plant (AC boxes, vents, dish), recessed glazing band with sill/head and mullions, four garage roller shutters with frames, side door, upper balcony with glass balustrade and brackets, pit-lane canopy on steel columns, live timing screen, VELOCITY PIT fascia sign, wall AC units, jointed pit wall with caps, marshal table. |
+| 4 | Urban facades | Done | `UrbanScenery.ts`: balconies with concrete slabs, rails and posts on upper floors of many buildings; recessed shop door with frame beside the shop glass (facades already had recessed windows, sills, ledges, floor bands, shopfronts, awnings, readable sign atlas, roof plant and lit night windows). |
+| 5 | Tyre walls | Done | `TracksideDetail.ts`: stacked tyres are real torus rings; every fourth stack has a painted red/white top tyre. Other barrier walls keep concrete panel caps/joints; sponsor boards keep worn edges. |
+| 6 | Foliage close-up | Done | `vegetation.ts` + `procTextures.ts`: leaf card texture now 380 leaves with lanceolate and oval shapes, midribs and more edge gaps; card geometry has per-card/per-vertex shade (sunlit tops, darker undersides); conifer boughs, bark and grass unchanged. |
+| 7 | Tree LODs | Done | Species accept a LOD level 0/1/2 (full clusters, fewer/smaller set, large cheap cards). `Track.addTreeLods` splits each scatter set by lateral distance (<30 m, <62 m, beyond) into three crown instanced meshes per species; trunks use one geometry. Palms have no LOD yet. |
+| 8 | Alpine peaks | Done | `makeAlpinePeakGeometry`: snow follows gullies via ridged noise and slope; rock strata contrast raised; peak material darker blue-grey; peaks moved closer/taller; alpine fog far 1500 m with farther fog near. Still not true cliff faces. |
+| 9 | Desert | Done | More dry scrub cards (760), denser dry grass tufts (1250, tighter spread near run-off), warmer fog (0xe8c48f, far 1050 m). Dune ripples/crests were already in the sand splat. |
+
+### Measured after (high preset, 1 car, chase view, 1024x640, 1 warmup + 1 frame)
+
+| Map | Calls | Triangles | ms |
+| --- | --- | --- | --- |
+| coast | 372 | 1,375,530 | 16.9 |
+| alpine | 357 | 1,173,308 | 9.6 |
+| forest | 359 | 1,240,096 | 19.4 |
+| desert | 307 | 615,814 | 7.2 |
+| urban | 383 | 960,694 | 7.0 |
+| endless highway | 168 | 86,070 | 17.6 |
+| endless mountain | 175 | 137,044 | 1266 (first-frame outlier) |
+| endless scenic | 195 | 108,644 | 16.8 |
+
+Draw calls roughly doubled versus the last round (coast 193 -> 372) because of the pit building
+parts, extra crowd meshes and three LOD crown meshes per species. Triangle counts rose because
+near trees now carry more cards.
+
+Preset calls / triangles (Low, Medium, Ultra; High above):
+- coast: 286 / 461,675; 367 / 1,375,500; 372 / 1,375,530
+- alpine: 281 / 415,481; 353 / 1,173,290; 357 / 1,173,308
+- forest: 281 / 413,880; 356 / 1,240,090; 359 / 1,240,096
+- desert: 262 / 248,350; 289 / 615,628; 317 / 615,926
+- urban: 306 / 287,693; 375 / 960,628; 383 / 960,694
+- endless highway: 116 / 55,437; 216 / 99,786; 288 / 119,014
+- endless mountain: 130 / 74,047; 202 / 172,746; 229 / 189,094
+- endless scenic: 118 / 58,117; 181 / 102,394; 248 / 130,512
+
+### Verification (after)
+
+- typecheck, build: pass.
+- Coast AI harness: best range 50.458-50.708 s, 0 resets, 0 off-track.
+- Coast race harness: winner R. VEGA, player P5, 0 DNF, spread 4.217 s.
+- Launch tests: pass.
+- Endless streaming probe: max frame 8.0 / 8.1 / 11.6 ms (highway/mountain/scenic), max stage 6.8 / 8.1 / 10.4 ms; all below one frame.
+- Audio probe: pass, 0 clipping. Console errors/warnings: 0.
+- Shots re-rendered and read this round: `coast_chase`, `alpine_chase`, `forest_chase`, `desert_chase`, `urban_chase`. The full shot set (close, hood, cockpit, orbit, start, night, rain, endless, per-car cockpit) was NOT re-rendered this turn; those files remain from earlier passes.
+
+### Still weak (honest)
+
+- Crowd is still clearly low-poly when seen close, and call count is high.
+- Pit building is a single building and is built from many small meshes; it adds draw calls.
+- Peaks are better shaded but still smooth geometry without real cliff faces or haze layers.
+- Desert start straight shows a plain white shelter wall on the left and little roadside scrub in that exact camera view.
+- Urban facade balconies are merged geometry, not individually modeled; shops/doors are simple.
+- LOD switches by placement distance only, not by camera; palms and bushes have no LOD.
+- Endless shots and full circuit view sets are stale after this change.

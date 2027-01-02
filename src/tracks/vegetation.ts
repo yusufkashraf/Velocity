@@ -48,7 +48,16 @@ function branch(fromY: number, toX: number, toY: number, toZ: number, r0: number
   const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
   g.applyQuaternion(q);
   g.translate(a.x, a.y, a.z);
+  paintWhite(g);
   return g;
+}
+
+/** Fill a neutral white vertex colour so parts merge with card geometry. */
+function paintWhite(g: THREE.BufferGeometry): void {
+  const n = g.getAttribute('position').count;
+  const c = new Float32Array(n * 3);
+  c.fill(1);
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -73,6 +82,7 @@ export function makeFoliageMaterial(kind: 'leaf' | 'conifer' = 'leaf', tint = 0x
     map,
     color: tint,
     alphaTest: 0.42,
+    vertexColors: true,
     side: THREE.DoubleSide,
     roughness: 0.86,
     metalness: 0,
@@ -110,12 +120,15 @@ function cardCloud(
   cardW: number,
   cardH: number,
   seed: number,
-  opts: { droop?: number; upright?: number; flatY?: number } = {},
+  opts: { droop?: number; upright?: number; flatY?: number; lod?: number } = {},
 ): THREE.BufferGeometry {
   const pos: number[] = [];
   const uv: number[] = [];
   const nor: number[] = [];
+  const col: number[] = [];
   const idx: number[] = [];
+  const lod = opts.lod ?? 0;
+  const cardsHere = lod === 0 ? perSpot : Math.max(1, perSpot - 1);
   let s = seed >>> 0;
   const rnd = (): number => {
     s = (s * 1664525 + 1013904223) >>> 0;
@@ -123,7 +136,7 @@ function cardCloud(
   };
   let vi = 0;
   for (const [cx, cy, cz, r] of spots) {
-    for (let k = 0; k < perSpot; k++) {
+    for (let k = 0; k < cardsHere; k++) {
       // Card centre inside the cluster volume (biased to the outer shell)
       const a = rnd() * Math.PI * 2;
       const elev = (rnd() - 0.5) * 1.5;
@@ -153,10 +166,14 @@ function cardCloud(
         [w / 2, h / 2, 1, 0],
         [-w / 2, h / 2, 0, 0],
       ];
+      // Per-card shade: lighter sunlit top, darker shaded underside; plus random tone per card
+      const tone = 0.78 + rnd() * 0.34;
       for (const [lx, ly, u, v] of corners) {
         pos.push(px + ux * lx + vx * ly, py + uy * lx + vy * ly, pz + uz * lx + vz * ly);
         uv.push(u, v);
         nor.push(nx / nl, ny / nl, nz / nl);
+        const sh = tone * (0.72 + (1 - v) * 0.38);
+        col.push(sh, sh, sh * 0.94);
       }
       idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
       vi += 4;
@@ -166,6 +183,7 @@ function cardCloud(
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx);
   g.computeBoundingSphere();
   return g;
@@ -232,7 +250,7 @@ export function makePalmGeometries(frondMat: THREE.Material, trunkMat: THREE.Mat
 // Cypress: tall narrow dark evergreen column of dense foliage cards
 // ---------------------------------------------------------------------------------------------
 
-export function makeCypressGeometries(): TreeGeometrySet {
+export function makeCypressGeometries(lod: 0 | 1 | 2 = 0): TreeGeometrySet {
   const trunk = merge([
     (() => {
       const g = new THREE.CylinderGeometry(0.11, 0.2, 2.2, 6);
@@ -245,7 +263,7 @@ export function makeCypressGeometries(): TreeGeometrySet {
     const t = i / 8;
     spots.push([0, 1.6 + t * 6.0, 0, 0.62 * (1 - t * 0.62) + 0.14]);
   }
-  const crown = cardCloud(spots, 5, 1.5, 2.3, 131, { upright: 0.85, flatY: 0.8 });
+  const crown = cardCloud(spots, lod === 0 ? 5 : lod === 1 ? 3 : 2, lod === 2 ? 3.2 : 1.5, lod === 2 ? 4.0 : 2.3, 131, { upright: 0.85, flatY: 0.8, lod });
   return { trunk, crown };
 }
 
@@ -253,10 +271,11 @@ export function makeCypressGeometries(): TreeGeometrySet {
 // Coastal pine: bare lower trunk, spreading limbs, layered umbrella canopy
 // ---------------------------------------------------------------------------------------------
 
-export function makePineGeometries(): TreeGeometrySet {
+export function makePineGeometries(lod: 0 | 1 | 2 = 0): TreeGeometrySet {
   const trunkParts: THREE.BufferGeometry[] = [];
   const t0 = new THREE.CylinderGeometry(0.14, 0.28, 6.4, 7);
   t0.translate(0, 3.2, 0);
+  paintWhite(t0);
   trunkParts.push(t0);
   trunkParts.push(branch(4.5, 1.7, 6.4, 0.4, 0.1, 0.05, 5));
   trunkParts.push(branch(4.9, -1.5, 6.7, -0.8, 0.1, 0.05, 5));
@@ -271,7 +290,7 @@ export function makePineGeometries(): TreeGeometrySet {
     [-0.4, 7.2, -1.7, 1.25],
     [0.9, 7.9, -0.5, 1.25],
   ];
-  const crown = cardCloud(spots, 4, 2.3, 1.7, 151, { flatY: 0.45 });
+  const crown = cardCloud(spots, lod === 0 ? 5 : lod === 1 ? 3 : 2, lod === 2 ? 4.0 : 2.3, lod === 2 ? 3.0 : 1.7, 151, { flatY: 0.45, lod });
   return { trunk, crown };
 }
 
@@ -279,10 +298,11 @@ export function makePineGeometries(): TreeGeometrySet {
 // Broadleaf oak: short thick trunk, spreading limbs, wide rounded leaf canopy
 // ---------------------------------------------------------------------------------------------
 
-export function makeOakGeometries(): TreeGeometrySet {
+export function makeOakGeometries(lod: 0 | 1 | 2 = 0): TreeGeometrySet {
   const trunkParts: THREE.BufferGeometry[] = [];
   const t0 = new THREE.CylinderGeometry(0.26, 0.42, 2.8, 7);
   t0.translate(0, 1.4, 0);
+  paintWhite(t0);
   trunkParts.push(t0);
   trunkParts.push(branch(2.2, 1.3, 3.9, 0.6, 0.2, 0.1, 5));
   trunkParts.push(branch(2.4, -1.2, 4.1, -0.9, 0.19, 0.1, 5));
@@ -297,7 +317,7 @@ export function makeOakGeometries(): TreeGeometrySet {
     [-0.4, 5.0, -1.9, 1.45],
     [0.6, 6.4, 0.2, 1.35],
   ];
-  const crown = cardCloud(spots, 5, 2.5, 2.2, 171, { flatY: 0.95 });
+  const crown = cardCloud(spots, lod === 0 ? 6 : lod === 1 ? 3 : 2, lod === 2 ? 4.2 : 2.5, lod === 2 ? 3.8 : 2.2, 171, { flatY: 0.95, lod });
   return { trunk, crown };
 }
 
@@ -420,10 +440,11 @@ export function makeDryGrassTuftTexture(): THREE.CanvasTexture {
 // Alpine spruce: tall bare lower trunk, whorls of branches, layered drooping needle boughs
 // ---------------------------------------------------------------------------------------------
 
-export function makeAlpineSpruceGeometries(): TreeGeometrySet {
+export function makeAlpineSpruceGeometries(lod: 0 | 1 | 2 = 0): TreeGeometrySet {
   const trunkParts: THREE.BufferGeometry[] = [];
   const t0 = new THREE.CylinderGeometry(0.1, 0.28, 13.0, 6);
   t0.translate(0, 6.5, 0);
+  paintWhite(t0);
   trunkParts.push(t0);
   // A few bare lower branches
   for (let k = 0; k < 5; k++) {
@@ -447,7 +468,7 @@ export function makeAlpineSpruceGeometries(): TreeGeometrySet {
     }
   }
   spots.push([0, 12.5, 0, 0.35]);
-  const crown = cardCloud(spots, 3, 2.0, 1.65, 231, { droop: 0.62, flatY: 0.55 });
+  const crown = cardCloud(spots, lod === 0 ? 3 : lod === 1 ? 2 : 1, lod === 2 ? 3.4 : 2.0, lod === 2 ? 2.8 : 1.65, 231, { droop: 0.62, flatY: 0.55, lod });
   return { trunk, crown };
 }
 
@@ -455,10 +476,11 @@ export function makeAlpineSpruceGeometries(): TreeGeometrySet {
 // Forest broadleaf: tall clear trunk, spreading limbs and a wide high leaf canopy
 // ---------------------------------------------------------------------------------------------
 
-export function makeForestTreeGeometries(): TreeGeometrySet {
+export function makeForestTreeGeometries(lod: 0 | 1 | 2 = 0): TreeGeometrySet {
   const trunkParts: THREE.BufferGeometry[] = [];
   const t0 = new THREE.CylinderGeometry(0.2, 0.38, 7.6, 7);
   t0.translate(0, 3.8, 0);
+  paintWhite(t0);
   trunkParts.push(t0);
   trunkParts.push(branch(5.2, 2.0, 7.6, 0.9, 0.17, 0.08, 5));
   trunkParts.push(branch(5.6, -1.8, 7.9, -1.0, 0.16, 0.08, 5));
@@ -475,7 +497,7 @@ export function makeForestTreeGeometries(): TreeGeometrySet {
     [1.5, 10.5, -1.6, 1.6],
     [-1.3, 10.2, 1.4, 1.6],
   ];
-  const crown = cardCloud(spots, 5, 3.1, 2.6, 251, { flatY: 0.9 });
+  const crown = cardCloud(spots, lod === 0 ? 6 : lod === 1 ? 3 : 2, lod === 2 ? 5.4 : 3.1, lod === 2 ? 4.6 : 2.6, 251, { flatY: 0.9, lod });
   return { trunk, crown };
 }
 

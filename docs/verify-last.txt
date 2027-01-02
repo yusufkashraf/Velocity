@@ -1,5 +1,5 @@
 # Velocity verification
-date: 2027-01-02T18:53:33.740Z
+date: 2027-01-02T19:42:55.266Z
 
 Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
 ## Coast AI harness (Expert, 2 laps, seed 777, solo)
@@ -32,15 +32,39 @@ Console errors/warnings during harness runs: 0
 Wrote docs/verify-last.txt
 
 # Velocity verification
-date: 2027-01-02T18:55:38.563Z
+date: 2027-01-02T19:44:12.508Z
 
 Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+## Launch tests (Kestrel and Aurelia, TC on/off)
+| Car | TC | Rev | 0–100 km/h (s) | 0–100 m (s) | Launch rpm | Spin (s) |
+| --- | --- | --- | --- | --- | --- | --- |
+| kestrel | on | 25% | 3.183 | 4.925 | 2424 | 0.03 |
+| kestrel | on | 65% | 2.875 | 4.625 | 6053 | 0.08 |
+| kestrel | on | 75% | 2.967 | 4.717 | 6962 | 0.25 |
+| kestrel | on | 90% | 2.933 | 4.683 | 8400 | 0.23 |
+| kestrel | on | limiter | 2.933 | 4.683 | 9118 | 0.23 |
+| kestrel | off | 25% | 3.600 | 5.208 | 2424 | 0.68 |
+| kestrel | off | 65% | 3.017 | 4.717 | 6053 | 0.84 |
+| kestrel | off | 75% | 2.958 | 4.667 | 6962 | 1.12 |
+| kestrel | off | 90% | 3.142 | 4.833 | 8400 | 1.33 |
+| kestrel | off | limiter | 3.283 | 4.975 | 9118 | 1.02 |
+| aurelia | on | 25% | 3.458 | 5.125 | 2255 | 0.01 |
+| aurelia | on | 65% | 3.175 | 4.842 | 5704 | 0.01 |
+| aurelia | on | 75% | 3.067 | 4.742 | 6500 | 0.06 |
+| aurelia | on | 90% | 3.133 | 4.800 | 7677 | 0.28 |
+| aurelia | on | limiter | 3.192 | 4.858 | 8455 | 0.19 |
+| aurelia | off | 25% | 3.600 | 5.200 | 2255 | 0.85 |
+| aurelia | off | 65% | 3.308 | 4.917 | 5704 | 0.97 |
+| aurelia | off | 75% | 3.058 | 4.733 | 6500 | 1.39 |
+| aurelia | off | 90% | 3.200 | 4.800 | 7677 | 1.38 |
+| aurelia | off | limiter | 3.358 | 4.958 | 8455 | 1.92 |
+
 ## Endless streaming probe (2.5 m per frame, 1800 frames = 4.5 km per mode, update(s, 6, 4))
 | Mode | Frames with work | Median frame (ms) | p95 (ms) | Max frame (ms) | Max stage (ms) | Max chunk total (ms) | Live chunks | Built / unloaded |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| highway | 72 | 3.4 | 5.4 | 6 | 5.4 | 12.1 | 10 | 45 / 43 |
-| mountain | 82 | 1.9 | 4.2 | 4.5 | 3.9 | 6.8 | 10 | 75 / 73 |
-| scenic | 71 | 2.1 | 5.4 | 5.9 | 5.3 | 10.2 | 9 | 52 / 50 |
+| highway | 82 | 3.7 | 6.2 | 8 | 6.8 | 10.6 | 10 | 45 / 43 |
+| mountain | 88 | 2.5 | 5.4 | 8.1 | 8.1 | 11.5 | 10 | 75 / 73 |
+| scenic | 58 | 1.8 | 4.4 | 11.6 | 10.4 | 11.8 | 9 | 52 / 50 |
 
 Console errors/warnings during harness runs: 0
 
@@ -48,47 +72,47 @@ Console errors/warnings during harness runs: 0
 exit 0
 === SPECTRUM PROBE: idle / mid / redline (throttle full at mid + redline, 8 % idle) ===
   idle 1200 rpm: firing expected 100.00 Hz, measured 99.59 Hz (-0.41%) | dom 99.6 Hz (1x) | centroid 236 Hz | high>1k 0.017 | rms 0.03053
-  mid  4850 rpm: firing expected 404.17 Hz, measured 403.75 Hz (-0.10%) | dom 1818.2 Hz (4x) | centroid 1977 Hz | high>1k 0.779 | rms 0.16372
-  red   8500 rpm: firing expected 708.33 Hz, measured 707.90 Hz (-0.06%) | dom 2125.1 Hz (3x) | centroid 2461 Hz | high>1k 0.988 | rms 0.26297
-  events: limiter depth 0.617, TC depth 0.51, lift pops 15, lift BOV 0, upshift pops 1
-  mix cockpit vs exterior: rms -6.26 dB, centroid x0.97, high-share x0.71 | peak cockpit 0.7963 exterior 0.8625 | clipping 0/0
+  mid  4850 rpm: firing expected 404.17 Hz, measured 403.75 Hz (-0.10%) | dom 1818.2 Hz (4x) | centroid 1977 Hz | high>1k 0.779 | rms 0.16375
+  red   8500 rpm: firing expected 708.33 Hz, measured 707.90 Hz (-0.06%) | dom 2125.1 Hz (3x) | centroid 2457 Hz | high>1k 0.988 | rms 0.26276
+  events: limiter depth 0.606, TC depth 0.538, lift pops 19, lift BOV 0, upshift pops 1
+  mix cockpit vs exterior: rms -6.43 dB, centroid x0.98, high-share x0.71 | peak cockpit 0.8058 exterior 0.8696 | clipping 0/0
   idle 1100 rpm: firing expected 55.00 Hz, measured 55.18 Hz (+0.33%) | dom 82.1 Hz (1x) | centroid 172 Hz | high>1k 0.009 | rms 0.02792
-  mid  5175 rpm: firing expected 258.75 Hz, measured 258.40 Hz (-0.14%) | dom 1164.1 Hz (4x) | centroid 1394 Hz | high>1k 0.697 | rms 0.1609
-  red   9250 rpm: firing expected 462.50 Hz, measured 462.96 Hz (+0.10%) | dom 1387.5 Hz (3x) | centroid 1861 Hz | high>1k 0.796 | rms 0.25086
-  events: limiter depth 0.633, TC depth 0.511, lift pops 22, lift BOV 0, upshift pops 1
-  mix cockpit vs exterior: rms -3.64 dB, centroid x0.81, high-share x0.54 | peak cockpit 0.7915 exterior 0.8721 | clipping 0/0
+  mid  5175 rpm: firing expected 258.75 Hz, measured 258.40 Hz (-0.14%) | dom 1164.1 Hz (4x) | centroid 1393 Hz | high>1k 0.697 | rms 0.16091
+  red   9250 rpm: firing expected 462.50 Hz, measured 462.96 Hz (+0.10%) | dom 1387.5 Hz (3x) | centroid 1861 Hz | high>1k 0.796 | rms 0.25087
+  events: limiter depth 0.652, TC depth 0.512, lift pops 19, lift BOV 0, upshift pops 1
+  mix cockpit vs exterior: rms -3.69 dB, centroid x0.8, high-share x0.54 | peak cockpit 0.7894 exterior 0.8717 | clipping 0/0
   idle  950 rpm: firing expected 47.50 Hz, measured 47.10 Hz (-0.83%) | dom 47.1 Hz (1x) | centroid 97 Hz | high>1k 0.001 | rms 0.02928
-  mid  3975 rpm: firing expected 198.75 Hz, measured 199.18 Hz (+0.22%) | dom 199.2 Hz (1x) | centroid 1010 Hz | high>1k 0.304 | rms 0.13864
-  red   7000 rpm: firing expected 350.00 Hz, measured 349.91 Hz (-0.02%) | dom 1049.7 Hz (3x) | centroid 1748 Hz | high>1k 0.811 | rms 0.23222
-  events: limiter depth 0.579, TC depth 0.461, lift pops 15, lift BOV 1, upshift pops 1
-  mix cockpit vs exterior: rms -1.81 dB, centroid x1.58, high-share x0.99 | peak cockpit 0.8298 exterior 0.8759 | clipping 0/0
+  mid  3975 rpm: firing expected 198.75 Hz, measured 199.18 Hz (+0.22%) | dom 199.2 Hz (1x) | centroid 1011 Hz | high>1k 0.306 | rms 0.13869
+  red   7000 rpm: firing expected 350.00 Hz, measured 349.91 Hz (-0.02%) | dom 1049.7 Hz (3x) | centroid 1748 Hz | high>1k 0.81 | rms 0.23194
+  events: limiter depth 0.57, TC depth 0.452, lift pops 20, lift BOV 1, upshift pops 1
+  mix cockpit vs exterior: rms -1.83 dB, centroid x1.56, high-share x0.97 | peak cockpit 0.8402 exterior 0.8769 | clipping 0/0
   idle 1000 rpm: firing expected 66.67 Hz, measured 67.29 Hz (+0.94%) | dom 16.1 Hz (0.5x) | centroid 84 Hz | high>1k 0 | rms 0.03086
-  mid  4250 rpm: firing expected 283.33 Hz, measured 283.97 Hz (+0.22%) | dom 425.3 Hz (2x) | centroid 645 Hz | high>1k 0.228 | rms 0.14595
+  mid  4250 rpm: firing expected 283.33 Hz, measured 283.97 Hz (+0.22%) | dom 425.3 Hz (2x) | centroid 645 Hz | high>1k 0.227 | rms 0.14594
   red   7500 rpm: firing expected 500.00 Hz, measured 500.65 Hz (+0.13%) | dom 500.6 Hz (1x) | centroid 1003 Hz | high>1k 0.325 | rms 0.2379
-  events: limiter depth 0.668, TC depth 0.544, lift pops 21, lift BOV 0, upshift pops 1
-  mix cockpit vs exterior: rms -1.05 dB, centroid x0.68, high-share x0.23 | peak cockpit 0.7891 exterior 0.8626 | clipping 0/0
+  events: limiter depth 0.672, TC depth 0.514, lift pops 25, lift BOV 0, upshift pops 1
+  mix cockpit vs exterior: rms -1.06 dB, centroid x0.68, high-share x0.22 | peak cockpit 0.7993 exterior 0.8653 | clipping 0/0
   idle 1150 rpm: firing expected 95.83 Hz, measured 95.55 Hz (-0.29%) | dom 95.6 Hz (1x) | centroid 221 Hz | high>1k 0.016 | rms 0.02962
-  mid  4825 rpm: firing expected 402.08 Hz, measured 402.40 Hz (+0.08%) | dom 1205.9 Hz (3x) | centroid 1871 Hz | high>1k 0.78 | rms 0.16573
-  red   8500 rpm: firing expected 708.33 Hz, measured 707.90 Hz (-0.06%) | dom 2125.1 Hz (3x) | centroid 2321 Hz | high>1k 0.981 | rms 0.25498
-  events: limiter depth 0.63, TC depth 0.481, lift pops 16, lift BOV 0, upshift pops 1
-  mix cockpit vs exterior: rms -5.5 dB, centroid x1.1, high-share x0.73 | peak cockpit 0.8073 exterior 0.8599 | clipping 0/0
+  mid  4825 rpm: firing expected 402.08 Hz, measured 402.40 Hz (+0.08%) | dom 1205.9 Hz (3x) | centroid 1872 Hz | high>1k 0.78 | rms 0.16585
+  red   8500 rpm: firing expected 708.33 Hz, measured 707.90 Hz (-0.06%) | dom 2125.1 Hz (3x) | centroid 2318 Hz | high>1k 0.981 | rms 0.2548
+  events: limiter depth 0.612, TC depth 0.496, lift pops 20, lift BOV 0, upshift pops 1
+  mix cockpit vs exterior: rms -5.41 dB, centroid x1.08, high-share x0.72 | peak cockpit 0.8154 exterior 0.8721 | clipping 0/0
   idle  950 rpm: firing expected 63.33 Hz, measured 63.25 Hz (-0.13%) | dom 16.1 Hz (0.5x) | centroid 96 Hz | high>1k 0.001 | rms 0.03067
-  mid  3975 rpm: firing expected 265.00 Hz, measured 265.13 Hz (+0.05%) | dom 795.4 Hz (3x) | centroid 839 Hz | high>1k 0.306 | rms 0.1513
-  red   7000 rpm: firing expected 466.67 Hz, measured 467.00 Hz (+0.07%) | dom 699.8 Hz (1x) | centroid 1337 Hz | high>1k 0.46 | rms 0.24387
-  events: limiter depth 0.601, TC depth 0.493, lift pops 14, lift BOV 1, upshift pops 1
-  mix cockpit vs exterior: rms -2.02 dB, centroid x1.29, high-share x0.72 | peak cockpit 0.8376 exterior 0.869 | clipping 0/0
+  mid  3975 rpm: firing expected 265.00 Hz, measured 265.13 Hz (+0.05%) | dom 795.4 Hz (3x) | centroid 840 Hz | high>1k 0.306 | rms 0.15135
+  red   7000 rpm: firing expected 466.67 Hz, measured 467.00 Hz (+0.07%) | dom 699.8 Hz (1x) | centroid 1331 Hz | high>1k 0.458 | rms 0.24341
+  events: limiter depth 0.595, TC depth 0.469, lift pops 15, lift BOV 1, upshift pops 1
+  mix cockpit vs exterior: rms -2 dB, centroid x1.33, high-share x0.76 | peak cockpit 0.8192 exterior 0.8659 | clipping 0/0
   idle  950 rpm: firing expected 63.33 Hz, measured 63.25 Hz (-0.13%) | dom 16.1 Hz (0.5x) | centroid 91 Hz | high>1k 0 | rms 0.03105
-  mid  4375 rpm: firing expected 291.67 Hz, measured 292.04 Hz (+0.13%) | dom 437.4 Hz (1x) | centroid 822 Hz | high>1k 0.321 | rms 0.15121
-  red   7800 rpm: firing expected 520.00 Hz, measured 519.49 Hz (-0.10%) | dom 780.6 Hz (2x) | centroid 1223 Hz | high>1k 0.371 | rms 0.24194
-  events: limiter depth 0.671, TC depth 0.498, lift pops 18, lift BOV 0, upshift pops 1
-  mix cockpit vs exterior: rms -1.28 dB, centroid x0.67, high-share x0.21 | peak cockpit 0.8001 exterior 0.8687 | clipping 0/0
-  idle 1000 rpm: firing expected 66.67 Hz, measured 67.29 Hz (+0.94%) | dom 67.3 Hz (1x) | centroid 167 Hz | high>1k 0.006 | rms 0.02975
-  mid  4250 rpm: firing expected 283.33 Hz, measured 283.97 Hz (+0.22%) | dom 1274.5 Hz (4x) | centroid 1405 Hz | high>1k 0.58 | rms 0.17159
-  red   7500 rpm: firing expected 500.00 Hz, measured 500.65 Hz (+0.13%) | dom 1500.6 Hz (3x) | centroid 1886 Hz | high>1k 0.722 | rms 0.2579
-  events: limiter depth 0.597, TC depth 0.51, lift pops 17, lift BOV 1, upshift pops 1
-  mix cockpit vs exterior: rms -3.14 dB, centroid x1.35, high-share x0.78 | peak cockpit 0.8469 exterior 0.8766 | clipping 0/0
+  mid  4375 rpm: firing expected 291.67 Hz, measured 292.04 Hz (+0.13%) | dom 437.4 Hz (1x) | centroid 822 Hz | high>1k 0.321 | rms 0.15123
+  red   7800 rpm: firing expected 520.00 Hz, measured 519.49 Hz (-0.10%) | dom 780.6 Hz (2x) | centroid 1222 Hz | high>1k 0.371 | rms 0.24202
+  events: limiter depth 0.674, TC depth 0.492, lift pops 21, lift BOV 0, upshift pops 1
+  mix cockpit vs exterior: rms -1.25 dB, centroid x0.67, high-share x0.21 | peak cockpit 0.7964 exterior 0.8665 | clipping 0/0
+  idle 1000 rpm: firing expected 66.67 Hz, measured 67.29 Hz (+0.94%) | dom 67.3 Hz (1x) | centroid 167 Hz | high>1k 0.006 | rms 0.02976
+  mid  4250 rpm: firing expected 283.33 Hz, measured 283.97 Hz (+0.22%) | dom 1274.5 Hz (4x) | centroid 1404 Hz | high>1k 0.579 | rms 0.17152
+  red   7500 rpm: firing expected 500.00 Hz, measured 500.65 Hz (+0.13%) | dom 1500.6 Hz (3x) | centroid 1883 Hz | high>1k 0.722 | rms 0.25807
+  events: limiter depth 0.589, TC depth 0.516, lift pops 16, lift BOV 1, upshift pops 1
+  mix cockpit vs exterior: rms -3.18 dB, centroid x1.34, high-share x0.77 | peak cockpit 0.8311 exterior 0.8675 | clipping 0/0
 === UPDATE COST (player + 5 AI other cars, per frame) ===
-  avg 0.073 ms, p95 0.2 ms, engine-section avg 0.067 ms, other voices 5
+  avg 0.065 ms, p95 0.2 ms, engine-section avg 0.06 ms, other voices 5
 === LIVE GAME AUDIO CHECK ===
 
 

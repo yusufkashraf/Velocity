@@ -149,8 +149,10 @@ function makeAlpinePeakGeometry(seed = 11): THREE.BufferGeometry {
       const slope = Math.hypot(hx, hz);
       const n = vnoise(x * 3.1 + 2.0 + s, z * 3.1 + 7.0);
       const band = 0.5 + 0.5 * Math.sin(y * 17 + n * 7.5 + x * 1.8);
-      tmp.copy(stoneDark).lerp(stone, band * band);
-      const snowK = clamp01((y / 1.02 - 0.44 + (n - 0.5) * 0.34) * 3.8) * clamp01(1.35 - slope * 0.55);
+      tmp.copy(stoneDark).lerp(stone, band * band * 0.85 + 0.08);
+      // Snow follows the gullies: sharper ridge noise keeps low streaks of rock free of snow
+      const gully = 1 - Math.abs(vnoise(x * 4.2 + s * 1.7, z * 4.2 + 2.0) * 2 - 1);
+      const snowK = clamp01((y / 1.02 - 0.37 + (n - 0.5) * 0.22 + (gully - 0.5) * 0.34) * 4.2) * clamp01(1.5 - slope * 0.72);
       tmp.lerp(snow, snowK);
       col[k * 3] = tmp.r;
       col[k * 3 + 1] = tmp.g;
@@ -1750,6 +1752,30 @@ export class Track {
     return mesh;
   }
 
+  /**
+   * Draw a tree species with three crown LODs: full foliage cards near the track, fewer and
+   * larger cards at mid distance, very cheap cards far away. Trunks use one geometry.
+   */
+  private addTreeLods(
+    trunkGeo: THREE.BufferGeometry,
+    trunkMat: THREE.Material,
+    crowns: readonly [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry],
+    crownMat: THREE.Material,
+    items: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number; color?: THREE.Color }>,
+    pts: ScatterPoint[],
+    castShadow = true,
+  ): void {
+    this.addInstanced(trunkGeo, trunkMat, items, castShadow);
+    const bands: Array<typeof items> = [[], [], []];
+    items.forEach((it, i) => {
+      const d = Math.abs(pts[i]?.lat ?? 0);
+      bands[d < 30 ? 0 : d < 62 ? 1 : 2].push(it);
+    });
+    bands.forEach((b, k) => {
+      if (b.length) this.addInstanced(crowns[k], crownMat, b, castShadow);
+    });
+  }
+
   // =============================================================================================
   // Scenery (trees, rocks, buildings, street furniture)
   // =============================================================================================
@@ -1927,10 +1953,16 @@ export class Track {
     const crownMat = makeLeafBlobMaterial();
     const coniferMat = makeConiferMaterial(0xccdcc4);
     const palm = makePalmGeometries(frondMat, palmTrunkMat);
-    const cypress = makeCypressGeometries();
-    const pine = makePineGeometries();
-    const oak = makeOakGeometries();
-    this.disposables.push(frondTex, frondMat, woodTex, palmTrunkMat, barkMat, crownMat, coniferMat, palm.trunk, palm.crown, cypress.trunk, cypress.crown, pine.trunk, pine.crown, oak.trunk, oak.crown);
+    const cypress = makeCypressGeometries(0);
+    const cypressMid = makeCypressGeometries(1);
+    const cypressFar = makeCypressGeometries(2);
+    const pine = makePineGeometries(0);
+    const pineMid = makePineGeometries(1);
+    const pineFar = makePineGeometries(2);
+    const oak = makeOakGeometries(0);
+    const oakMid = makeOakGeometries(1);
+    const oakFar = makeOakGeometries(2);
+    this.disposables.push(frondTex, frondMat, woodTex, palmTrunkMat, barkMat, crownMat, coniferMat, palm.trunk, palm.crown, cypress.trunk, cypress.crown, cypressMid.crown, cypressFar.crown, pine.trunk, pine.crown, pineMid.crown, pineFar.crown, oak.trunk, oak.crown, oakMid.crown, oakFar.crown);
 
     const makeItems = (pts: ScatterPoint[], sMin: number, sMax: number, hMin: number, hMax: number): Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> =>
       pts.map((p) => {
@@ -1947,18 +1979,15 @@ export class Track {
 
     // Cypress: dark wind-bent evergreens on the hills and the bluff
     const cypPts = [...this.scatterCoast(rng, 190, { side: -1, minLat: bOff + 15, maxLat: 100, radius: 2.2 }), ...this.scatterCoast(rng, 60, { side: 1, minLat: bOff + 16, maxLat: 70, radius: 2.2, minY: wY + 1.6 })];
-    this.addInstanced(cypress.trunk, barkMat, makeItems(cypPts, 0.85, 1.3, 0.85, 1.35), true);
-    this.addInstanced(cypress.crown, coniferMat, makeItems(cypPts, 0.85, 1.3, 0.85, 1.35), true);
+    this.addTreeLods(cypress.trunk, barkMat, [cypress.crown, cypressMid.crown, cypressFar.crown], coniferMat, makeItems(cypPts, 0.85, 1.3, 0.85, 1.35), cypPts, true);
 
     // Coastal pines: umbrella crowns on the cliff tops inland
     const pinePts = this.scatterCoast(rng, 230, { side: -1, minLat: bOff + 16, maxLat: 110, radius: 2.4 });
-    this.addInstanced(pine.trunk, barkMat, makeItems(pinePts, 0.85, 1.35, 0.85, 1.4), true);
-    this.addInstanced(pine.crown, crownMat, makeItems(pinePts, 0.85, 1.35, 0.85, 1.4), true);
+    this.addTreeLods(pine.trunk, barkMat, [pine.crown, pineMid.crown, pineFar.crown], crownMat, makeItems(pinePts, 0.85, 1.35, 0.85, 1.4), pinePts, true);
 
     // Broadleaf oaks: denser, rounder crowns in the sheltered gullies
     const oakPts = this.scatterCoast(rng, 190, { side: -1, minLat: bOff + 15, maxLat: 90, radius: 2.4 });
-    this.addInstanced(oak.trunk, barkMat, makeItems(oakPts, 0.8, 1.25, 0.8, 1.3), true);
-    this.addInstanced(oak.crown, crownMat, makeItems(oakPts, 0.8, 1.25, 0.8, 1.3), true);
+    this.addTreeLods(oak.trunk, barkMat, [oak.crown, oakMid.crown, oakFar.crown], crownMat, makeItems(oakPts, 0.8, 1.25, 0.8, 1.3), oakPts, true);
 
     // Bushes: cliff tops, bluff and the strip behind the terrace
     const bushGeo = makeBushGeometry();
@@ -2208,10 +2237,16 @@ export class Track {
     const barkMat = makeBarkMaterial(83);
     const crownMat = makeLeafBlobMaterial();
     const coniferMat = makeConiferMaterial(0xc4d6c8);
-    const spruce = makeAlpineSpruceGeometries();
-    const pine = makePineGeometries();
-    const cypress = makeCypressGeometries();
-    this.disposables.push(woodTex, rockTex, barkMat, crownMat, coniferMat, spruce.trunk, spruce.crown, pine.trunk, pine.crown, cypress.trunk, cypress.crown);
+    const spruce = makeAlpineSpruceGeometries(0);
+    const spruceMid = makeAlpineSpruceGeometries(1);
+    const spruceFar = makeAlpineSpruceGeometries(2);
+    const pine = makePineGeometries(0);
+    const pineMid = makePineGeometries(1);
+    const pineFar = makePineGeometries(2);
+    const cypress = makeCypressGeometries(0);
+    const cypressMid = makeCypressGeometries(1);
+    const cypressFar = makeCypressGeometries(2);
+    this.disposables.push(woodTex, rockTex, barkMat, crownMat, coniferMat, spruce.trunk, spruce.crown, spruceMid.crown, spruceFar.crown, pine.trunk, pine.crown, pineMid.crown, pineFar.crown, cypress.trunk, cypress.crown, cypressMid.crown, cypressFar.crown);
 
     const place = (pts: ScatterPoint[], sMin: number, sMax: number, hMin: number, hMax: number, draw = true) =>
       pts.map((p) => {
@@ -2236,18 +2271,15 @@ export class Track {
     const snowLine = Math.max(sum / this.samples.length + 12, maxY + 3);
     const sprucePts = this.scatter(rng, 600, { minClear: 0, maxSpread: 82, radius: 2.0 }).filter((p) => p.y < snowLine + 4);
     const spruceItems = place(sprucePts, 0.75, 1.3, 0.78, 1.35);
-    this.addInstanced(spruce.trunk, barkMat, spruceItems, true);
-    this.addInstanced(spruce.crown, coniferMat, spruceItems, true);
+    this.addTreeLods(spruce.trunk, barkMat, [spruce.crown, spruceMid.crown, spruceFar.crown], coniferMat, spruceItems, sprucePts, true);
 
     // A few mountain pines and dark cypress on the upper slopes and ridge tops
     const upper = this.scatter(rng, 150, { minClear: 0, maxSpread: 110, radius: 2.2 }).filter((p) => p.y >= snowLine - 6);
     const pineItems = place(upper, 0.7, 1.1, 0.72, 1.15);
-    this.addInstanced(cypress.trunk, barkMat, pineItems, true);
-    this.addInstanced(cypress.crown, coniferMat, pineItems, true);
+    this.addTreeLods(cypress.trunk, barkMat, [cypress.crown, cypressMid.crown, cypressFar.crown], coniferMat, pineItems, upper, true);
     const ridge = this.scatter(rng, 90, { minClear: 0, maxSpread: 130, radius: 2.4 }).filter((p) => p.y >= snowLine + 2);
     const ridgeItems = place(ridge, 0.7, 1.1, 0.7, 1.15);
-    this.addInstanced(pine.trunk, barkMat, ridgeItems, true);
-    this.addInstanced(pine.crown, crownMat, ridgeItems, true);
+    this.addTreeLods(pine.trunk, barkMat, [pine.crown, pineMid.crown, pineFar.crown], crownMat, ridgeItems, ridge, true);
 
     // Boulders and outcrops: grey alpine rock blocks, many half buried in the slope
     const rockGeo = makeRockGeometry(5, 1);
@@ -2266,16 +2298,16 @@ export class Track {
     const cz = (this.bounds.minZ + this.bounds.maxZ) / 2;
     const span = Math.max(this.bounds.maxX - this.bounds.minX, this.bounds.maxZ - this.bounds.minZ);
     const peakGeo = makeAlpinePeakGeometry(11);
-    const peakMat = new THREE.MeshStandardMaterial({ map: rockTex, bumpMap: rockTex, bumpScale: 1.5, color: 0xb2bcc8, vertexColors: true, roughness: 0.95, flatShading: true });
+    const peakMat = new THREE.MeshStandardMaterial({ map: rockTex, bumpMap: rockTex, bumpScale: 1.8, color: 0x9fb0c4, vertexColors: true, roughness: 0.95, flatShading: true });
     this.disposables.push(peakGeo, peakMat);
     const peaks: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
     const peakCount = 16;
     for (let i = 0; i < peakCount; i++) {
       const a = (i / peakCount) * Math.PI * 2 + 0.3 + rng() * 0.2;
-      const r = span * (1.15 + rng() * 0.65);
-      const h = 150 + rng() * 230;
+      const r = span * (0.88 + rng() * 0.42);
+      const h = 180 + rng() * 260;
       const w = h * (0.42 + rng() * 0.2);
-      peaks.push({ x: cx + Math.cos(a) * r, y: -24 - rng() * 18, z: cz + Math.sin(a) * r, yaw: rng() * 6, sx: w, sy: h, sz: w * (0.8 + rng() * 0.3) });
+      peaks.push({ x: cx + Math.cos(a) * r, y: -26 - rng() * 20, z: cz + Math.sin(a) * r, yaw: rng() * 6, sx: w, sy: h, sz: w * (0.8 + rng() * 0.3) });
     }
     this.addInstanced(peakGeo, peakMat, peaks, false);
     this.scatterTufts(rng, 260, 22, 0x8a9878);
@@ -2288,10 +2320,16 @@ export class Track {
     const barkMat = makeBarkMaterial(85);
     const crownMat = makeLeafBlobMaterial();
     const coniferMat = makeConiferMaterial(0xb8cdb4);
-    const tree = makeForestTreeGeometries();
-    const oak = makeOakGeometries();
-    const pine = makePineGeometries();
-    this.disposables.push(woodTex, rockTex, barkMat, crownMat, coniferMat, tree.trunk, tree.crown, oak.trunk, oak.crown, pine.trunk, pine.crown);
+    const tree = makeForestTreeGeometries(0);
+    const treeMid = makeForestTreeGeometries(1);
+    const treeFar = makeForestTreeGeometries(2);
+    const oak = makeOakGeometries(0);
+    const oakMid = makeOakGeometries(1);
+    const oakFar = makeOakGeometries(2);
+    const pine = makePineGeometries(0);
+    const pineMid = makePineGeometries(1);
+    const pineFar = makePineGeometries(2);
+    this.disposables.push(woodTex, rockTex, barkMat, crownMat, coniferMat, tree.trunk, tree.crown, treeMid.crown, treeFar.crown, oak.trunk, oak.crown, oakMid.crown, oakFar.crown, pine.trunk, pine.crown, pineMid.crown, pineFar.crown);
 
     // Mixed, deeper greens: less yellow (lime) and more blue-green so the canopy is not uniform
     const greens = [
@@ -2320,18 +2358,15 @@ export class Track {
     // Dense tall broadleaf canopy right up to the barriers
     const treePts = this.scatter(rng, 720, { minClear: 0, maxSpread: 68, radius: 2.4 });
     const treeItems = items(treePts, 0.9, 1.5, 0.9, 1.42);
-    this.addInstanced(tree.trunk, barkMat, treeItems, true);
-    this.addInstanced(tree.crown, crownMat, treeItems, true);
+    this.addTreeLods(tree.trunk, barkMat, [tree.crown, treeMid.crown, treeFar.crown], crownMat, treeItems, treePts, true);
 
     // Mid-story oaks and a few tall forest pines for a broken canopy with gaps of light
     const oakPts = this.scatter(rng, 200, { minClear: 0, maxSpread: 50, radius: 2.2 });
     const oakItems = items(oakPts, 0.8, 1.25, 0.8, 1.25);
-    this.addInstanced(oak.trunk, barkMat, oakItems, true);
-    this.addInstanced(oak.crown, crownMat, oakItems, true);
+    this.addTreeLods(oak.trunk, barkMat, [oak.crown, oakMid.crown, oakFar.crown], crownMat, oakItems, oakPts, true);
     const pinePts = this.scatter(rng, 140, { minClear: 0, maxSpread: 86, radius: 2.2 });
     const pineItems = items(pinePts, 0.85, 1.3, 0.9, 1.35);
-    this.addInstanced(pine.trunk, barkMat, pineItems, true);
-    this.addInstanced(pine.crown, coniferMat, pineItems, true);
+    this.addTreeLods(pine.trunk, barkMat, [pine.crown, pineMid.crown, pineFar.crown], coniferMat, pineItems, pinePts, true);
 
     // Undergrowth: bushes and saplings crowding the forest floor
     const bushGeo = makeBushGeometry();
@@ -2429,7 +2464,7 @@ export class Track {
     const shrubGeo = makeDesertShrubGeometry();
     const shrubMat = makeFoliageMaterial('leaf', 0xd9cfa8);
     this.disposables.push(shrubGeo, shrubMat);
-    const shrubPts = this.scatter(rng, 520, { minClear: 0, maxSpread: 56, radius: 0.8 });
+    const shrubPts = this.scatter(rng, 760, { minClear: 0, maxSpread: 40, radius: 0.8 });
     const shrubCols = [new THREE.Color().setRGB(0.95, 0.95, 0.82), new THREE.Color().setRGB(1.05, 1.0, 0.82), new THREE.Color().setRGB(0.86, 0.88, 0.74)];
     this.addInstanced(
       shrubGeo,
@@ -2468,7 +2503,7 @@ export class Track {
     const tuftMat = new THREE.MeshStandardMaterial({ map: tuftTex, alphaTest: 0.34, side: THREE.DoubleSide, roughness: 1.0, color: 0xd8c090 });
     tuftMat.name = 'sway';
     this.disposables.push(tuftGeo, tuftTex, tuftMat);
-    const tuftPts = this.scatter(rng, 760, { minClear: 0, maxSpread: 46, radius: 0.5 });
+    const tuftPts = this.scatter(rng, 1250, { minClear: 0, maxSpread: 30, radius: 0.5 });
     this.addInstanced(
       tuftGeo,
       tuftMat,
@@ -2562,29 +2597,207 @@ export class Track {
     g.position.set(s.x + s.rx * lat, s.y - 0.05, s.z + s.rz * lat);
     g.rotation.y = Math.atan2(-s.rz, s.rx) + Math.PI / 2;
     const night = this.def.palette.night;
-    const wallMat = new THREE.MeshStandardMaterial({ color: night ? 0x2a3040 : 0xe6e8ea, roughness: 0.7 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0x1a1d22, roughness: 0.5, metalness: 0.4 });
-    const glassMat = new THREE.MeshStandardMaterial({
-      color: night ? 0xffdf9a : 0x14202e,
-      emissive: night ? 0xffcf7a : 0x000000,
-      emissiveIntensity: night ? 0.9 : 0,
-      roughness: 0.1,
-      metalness: 0.6,
+    const concTex = makeConcretePanelTexture(37);
+    const wallTex = makeTexture(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = night ? '#3a4254' : '#e9ebec';
+      ctx.fillRect(0, 0, w, h);
+      const rng = mulberry32(417);
+      // Panel joints
+      ctx.strokeStyle = 'rgba(0,0,0,0.16)';
+      ctx.lineWidth = 2;
+      for (let y = 0; y <= h; y += 64) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+      for (let x = 0; x <= w; x += 128) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
+      }
+      // Stains and grime under the roofline
+      for (let i = 0; i < 26; i++) {
+        const x = rng() * w;
+        const len = 20 + rng() * 80;
+        const gr = ctx.createLinearGradient(0, 0, 0, len);
+        gr.addColorStop(0, `rgba(60,58,52,${0.12 + rng() * 0.12})`);
+        gr.addColorStop(1, 'rgba(60,58,52,0)');
+        ctx.fillStyle = gr;
+        ctx.fillRect(x, 0, 2 + rng() * 5, len);
+      }
+      for (let i = 0; i < 500; i++) {
+        ctx.fillStyle = `rgba(90,90,84,${0.04 + rng() * 0.06})`;
+        ctx.fillRect(rng() * w, rng() * h, 2 + rng() * 5, 1 + rng() * 3);
+      }
     });
-    const bodyGeo = new THREE.BoxGeometry(22, 5.4, 9);
-    const roofGeo = new THREE.BoxGeometry(24, 0.4, 11);
-    const glassGeo = new THREE.BoxGeometry(19, 1.9, 0.14);
-    this.disposables.push(wallMat, roofMat, glassMat, bodyGeo, roofGeo, glassGeo);
-    const body = new THREE.Mesh(bodyGeo, wallMat);
-    body.position.y = 2.7;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    const roof = new THREE.Mesh(roofGeo, roofMat);
-    roof.position.y = 5.6;
-    roof.castShadow = true;
-    const glass = new THREE.Mesh(glassGeo, glassMat);
-    glass.position.set(0, 3.5, -4.53);
-    g.add(body, roof, glass);
+    const shutterTex = makeTexture(128, 128, (ctx, w, h) => {
+      ctx.fillStyle = night ? '#4a5364' : '#b8bcc0';
+      ctx.fillRect(0, 0, w, h);
+      for (let y = 0; y < h; y += 8) {
+        ctx.fillStyle = 'rgba(0,0,0,0.24)';
+        ctx.fillRect(0, y, w, 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.18)';
+        ctx.fillRect(0, y + 2, w, 2);
+      }
+      ctx.fillStyle = 'rgba(40,40,40,0.25)';
+      ctx.fillRect(0, h - 10, w, 10);
+    });
+    const timingTex = makeTexture(512, 192, (ctx, w, h) => {
+      ctx.fillStyle = '#070b10';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffd24a';
+      ctx.font = 'bold 30px Arial, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('LIVE TIMING', 16, 36);
+      ctx.fillStyle = '#e8eef4';
+      ctx.font = 'bold 24px monospace';
+      const rows = [['1', 'R. VEGA', '54.975'], ['2', 'M. SATO', '+1.075'], ['3', 'L. DUVAL', '+2.333'], ['4', 'A. NOVAK', '+2.908'], ['5', 'YOU', '+3.408']];
+      rows.forEach((r, i) => {
+        ctx.fillStyle = i === 4 ? '#ffd24a' : '#e8eef4';
+        ctx.fillText(r[0], 18, 72 + i * 25);
+        ctx.fillText(r[1], 55, 72 + i * 25);
+        ctx.fillText(r[2], 330, 72 + i * 25);
+      });
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(0, 0, 6, h);
+    });
+    const signTex = makeTexture(512, 128, (ctx, w, h) => {
+      ctx.fillStyle = night ? '#122036' : '#13263d';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#f2f5f8';
+      ctx.font = 'bold 58px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('VELOCITY PIT', w / 2, h / 2);
+      ctx.fillStyle = '#d23b2a';
+      ctx.fillRect(0, h - 12, w, 12);
+    });
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, color: 0xffffff, roughness: 0.72 });
+    const concMat = new THREE.MeshStandardMaterial({ map: concTex, bumpMap: concTex, bumpScale: 0.6, color: night ? 0x8a90a0 : 0xc4c6c4, roughness: 0.9 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x1e2329, roughness: 0.55, metalness: 0.35 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: night ? 0x2a3142 : 0x16232e,
+      emissive: night ? 0xffdf9a : 0x000000,
+      emissiveIntensity: night ? 0.85 : 0,
+      roughness: 0.08,
+      metalness: 0.65,
+    });
+    const frameMat = new THREE.MeshStandardMaterial({ color: night ? 0x1c2330 : 0x2b3036, roughness: 0.5, metalness: 0.5 });
+    const shutterMat = new THREE.MeshStandardMaterial({ map: shutterTex, roughness: 0.65, metalness: 0.3 });
+    const awningMat = new THREE.MeshStandardMaterial({ color: night ? 0x161c26 : 0x1d2a3a, roughness: 0.7, metalness: 0.15 });
+    const timingMat = new THREE.MeshBasicMaterial({ map: timingTex, toneMapped: false });
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false });
+    this.disposables.push(concTex, wallTex, shutterTex, timingTex, signTex, wallMat, concMat, roofMat, glassMat, frameMat, shutterMat, awningMat, timingMat, signMat);
+
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, cast = false): THREE.Mesh => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = cast;
+      m.receiveShadow = true;
+      g.add(m);
+      this.disposables.push(geo);
+      return m;
+    };
+    const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
+
+    // ---- Main block, plinth, parapet and roof ----
+    add(box(24, 6.2, 10), wallMat, 0, 3.1, 0, true);
+    add(box(24.4, 0.5, 10.4), concMat, 0, 0.28, 0, true);
+    add(box(24.3, 0.42, 0.36), concMat, 0, 6.42, -5.02, true);
+    add(box(24.3, 0.42, 0.36), concMat, 0, 6.42, 5.02);
+    add(box(0.36, 0.42, 10.3), concMat, 12.02, 6.42, 0, true);
+    add(box(0.36, 0.42, 10.3), concMat, -12.02, 6.42, 0);
+    add(box(23.4, 0.22, 9.4), roofMat, 0, 6.3, 0);
+    // Roof plant: air handling boxes, vents and a satellite dish
+    add(box(2.6, 1.0, 1.8), frameMat, -7.5, 6.95, -1.8, true);
+    add(box(2.0, 0.8, 1.6), frameMat, 6.8, 6.85, 2.2, true);
+    add(box(0.9, 0.6, 0.9), frameMat, 1.2, 6.75, 2.6);
+    const dish = new THREE.SphereGeometry(0.75, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.42);
+    dish.rotateX(-0.9);
+    add(dish, frameMat, 8.8, 7.06, -2.8);
+    for (let i = 0; i < 3; i++) add(box(0.5, 0.45, 0.5), concMat, -2 + i * 2.4, 6.75, 2.9);
+
+    // ---- Front face (local -z faces the track): recessed glazing band with frames and sills ----
+    const faceZ = -5.02;
+    // dark glass band behind the frame
+    const gl = new THREE.PlaneGeometry(20.4, 1.72);
+    gl.rotateY(Math.PI);
+    add(gl, glassMat, 0, 3.72, faceZ - 0.03);
+    // sill and head
+    add(box(21.0, 0.16, 0.28), frameMat, 0, 2.82, faceZ - 0.12);
+    add(box(21.0, 0.2, 0.3), frameMat, 0, 4.62, faceZ - 0.13);
+    // mullions every bay
+    for (let x = -10.2; x <= 10.21; x += 2.04) add(box(0.1, 1.86, 0.22), frameMat, x, 3.72, faceZ - 0.11);
+    // glass reflections: lighter strips
+    for (let x = -9.2; x <= 9.21; x += 4.08) add(box(0.06, 1.4, 0.02), frameMat, x + 0.5, 3.8, faceZ - 0.06);
+
+    // ---- Pit lane garages: roller shutters with frames and bollards ----
+    for (let i = 0; i < 4; i++) {
+      const gx = -8.4 + i * 5.6;
+      const shq = new THREE.PlaneGeometry(4.4, 2.55);
+      shq.rotateY(Math.PI);
+      add(shq, shutterMat, gx, 1.42, faceZ - 0.04);
+      add(box(4.7, 0.24, 0.3), concMat, gx, 2.78, faceZ - 0.14);
+      add(box(0.22, 2.7, 0.3), concMat, gx - 2.32, 1.35, faceZ - 0.14);
+      add(box(0.22, 2.7, 0.3), concMat, gx + 2.32, 1.35, faceZ - 0.14);
+      // painted team stripe above each garage
+      add(box(3.0, 0.16, 0.06), frameMat, gx, 5.05, faceZ - 0.08).material = i % 2 === 0 ? frameMat : concMat;
+    }
+    // side door with frame and stairs
+    add(box(1.1, 2.2, 0.12), frameMat, 10.8, 1.15, faceZ - 0.05);
+    add(box(1.3, 0.16, 0.3), concMat, 10.8, 2.34, faceZ - 0.1);
+
+    // ---- Upper balcony with railing and supports ----
+    add(box(21.0, 0.2, 1.5), concMat, 0, 4.86, faceZ - 0.8, true);
+    add(box(21.0, 0.1, 0.08), frameMat, 0, 5.86, faceZ - 1.5);
+    add(box(21.0, 0.06, 0.06), frameMat, 0, 5.42, faceZ - 1.5);
+    for (let x = -10.3; x <= 10.31; x += 2.06) {
+      add(box(0.06, 1.0, 0.06), frameMat, x, 5.36, faceZ - 1.5);
+      // diagonal-looking bracket under the deck
+      add(box(0.08, 1.1, 0.08), frameMat, x, 4.3, faceZ - 0.55);
+    }
+    // glass balustrade panels between the rails
+    add(box(20.8, 0.7, 0.03), glassMat, 0, 5.45, faceZ - 1.48);
+
+    // ---- Pit-lane canopy over the wall: steel columns and a long roof ----
+    const canopyZ = faceZ - 3.4;
+    add(box(25.0, 0.22, 4.2), awningMat, 0, 5.05, canopyZ, true);
+    add(box(25.0, 0.3, 0.16), frameMat, 0, 4.92, canopyZ - 2.1);
+    add(box(25.0, 0.24, 0.14), concMat, 0, 5.32, canopyZ + 2.05);
+    for (let x = -11.5; x <= 11.51; x += 4.6) {
+      add(box(0.18, 4.9, 0.18), frameMat, x, 2.5, canopyZ - 1.95, true);
+      // beam from column up to the building face
+      add(box(0.12, 0.12, 4.0), frameMat, x, 4.8, canopyZ + 0.1);
+    }
+    // timing screen hanging from the front edge of the canopy
+    const tq = new THREE.PlaneGeometry(6.4, 2.4);
+    tq.rotateY(Math.PI);
+    add(tq, timingMat, 6.2, 6.35, canopyZ - 2.14);
+    add(box(6.7, 2.7, 0.22), frameMat, 6.2, 6.35, canopyZ - 2.0, true);
+    // fascia sign on the building front
+    const sq = new THREE.PlaneGeometry(9.2, 2.3);
+    sq.rotateY(Math.PI);
+    add(sq, signMat, -5.6, 7.4, -5.14);
+    add(box(9.6, 2.65, 0.24), frameMat, -5.6, 7.4, -5.02);
+    for (const sx of [-8.2, -3.0]) add(box(0.16, 2.2, 0.4), frameMat, sx, 6.9, -4.95);
+
+    // Wall-mounted AC units and conduit
+    for (const ax of [-10.5, 10.4]) {
+      add(box(1.2, 0.7, 0.5), concMat, ax, 5.5, faceZ - 0.28, true);
+      add(box(1.05, 0.55, 0.04), frameMat, ax, 5.5, faceZ - 0.56);
+    }
+    // Pit wall (low concrete wall along the pit lane edge with caps and joints)
+    for (let i = 0; i < 12; i++) {
+      add(box(2.0, 0.95, 0.36), concMat, -11 + i * 2.0, 0.48, faceZ - 4.1, true);
+      add(box(2.04, 0.1, 0.44), concMat, -11 + i * 2.0, 1.0, faceZ - 4.1);
+    }
+    // Timing stand / marshal table under the canopy
+    add(box(3.2, 0.12, 0.9), concMat, -8.4, 1.1, faceZ - 1.5);
+    add(box(0.12, 1.1, 0.12), frameMat, -9.9, 0.55, faceZ - 1.5);
+    add(box(0.12, 1.1, 0.12), frameMat, -6.9, 0.55, faceZ - 1.5);
+
     this.group.add(g);
   }
 
@@ -2808,6 +3021,7 @@ export class Track {
     this.swayUniforms.carVel.value.copy(vel);
     const target = enabled ? 0.24 : 0.0;
     for (const a of this.swayAmps) a.value = target;
+    this.trackside?.setTime(time);
     this.sea?.update(time, this.coastSunDir, this.coastSunColor, this.coastSky, this.coastHaze, Math.max(0, Math.min(1, this.coastDayK)));
   }
 

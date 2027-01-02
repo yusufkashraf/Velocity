@@ -460,9 +460,29 @@ export class TracksideDetail {
       }
     }
     if (perCorner.length === 0) return;
-    const geo = new THREE.CylinderGeometry(0.36, 0.36, 0.25, 12);
-    const mat = new THREE.MeshStandardMaterial({ color: 0x161718, roughness: 0.95 });
-    perCorner.forEach((items, k) => this.addInst(geo, mat, items, k === 0 ? 'tyreWalls' : 'tyreWalls' + k, true));
+    // Stacked tyres modelled as real rings (torus) so the hole and rounded shoulder read up close
+    const geo = new THREE.TorusGeometry(0.31, 0.13, 7, 12);
+    geo.rotateX(Math.PI / 2);
+    geo.scale(1, 1.35, 1);
+    const mat = new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.95 });
+    const paintMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
+    perCorner.forEach((items, k) => {
+      const blacks: InstItem[] = [];
+      const paints: InstItem[] = [];
+      items.forEach((it, i) => {
+        // Top row gets a painted band on every fourth stack (alternating red and white)
+        const h = Math.round((i % 4));
+        if (h === 3) {
+          const stack = Math.floor(i / 4);
+          const col = stack % 2 === 0 ? 0xd02a24 : 0xe9e6de;
+          paints.push({ ...it, sy: 1, color: new THREE.Color(col) });
+        } else {
+          blacks.push(it);
+        }
+      });
+      if (blacks.length) this.addInst(geo, mat, blacks, k === 0 ? 'tyreWalls' : 'tyreWalls' + k, true);
+      if (paints.length) this.addInst(geo, paintMat, paints, k === 0 ? 'tyreWallsPaint' : 'tyreWallsPaint' + k, true);
+    });
     this.counts.tyreInstances = total;
   }
 
@@ -646,9 +666,19 @@ export class TracksideDetail {
     // Seat and crowd arrays per stand so each stand culls on its own
     const standSeats: InstItem[][] = [];
     const standBodies: InstItem[][] = [];
+    const standBodiesB: InstItem[][] = [];
     const standHeads: InstItem[][] = [];
-    const shirtCols = [0x2d3e57, 0x6b7280, 0xd9d4c8, 0x7c2f2f, 0x3f5d3a, 0xa08a3e, 0x4a5d73, 0x6a4a5c, 0x24313d, 0xbdb7a8, 0x5c6b4a, 0x8a5a3a, 0x39506b, 0x8f969c];
+    const standHair: InstItem[][] = [];
+    const standCaps: InstItem[][] = [];
+    const standScarves: InstItem[][] = [];
+    const standFlags: InstItem[][] = [];
+    const tunnelParts: Part[] = [];
+    const shirtCols = [0x27354a, 0x555c66, 0xa9a59a, 0x662b2b, 0x364f33, 0x857539, 0x3e4f61, 0x594050, 0x202b35, 0x9c988c, 0x4d5940, 0x744d34, 0x31445a, 0x787f84, 0xa08a52, 0x753434];
     const skinCols = [0xe7b99a, 0xc98a63, 0x8d5a3b, 0xf0cdb4, 0x6b452c, 0xd9a380];
+    const hairCols = [0x241a12, 0x3a2a1c, 0x5a4630, 0x8a7450, 0x1a1a1c, 0x6b3a22, 0x9a9a94];
+    const capCols = [0x8f2525, 0x1a355c, 0xc4c0b6, 0x22252a, 0x285632, 0xa07d22];
+    const scarfCols = [0xb02a2a, 0xe6e2d8, 0xd8b22a, 0x25406e, 0x2f6a3a, 0x8a3a6a];
+    const flagCols = [0xb02626, 0xcaa81c, 0x1c4f8a, 0x1c7040, 0xc9c5bc, 0xbd6424];
     let seed = 0x51a7d;
     const rnd = (): number => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -657,7 +687,12 @@ export class TracksideDetail {
     for (const st of stands) {
       const seatItems: InstItem[] = [];
       const peopleBody: InstItem[] = [];
+      const peopleBodyB: InstItem[] = [];
       const peopleHead: InstItem[] = [];
+      const peopleHair: InstItem[] = [];
+      const peopleCaps: InstItem[] = [];
+      const peopleScarves: InstItem[] = [];
+      const peopleFlags: InstItem[] = [];
       const s = this.sampleAt(st.at);
       const lat = st.side * (this.t.barrierOffset + (coast ? 1.15 : 1.4));
       const cx = s.x + s.rx * lat;
@@ -686,16 +721,40 @@ export class TracksideDetail {
           // Aisles at z = ±L/4
           if (Math.abs(Math.abs(z) - L / 4) < 0.5) continue;
           const [wx, wy, wz] = P(FRONT_X + r * ROW_D + 0.1, rowTop + 0.44, z);
-          seatItems.push({ x: wx, y: wy, z: wz, q, color: new THREE.Color().setHSL(0.6, 0.22, 0.2 + (r % 2) * 0.035) });
+          // Painted seat pattern: blocks of colour along the stand, alternating by row
+          const blk = Math.floor((z + L / 2) / 2.0) % 4;
+          const seatPalette = [0x1f3558, 0xc9c4b6, 0x8e2f2f, 0x2c4d6b];
+          const sc = new THREE.Color(seatPalette[blk]);
+          if ((r + blk) % 2 === 0) sc.multiplyScalar(0.82);
+          seatItems.push({ x: wx, y: wy, z: wz, q, color: sc });
           // Crowd: most seats filled, some rows sparse
           const fill = r < 2 ? 0.62 : 0.86;
           if (rnd() > fill) continue;
           const [px, py, pz] = P(FRONT_X + r * ROW_D + 0.1, rowTop + 0.02, z + (rnd() - 0.5) * 0.06);
           // Face the track: track is at local -x, so facing direction is (-ex, -ez)
           const pq = facingQuat(-ex, -ez);
-          const scale = 0.92 + rnd() * 0.16;
-          peopleBody.push({ x: px, y: py, z: pz, q: pq, sx: scale, sy: scale, sz: scale, color: new THREE.Color(shirtCols[Math.floor(rnd() * shirtCols.length)]) });
-          peopleHead.push({ x: px, y: py + 1.19 * scale, z: pz, q: pq, sx: scale, sy: scale, sz: scale, color: new THREE.Color(skinCols[Math.floor(rnd() * skinCols.length)]) });
+          const scale = 0.9 + rnd() * 0.18;
+          const shirt = new THREE.Color(shirtCols[Math.floor(rnd() * shirtCols.length)]);
+          const skin = new THREE.Color(skinCols[Math.floor(rnd() * skinCols.length)]);
+          const raised = rnd() < 0.24;
+          const target = raised ? peopleBodyB : peopleBody;
+          target.push({ x: px, y: py, z: pz, q: pq, sx: scale, sy: scale, sz: scale, color: shirt });
+          peopleHead.push({ x: px, y: py + 1.16 * scale, z: pz, q: pq, sx: scale, sy: scale, sz: scale, color: skin });
+          // Hair cap on everyone, and a billed cap on some
+          const hair = new THREE.Color(hairCols[Math.floor(rnd() * hairCols.length)]);
+          peopleHair.push({ x: px, y: py + 1.2 * scale, z: pz, q: pq, sx: scale, sy: scale, sz: scale, color: hair });
+          if (rnd() < 0.28) {
+            const cap = new THREE.Color(capCols[Math.floor(rnd() * capCols.length)]);
+            peopleCaps.push({ x: px, y: py + 1.25 * scale, z: pz, q: pq, sx: scale, sy: scale, sz: scale, color: cap });
+          }
+          if (rnd() < 0.34) {
+            const scf = new THREE.Color(scarfCols[Math.floor(rnd() * scarfCols.length)]);
+            peopleScarves.push({ x: px, y: py + 1.035 * scale, z: pz, q: pq, sx: scale, sy: scale, sz: scale, color: scf });
+          }
+          if (rnd() < 0.045) {
+            const fc = new THREE.Color(flagCols[Math.floor(rnd() * flagCols.length)]);
+            peopleFlags.push({ x: px + (rnd() < 0.5 ? -0.22 : 0.22), y: py + 0.98 * scale, z: pz, q: pq, sx: scale, sy: scale, sz: scale, color: fc });
+          }
         }
       }
       // Concrete aisles (two stair channels) and side walls
@@ -735,16 +794,42 @@ export class TracksideDetail {
       for (let z = -L / 2 + 0.8; z <= L / 2 - 0.8 + 0.01; z += L / 4) {
         put(steelParts, box, -0.5, roofY - 0.45, z, 0.14, 0.95, 0.14);
       }
+      // Stairs, step handrails and entry tunnels in the stand
+      for (const az2 of [-L / 4, L / 4]) {
+        for (let r = 0; r < ROWS; r++) {
+          const top = 0.9 + r * ROW_RISE;
+          // stair tread in the aisle
+          put(concreteParts, box, FRONT_X + r * ROW_D, top / 2 + 0.03, az2, ROW_D * 0.96, top + 0.06, 0.92);
+          // handrail posts and rail on both sides of the aisle
+          for (const sideZ of [-0.5, 0.5]) {
+            put(steelParts, box, FRONT_X + r * ROW_D + 0.02, top + 0.52, az2 + sideZ, 0.05, 0.95, 0.05);
+            put(steelParts, box, FRONT_X + r * ROW_D + 0.02, top + 0.98, az2 + sideZ, ROW_D + 0.1, 0.055, 0.055);
+          }
+        }
+      }
+      // Entry tunnels through the back wall with a concrete frame and dark opening
+      for (const tz of [-L / 6, L / 6]) {
+        put(concreteParts, box, backX + 0.02, 2.55, tz, 0.18, 0.34, 2.9);
+        put(concreteParts, box, backX + 0.02, 1.18, tz - 1.35, 0.18, 2.4, 0.28);
+        put(concreteParts, box, backX + 0.02, 1.18, tz + 1.35, 0.18, 2.4, 0.28);
+        put(tunnelParts, box, backX - 0.02, 1.2, tz, 0.1, 2.25, 2.45);
+      }
       this.counts.grandstands++;
       standSeats.push(seatItems);
       standBodies.push(peopleBody);
+      standBodiesB.push(peopleBodyB);
       standHeads.push(peopleHead);
+      standHair.push(peopleHair);
+      standCaps.push(peopleCaps);
+      standScarves.push(peopleScarves);
+      standFlags.push(peopleFlags);
     }
     box.dispose();
     const concMat = new THREE.MeshStandardMaterial({ map: this.tex('concStand', () => makeConcretePanelTexture(37)), roughness: 0.92, metalness: 0 });
     this.addMesh(concreteParts, concMat, 'grandstandConcrete');
     this.addMesh(steelParts, new THREE.MeshStandardMaterial({ color: 0x3a4046, roughness: 0.55, metalness: 0.55 }), 'grandstandSteel');
     this.addMesh(roofParts, new THREE.MeshStandardMaterial({ color: 0x606a72, roughness: 0.7, metalness: 0.25, side: THREE.DoubleSide }), 'grandstandRoofs');
+    if (tunnelParts.length) this.addMesh(tunnelParts, new THREE.MeshStandardMaterial({ color: 0x0e1116, roughness: 0.95 }), 'grandstandTunnels');
 
     // Bucket seats (instanced)
     const seatParts: Part[] = [];
@@ -771,28 +856,125 @@ export class TracksideDetail {
       this.counts.grandstandSeats += items.length;
     });
 
-    // Seated people: torso + arms + legs in one geometry (instance-coloured shirt), head separate
-    const bodyParts: THREE.BufferGeometry[] = [];
-    const b = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry => {
-      const g = new THREE.BoxGeometry(w, h, d);
+    // Seated people built from body parts: tapered torso, rounded shoulders, upper/lower arms,
+    // thighs and shins, neck. Two poses (arms down / arms raised), plus head, hair, cap, scarf
+    // and occasional flag, each instanced. Shared tiny shader sway moves the crowd.
+    const part = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.BufferGeometry => {
+      if (rx) g.rotateX(rx);
+      if (ry) g.rotateY(ry);
+      if (rz) g.rotateZ(rz);
       g.translate(x, y, z);
       return g;
     };
-    bodyParts.push(b(0.40, 0.56, 0.25, 0, 0.80, 0));
-    bodyParts.push(b(0.10, 0.44, 0.11, -0.245, 0.78, 0.04));
-    bodyParts.push(b(0.10, 0.44, 0.11, 0.245, 0.78, 0.04));
-    bodyParts.push(b(0.36, 0.14, 0.42, 0, 0.50, 0.18));
-    bodyParts.push(b(0.30, 0.36, 0.12, 0, 0.26, 0.36));
-    const bodyGeo = mergeParts(bodyParts.map((g) => ({ geo: g, matrix: new THREE.Matrix4() })));
-    const head = new THREE.IcosahedronGeometry(0.1, 1);
-    head.scale(0.94, 1.15, 1.0);
+    const limb = (r: number, len: number, x: number, y: number, z: number, rx = 0, rz = 0): THREE.BufferGeometry =>
+      part(new THREE.CylinderGeometry(r * 0.85, r, len, 6), x, y, z, rx, 0, rz);
+    const makeBody = (raised: boolean): THREE.BufferGeometry => {
+      const parts: THREE.BufferGeometry[] = [];
+      // torso (tapered) and hips
+      const torso = new THREE.CylinderGeometry(0.2, 0.17, 0.56, 8, 1);
+      torso.scale(1, 1, 0.72);
+      parts.push(part(torso, 0, 0.84, 0));
+      const shoulders = new THREE.SphereGeometry(0.205, 8, 5);
+      shoulders.scale(1.08, 0.55, 0.68);
+      parts.push(part(shoulders, 0, 1.07, 0));
+      parts.push(part(new THREE.BoxGeometry(0.34, 0.16, 0.3), 0, 0.52, 0.02));
+      // neck
+      parts.push(part(new THREE.CylinderGeometry(0.052, 0.06, 0.11, 6), 0, 1.16, 0));
+      // legs: thighs forward, shins down to the stand floor
+      for (const sx of [-0.105, 0.105]) {
+        parts.push(limb(0.082, 0.42, sx, 0.5, 0.2, Math.PI / 2));
+        parts.push(limb(0.062, 0.4, sx, 0.28, 0.4, 0));
+        parts.push(part(new THREE.BoxGeometry(0.11, 0.08, 0.24), sx, 0.045, 0.48));
+      }
+      // arms
+      for (const sx of [-1, 1]) {
+        if (raised && sx > 0) {
+          parts.push(limb(0.052, 0.3, sx * 0.25, 1.2, 0.02, 0.05, sx * -0.35));
+          parts.push(limb(0.045, 0.3, sx * 0.29, 1.44, 0.04, 0.05, sx * -0.12));
+          parts.push(part(new THREE.SphereGeometry(0.05, 6, 4), sx * 0.31, 1.6, 0.05));
+        } else {
+          parts.push(limb(0.055, 0.3, sx * 0.235, 0.92, 0.03, 0.12, sx * -0.08));
+          parts.push(limb(0.048, 0.28, sx * 0.215, 0.69, 0.18, 1.02, 0));
+        }
+      }
+      return mergeParts(parts.map((g) => ({ geo: g, matrix: new THREE.Matrix4() })));
+    };
+    const bodyGeo = makeBody(false);
+    const bodyGeoB = makeBody(true);
+    const head = new THREE.IcosahedronGeometry(0.104, 2);
+    head.scale(0.92, 1.14, 0.98);
+    const hair = new THREE.SphereGeometry(0.112, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.58);
+    hair.scale(0.98, 1.02, 1.02);
+    const capParts: THREE.BufferGeometry[] = [
+      part(new THREE.SphereGeometry(0.113, 10, 5, 0, Math.PI * 2, 0, Math.PI * 0.5), 0, 0, 0),
+      part(new THREE.BoxGeometry(0.16, 0.022, 0.14), 0, 0.012, 0.135, 0.12),
+    ];
+    const capGeo = mergeParts(capParts.map((g) => ({ geo: g, matrix: new THREE.Matrix4() })));
+    const scarf = new THREE.TorusGeometry(0.085, 0.036, 5, 10);
+    scarf.rotateX(Math.PI / 2);
+    const scarfGeo = mergeParts([{ geo: scarf, matrix: new THREE.Matrix4() }]);
+    const flagParts: THREE.BufferGeometry[] = [
+      part(new THREE.CylinderGeometry(0.012, 0.014, 0.58, 5), 0, 0.29, 0),
+      part(new THREE.PlaneGeometry(0.4, 0.26), 0.21, 0.46, 0),
+    ];
+    const flagGeo = mergeParts(flagParts.map((g) => ({ geo: g, matrix: new THREE.Matrix4() })));
+    // Crowd materials: tiny bob/sway driven by uCrowdTime so the stands feel alive
+    const crowdTime = { value: 0 };
+    this.crowdTime = crowdTime;
+    const patchCrowd = (mat: THREE.MeshStandardMaterial, amp: number): void => {
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uCrowdTime = crowdTime;
+        shader.vertexShader =
+          'uniform float uCrowdTime;\n' +
+          shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+            #ifdef USE_INSTANCING
+              float ph = instanceMatrix[3].x * 0.71 + instanceMatrix[3].z * 0.53;
+              transformed.x += sin(uCrowdTime * 1.7 + ph) * ${amp.toFixed(3)};
+              transformed.y += (sin(uCrowdTime * 2.3 + ph * 1.3) * 0.5 + 0.5) * ${(amp * 1.6).toFixed(3)};
+            #endif`,
+          );
+      };
+      mat.needsUpdate = true;
+    };
     const crowdBodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
     const crowdHeadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
+    const crowdHairMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
+    const crowdCapMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
+    const crowdScarfMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+    const crowdFlagMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide });
+    patchCrowd(crowdBodyMat, 0.018);
+    patchCrowd(crowdHeadMat, 0.018);
+    patchCrowd(crowdHairMat, 0.018);
+    patchCrowd(crowdCapMat, 0.018);
+    patchCrowd(crowdScarfMat, 0.018);
+    patchCrowd(crowdFlagMat, 0.03);
     standBodies.forEach((items, k) => {
       this.addInst(bodyGeo, crowdBodyMat, items, k === 0 ? 'crowdBodies' : 'crowdBodies' + k, false, this.detailGroup);
       this.counts.crowdPeople += items.length;
     });
+    standBodiesB.forEach((items, k) => {
+      if (items.length) this.addInst(bodyGeoB, crowdBodyMat, items, k === 0 ? 'crowdBodiesRaised' : 'crowdBodiesRaised' + k, false, this.detailGroup);
+    });
     standHeads.forEach((items, k) => this.addInst(head, crowdHeadMat, items, k === 0 ? 'crowdHeads' : 'crowdHeads' + k, false, this.detailGroup));
+    standHair.forEach((items, k) => this.addInst(hair, crowdHairMat, items, k === 0 ? 'crowdHair' : 'crowdHair' + k, false, this.detailGroup));
+    standCaps.forEach((items, k) => {
+      if (items.length) this.addInst(capGeo, crowdCapMat, items, k === 0 ? 'crowdCaps' : 'crowdCaps' + k, false, this.detailGroup);
+    });
+    standScarves.forEach((items, k) => {
+      if (items.length) this.addInst(scarfGeo, crowdScarfMat, items, k === 0 ? 'crowdScarves' : 'crowdScarves' + k, false, this.detailGroup);
+    });
+    standFlags.forEach((items, k) => {
+      if (items.length) this.addInst(flagGeo, crowdFlagMat, items, k === 0 ? 'crowdFlags' : 'crowdFlags' + k, false, this.detailGroup);
+    });
+  }
+
+  private crowdTime: { value: number } | null = null;
+
+  /** Advance the crowd sway clock (called from Track.setSway). */
+  setTime(t: number): void {
+    if (this.crowdTime) this.crowdTime.value = t;
   }
 
   // ------------------------------------------------------------------------------------------
