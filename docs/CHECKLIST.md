@@ -1,7 +1,7 @@
 # Velocity feature checklist
 
 Status values: **Done**, **Partial**, **Not started**.
-Last updated: Polish round: Aurelia wing mount and arch lips, Urban facades and near buildings, endless traffic/boats/cliffs, circuit rock/forest/desert fixes, cockpit mirror overlays and rain mask, staged endless chunk streaming. See section 17.
+Last updated: Scenery realism rebuild round (see section 19), then polish round: Aurelia wing mount and arch lips, Urban facades and near buildings, endless traffic/boats/cliffs, circuit rock/forest/desert fixes, cockpit mirror overlays and rain mask, staged endless chunk streaming. See section 17.
 
 ## 17. Polish round: body, scenery, cockpit and chunk streaming
 
@@ -2809,3 +2809,61 @@ Free-rev / limiter checks: Aurelia rise to redline 417 ms, limiter 8185–8665 r
 - Analogue dials: the 0 km/h label now sits slightly beside the 0 tick (0.24 rad) so the resting
   needle does not cover it; the tach and speed needles still pass over other numbers during the
   sweep, as on a real dial. Digital clusters keep their old layout.
+
+
+## 19. Scenery realism rebuild
+
+Scope: scenery only. Car bodies, cockpits, physics, handling, engine audio, HUD, menus, track
+layouts/driving colliders and AI were not changed. No downloaded assets or network textures.
+
+| # | Item | Status | Where / result |
+| --- | --- | --- | --- |
+| 1 | Foliage textures | Done | `src/fx/procTextures.ts`: 256 px leaf-cluster card with twigs, 300 leaves with midribs and cut-out gaps for a broken silhouette; 256 px conifer bough with drooping needle shoots; 256x512 tileable bark with furrows, ridges, knots and lichen; neutral 512 px ground detail texture for vertex-coloured terrain. |
+| 2 | Vegetation library | Done | `src/tracks/vegetation.ts`: every species rebuilt as textured trunk/branch geometry plus alpha-tested foliage cards with soft up/outward normals: broadleaf oak, tall forest tree, coastal pine (umbrella canopy), columnar cypress, alpine spruce (10 drooping bough tiers), bush, dry desert shrub with twigs, grass tufts. Shared `makeFoliageMaterial` / `makeConiferMaterial` / `makeBarkMaterial`; alpha cut-out `cardDepthMaterial` gives leaf-shaped shadows. Instance colour variety by species. Old blob/cones removed. |
+| 3 | Circuit use | Done | `src/tracks/Track.ts`: coast, alpine, forest and desert use the new materials/geometry; conifer species use the bough texture, broadleaf species the leaf texture, bark texture on all trunks; forest canopy reduced from 880 to 720 trees with denser cards; forest greens darkened. |
+| 4 | Sky and light | Done | `src/game/DriveSession.ts`: the physical Rayleigh path produced a near-white day sky on every circuit at 10:30; it now runs only when the sun is low (dusk/night), so daytime uses the palette dome with a thin horizon haze band and blue above. Cloud shader changed to domain-warped cumulus with lit/shaded lobes. Clear weather cloud cover raised 0.06 to 0.20 for soft scattered clouds. Circuit palettes (coast, alpine, forest, desert) deepened; alpine fog far 820 to 1050 m, forest fog far 360 to 430 m. |
+| 5 | Endless modes | Done | `src/tracks/EndlessRoad.ts`: terrain now has UVs and a tiled ground detail map + bump map over the vertex colours (5.5 m tile); hills are smooth displaced domes with tiled detail and a green/brown mix; peaks are smooth displaced meshes with rock texture and smaller snow caps; pines are alpine spruce card trees, scenic trees are forest card trees, bushes are leaf-card bushes, plus grass clumps along highway/mountain/scenic shoulders and roadside trees on the highway; concrete barriers/sound walls use the concrete panel texture. |
+| 6 | Urban and crowd | Done | `src/fx/UrbanScenery.ts`: street trees and planter shrubs rebuilt with branching trunks and leaf cards (bark + foliage materials). `src/tracks/TracksideDetail.ts`: grandstand seats muted to dark navy, heads slightly smaller. |
+
+### Measured (after, high preset, 1 car, chase camera, 1024x640, warmup 1, frames 1)
+
+| Map | Calls | Triangles | Frame ms (high) |
+| --- | --- | --- | --- |
+| coast | 193 | 979,862 | 19.2 |
+| alpine | 179 | 791,522 | 19.3 |
+| forest | 180 | 791,232 | 12.1 |
+| desert | 157 | 364,040 | 12.7 |
+| urban | 213 | 449,348 | 14.0 |
+| endless highway | 158 | 83,298 | 15.4 |
+| endless mountain | 153 | 113,864 | 13.0 |
+| endless scenic | 178 | 99,496 | noisy (1416 ms first-frame outlier) |
+
+Preset table (calls / triangles):
+- coast: Low 149 / 483,789; Medium 190 / 979,856; High 193 / 979,862; Ultra 193 / 979,862
+- alpine: Low 144 / 442,549; Medium 176 / 791,516; High 179 / 791,522; Ultra 179 / 791,522
+- forest: Low 145 / 404,527; Medium 177 / 791,226; High 180 / 791,232; Ultra 180 / 791,232
+- desert: Low 131 / 223,928; Medium 152 / 364,010; High 157 / 364,040; Ultra 157 / 364,040
+- urban: Low 172 / 238,431; Medium 210 / 449,342; High 213 / 449,348; Ultra 213 / 449,348
+- endless highway: Low 116 / 55,367; Medium 178 / 89,408; High 158 / 83,298; Ultra 260 / 109,802
+- endless mountain: Low 109 / 61,541; Medium 180 / 139,318; High 153 / 113,864; Ultra 229 / 189,094
+- endless scenic: Low 118 / 57,893; Medium 249 / 129,038; High 178 / 99,496; Ultra 254 / 129,876
+
+### Verification (after)
+
+- `npm run typecheck`, `npm run build`: pass.
+- Coast AI harness: best lap range 50.458-50.708 s, 0 resets, 0 off-track.
+- Coast race harness: winner R. VEGA, player P5, 0 DNF, spread 4.217 s.
+- Launch tests: pass.
+- Endless streaming probe: highway max frame 6.0 ms, mountain 4.5 ms, scenic 5.9 ms (max stage 5.4 / 3.9 / 5.3 ms), all below one frame.
+- Audio probe: pass, 0 clipping.
+- Console errors/warnings: 0.
+- Re-rendered and checked shots: `coast_chase`, `coast_cockpit`, `alpine_chase`, `forest_chase`, `desert_chase`, `urban_chase`, `endless_highway_chase`, `endless_mountain_chase`, `endless_scenic_chase`.
+
+### Still weak (honest)
+
+- Foliage cards read as stylised cut-outs at very close range and their green is still bright in sun; no LOD system for cards.
+- Crowd is still simple instanced boxes with ball heads; reads as toy people on the grandstands.
+- Grandstands, pit buildings and city facades are still largely flat boxes with facade textures; no balconies/doors/depth beyond existing ledges.
+- Distant alpine peaks are smooth and pale under fog; rock strata are weak at distance.
+- Desert start straight has little visible vegetation and plain white pit walls.
+- Full shot set (close, hood, orbit, start, night, rain, per-car cockpit) and docs/SHOTS.md stale shots were not all re-rendered this round.

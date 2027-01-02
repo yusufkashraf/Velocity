@@ -85,3 +85,19 @@ the same name).
   `night_mountain.png`, `night_scenic.png` (22:30 clear, hood camera).
 - Urban shots were re-rendered in full: `urban_chase`, `urban_close`, `urban_cockpit`,
   `urban_hood`, `urban_orbit`, `urban_civilians` and `urban_civ_*` (parked cars in kerb bays).
+
+
+## Scenery realism rebuild round
+
+Re-rendered after the scenery rebuild: `coast_chase`, `coast_cockpit`, `alpine_chase`,
+`forest_chase`, `desert_chase`, `urban_chase`, `endless_highway_chase`,
+`endless_mountain_chase`, `endless_scenic_chase`.
+
+Notes:
+- Daytime sky is now blue with a thin horizon haze and soft clouds; the physical Rayleigh path
+  only drives dusk and night.
+- Trees are branching trunks with alpha-tested leaf clusters (conifers use drooping needle boughs).
+- Endless terrain has a tiled detail map and bump map over vertex colours; hills are domes and
+  peaks are smooth displaced meshes.
+- Not re-rendered this round (still from the previous pass): close, hood, orbit and start-line
+  shots, night and rain shots, per-car cockpit shots, civilian close-ups.

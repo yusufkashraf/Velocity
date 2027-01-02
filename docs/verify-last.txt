@@ -1,12 +1,95 @@
 # Velocity verification
-date: 2027-01-02T17:14:27.219Z
+date: 2027-01-02T18:53:33.740Z
 
-## Endless streaming probe (2.5 m per frame, 1800 frames = 4.5 km per mode, update(s, 6, 4))
-| Mode | Frames with work | Median frame (ms) | p95 (ms) | Max frame (ms) | Max stage (ms) | Max chunk total (ms) | Live chunks | Built / unloaded |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| highway | 59 | 2.6 | 5.3 | 6.8 | 4 | 7.2 | 10 | 45 / 43 |
-| mountain | 98 | 3.5 | 6 | 7 | 7 | 8.7 | 10 | 75 / 73 |
-| scenic | 63 | 2.4 | 5.6 | 8.1 | 5.7 | 8.3 | 9 | 52 / 50 |
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+## Coast AI harness (Expert, 2 laps, seed 777, solo)
+| Car | Best (s) | Avg (s) | Top (km/h) | Resets | Off-track (s) | Laps |
+| --- | --- | --- | --- | --- | --- | --- |
+| aurelia | 50.517 | 50.567 | 207 | 0 | 0.00 | 50.517 / 50.617 |
+| kestrel | 50.592 | 50.596 | 205 | 0 | 0.00 | 50.6 / 50.592 |
+| hikari | 50.600 | 50.679 | 206 | 0 | 0.00 | 50.6 / 50.758 |
+| vanguard | 50.708 | 50.813 | 205 | 0 | 0.00 | 50.708 / 50.917 |
+| zephyr | 50.542 | 50.550 | 206 | 0 | 0.00 | 50.558 / 50.542 |
+| sovereign | 50.667 | 50.738 | 205 | 0 | 0.00 | 50.667 / 50.808 |
+| amg | 50.667 | 50.721 | 204 | 0 | 0.00 | 50.667 / 50.775 |
+| mclaren | 50.458 | 50.467 | 207 | 0 | 0.00 | 50.475 / 50.458 |
+Best range: 50.458–50.708 s; total resets 0; off-track 0.00 s
+
+## Coast race harness (2 laps, Normal, player Sovereign, AI-driven player)
+| Pos | Driver | Car | Total (s) / gap | Best lap (s) | Pen |
+| --- | --- | --- | --- | --- | --- |
+| 1 | R. VEGA | aurelia | 110.642 | 54.975 | 0 |
+| 2 | M. SATO | kestrel | +1.075 | 55.267 | 0 |
+| 3 | L. DUVAL | hikari | +2.333 | 55.742 | 0 |
+| 4 | A. NOVAK | vanguard | +2.908 | 55.758 | 0 |
+| 5 | YOU (YOU) | sovereign | +3.408 | 55.742 | 0 |
+| 6 | K. MENSAH | zephyr | +4.217 | 55.800 | 0 |
+Winner R. VEGA, player P5, DNF 0, spread 4.217 s, AI resets 0, recoveries 0, off-track 0 s, lights 0123450, GO at 6.08 s, simulated 120.9 s
 
 Console errors/warnings during harness runs: 0
 
+
+Wrote docs/verify-last.txt
+
+# Velocity verification
+date: 2027-01-02T18:55:38.563Z
+
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+## Endless streaming probe (2.5 m per frame, 1800 frames = 4.5 km per mode, update(s, 6, 4))
+| Mode | Frames with work | Median frame (ms) | p95 (ms) | Max frame (ms) | Max stage (ms) | Max chunk total (ms) | Live chunks | Built / unloaded |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| highway | 72 | 3.4 | 5.4 | 6 | 5.4 | 12.1 | 10 | 45 / 43 |
+| mountain | 82 | 1.9 | 4.2 | 4.5 | 3.9 | 6.8 | 10 | 75 / 73 |
+| scenic | 71 | 2.1 | 5.4 | 5.9 | 5.3 | 10.2 | 9 | 52 / 50 |
+
+Console errors/warnings during harness runs: 0
+
+## Audio probe (npm run audio -- --no-wav)
+exit 0
+=== SPECTRUM PROBE: idle / mid / redline (throttle full at mid + redline, 8 % idle) ===
+  idle 1200 rpm: firing expected 100.00 Hz, measured 99.59 Hz (-0.41%) | dom 99.6 Hz (1x) | centroid 236 Hz | high>1k 0.017 | rms 0.03053
+  mid  4850 rpm: firing expected 404.17 Hz, measured 403.75 Hz (-0.10%) | dom 1818.2 Hz (4x) | centroid 1977 Hz | high>1k 0.779 | rms 0.16372
+  red   8500 rpm: firing expected 708.33 Hz, measured 707.90 Hz (-0.06%) | dom 2125.1 Hz (3x) | centroid 2461 Hz | high>1k 0.988 | rms 0.26297
+  events: limiter depth 0.617, TC depth 0.51, lift pops 15, lift BOV 0, upshift pops 1
+  mix cockpit vs exterior: rms -6.26 dB, centroid x0.97, high-share x0.71 | peak cockpit 0.7963 exterior 0.8625 | clipping 0/0
+  idle 1100 rpm: firing expected 55.00 Hz, measured 55.18 Hz (+0.33%) | dom 82.1 Hz (1x) | centroid 172 Hz | high>1k 0.009 | rms 0.02792
+  mid  5175 rpm: firing expected 258.75 Hz, measured 258.40 Hz (-0.14%) | dom 1164.1 Hz (4x) | centroid 1394 Hz | high>1k 0.697 | rms 0.1609
+  red   9250 rpm: firing expected 462.50 Hz, measured 462.96 Hz (+0.10%) | dom 1387.5 Hz (3x) | centroid 1861 Hz | high>1k 0.796 | rms 0.25086
+  events: limiter depth 0.633, TC depth 0.511, lift pops 22, lift BOV 0, upshift pops 1
+  mix cockpit vs exterior: rms -3.64 dB, centroid x0.81, high-share x0.54 | peak cockpit 0.7915 exterior 0.8721 | clipping 0/0
+  idle  950 rpm: firing expected 47.50 Hz, measured 47.10 Hz (-0.83%) | dom 47.1 Hz (1x) | centroid 97 Hz | high>1k 0.001 | rms 0.02928
+  mid  3975 rpm: firing expected 198.75 Hz, measured 199.18 Hz (+0.22%) | dom 199.2 Hz (1x) | centroid 1010 Hz | high>1k 0.304 | rms 0.13864
+  red   7000 rpm: firing expected 350.00 Hz, measured 349.91 Hz (-0.02%) | dom 1049.7 Hz (3x) | centroid 1748 Hz | high>1k 0.811 | rms 0.23222
+  events: limiter depth 0.579, TC depth 0.461, lift pops 15, lift BOV 1, upshift pops 1
+  mix cockpit vs exterior: rms -1.81 dB, centroid x1.58, high-share x0.99 | peak cockpit 0.8298 exterior 0.8759 | clipping 0/0
+  idle 1000 rpm: firing expected 66.67 Hz, measured 67.29 Hz (+0.94%) | dom 16.1 Hz (0.5x) | centroid 84 Hz | high>1k 0 | rms 0.03086
+  mid  4250 rpm: firing expected 283.33 Hz, measured 283.97 Hz (+0.22%) | dom 425.3 Hz (2x) | centroid 645 Hz | high>1k 0.228 | rms 0.14595
+  red   7500 rpm: firing expected 500.00 Hz, measured 500.65 Hz (+0.13%) | dom 500.6 Hz (1x) | centroid 1003 Hz | high>1k 0.325 | rms 0.2379
+  events: limiter depth 0.668, TC depth 0.544, lift pops 21, lift BOV 0, upshift pops 1
+  mix cockpit vs exterior: rms -1.05 dB, centroid x0.68, high-share x0.23 | peak cockpit 0.7891 exterior 0.8626 | clipping 0/0
+  idle 1150 rpm: firing expected 95.83 Hz, measured 95.55 Hz (-0.29%) | dom 95.6 Hz (1x) | centroid 221 Hz | high>1k 0.016 | rms 0.02962
+  mid  4825 rpm: firing expected 402.08 Hz, measured 402.40 Hz (+0.08%) | dom 1205.9 Hz (3x) | centroid 1871 Hz | high>1k 0.78 | rms 0.16573
+  red   8500 rpm: firing expected 708.33 Hz, measured 707.90 Hz (-0.06%) | dom 2125.1 Hz (3x) | centroid 2321 Hz | high>1k 0.981 | rms 0.25498
+  events: limiter depth 0.63, TC depth 0.481, lift pops 16, lift BOV 0, upshift pops 1
+  mix cockpit vs exterior: rms -5.5 dB, centroid x1.1, high-share x0.73 | peak cockpit 0.8073 exterior 0.8599 | clipping 0/0
+  idle  950 rpm: firing expected 63.33 Hz, measured 63.25 Hz (-0.13%) | dom 16.1 Hz (0.5x) | centroid 96 Hz | high>1k 0.001 | rms 0.03067
+  mid  3975 rpm: firing expected 265.00 Hz, measured 265.13 Hz (+0.05%) | dom 795.4 Hz (3x) | centroid 839 Hz | high>1k 0.306 | rms 0.1513
+  red   7000 rpm: firing expected 466.67 Hz, measured 467.00 Hz (+0.07%) | dom 699.8 Hz (1x) | centroid 1337 Hz | high>1k 0.46 | rms 0.24387
+  events: limiter depth 0.601, TC depth 0.493, lift pops 14, lift BOV 1, upshift pops 1
+  mix cockpit vs exterior: rms -2.02 dB, centroid x1.29, high-share x0.72 | peak cockpit 0.8376 exterior 0.869 | clipping 0/0
+  idle  950 rpm: firing expected 63.33 Hz, measured 63.25 Hz (-0.13%) | dom 16.1 Hz (0.5x) | centroid 91 Hz | high>1k 0 | rms 0.03105
+  mid  4375 rpm: firing expected 291.67 Hz, measured 292.04 Hz (+0.13%) | dom 437.4 Hz (1x) | centroid 822 Hz | high>1k 0.321 | rms 0.15121
+  red   7800 rpm: firing expected 520.00 Hz, measured 519.49 Hz (-0.10%) | dom 780.6 Hz (2x) | centroid 1223 Hz | high>1k 0.371 | rms 0.24194
+  events: limiter depth 0.671, TC depth 0.498, lift pops 18, lift BOV 0, upshift pops 1
+  mix cockpit vs exterior: rms -1.28 dB, centroid x0.67, high-share x0.21 | peak cockpit 0.8001 exterior 0.8687 | clipping 0/0
+  idle 1000 rpm: firing expected 66.67 Hz, measured 67.29 Hz (+0.94%) | dom 67.3 Hz (1x) | centroid 167 Hz | high>1k 0.006 | rms 0.02975
+  mid  4250 rpm: firing expected 283.33 Hz, measured 283.97 Hz (+0.22%) | dom 1274.5 Hz (4x) | centroid 1405 Hz | high>1k 0.58 | rms 0.17159
+  red   7500 rpm: firing expected 500.00 Hz, measured 500.65 Hz (+0.13%) | dom 1500.6 Hz (3x) | centroid 1886 Hz | high>1k 0.722 | rms 0.2579
+  events: limiter depth 0.597, TC depth 0.51, lift pops 17, lift BOV 1, upshift pops 1
+  mix cockpit vs exterior: rms -3.14 dB, centroid x1.35, high-share x0.78 | peak cockpit 0.8469 exterior 0.8766 | clipping 0/0
+=== UPDATE COST (player + 5 AI other cars, per frame) ===
+  avg 0.073 ms, p95 0.2 ms, engine-section avg 0.067 ms, other voices 5
+=== LIVE GAME AUDIO CHECK ===
+
+
+Wrote docs/verify-last.txt

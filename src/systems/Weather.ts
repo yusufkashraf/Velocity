@@ -59,7 +59,7 @@ export const WEATHER_DEFS: WeatherDef[] = [
     snowGrip: 1.0,
     rollingAdd: 0,
     wetness: 0,
-    cloud: 0.06,
+    cloud: 0.2,
     fogScale: 1.0,
     rain: 0,
     snow: 0,

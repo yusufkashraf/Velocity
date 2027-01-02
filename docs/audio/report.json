@@ -4,7 +4,7 @@
       "id": "aurelia",
       "name": "Aurelia V10",
       "redline": 8500,
-      "idleRpm": 1100,
+      "idleRpm": 1200,
       "layout": "5.2 NA 90° V10",
       "character": "Even-firing V10: razor top end, dominant 1x/3x scream, huge high-rpm rasp, sharp crackle",
       "idleSpec": {
@@ -13,52 +13,52 @@
         "layout": "5.2 NA 90° V10",
         "character": "Even-firing V10: razor top end, dominant 1x/3x scream, huge high-rpm rasp, sharp crackle",
         "cylinders": 10,
-        "rpm": 1100,
+        "rpm": 1200,
         "throttle": 0.08,
-        "firingHz": 91.67,
-        "measuredFiringHz": 91.52,
-        "firingErrorPct": -0.16,
-        "dominantHz": 91.5,
+        "firingHz": 100,
+        "measuredFiringHz": 99.59,
+        "firingErrorPct": -0.41,
+        "dominantHz": 99.6,
         "dominantOrder": 1,
         "orders": [
           {
             "order": 0.5,
-            "hz": 45.8,
-            "db": -16.8
+            "hz": 50,
+            "db": -15.9
           },
           {
             "order": 1,
-            "hz": 91.7,
+            "hz": 100,
             "db": 0
           },
           {
             "order": 2,
-            "hz": 183.3,
-            "db": -26.5
+            "hz": 200,
+            "db": -25.6
           },
           {
             "order": 3,
-            "hz": 275,
-            "db": -6.8
+            "hz": 300,
+            "db": -5.6
           },
           {
             "order": 4,
-            "hz": 366.7,
-            "db": -13.9
+            "hz": 400,
+            "db": -12.5
           },
           {
             "order": 5,
-            "hz": 458.3,
-            "db": -16.7
+            "hz": 500,
+            "db": -16
           },
           {
             "order": 6,
-            "hz": 550,
-            "db": -28.8
+            "hz": 600,
+            "db": -26.6
           }
         ],
-        "centroidHz": 219,
-        "rms": 0.03008,
+        "centroidHz": 236,
+        "rms": 0.03053,
         "highShare": 0.017,
         "crackleEvents": 0
       },
@@ -68,53 +68,53 @@
         "layout": "5.2 NA 90° V10",
         "character": "Even-firing V10: razor top end, dominant 1x/3x scream, huge high-rpm rasp, sharp crackle",
         "cylinders": 10,
-        "rpm": 4800,
+        "rpm": 4850,
         "throttle": 1,
-        "firingHz": 400,
-        "measuredFiringHz": 399.71,
-        "firingErrorPct": -0.07,
-        "dominantHz": 1799.4,
+        "firingHz": 404.17,
+        "measuredFiringHz": 403.75,
+        "firingErrorPct": -0.1,
+        "dominantHz": 1818.2,
         "dominantOrder": 4,
         "orders": [
           {
             "order": 0.5,
-            "hz": 200,
-            "db": -12.6
+            "hz": 202.1,
+            "db": -12.9
           },
           {
             "order": 1,
-            "hz": 400,
-            "db": -2
+            "hz": 404.2,
+            "db": -2.6
           },
           {
             "order": 2,
-            "hz": 800,
-            "db": -1.7
+            "hz": 808.3,
+            "db": -1.9
           },
           {
             "order": 3,
-            "hz": 1200,
-            "db": -1
+            "hz": 1212.5,
+            "db": -0.3
           },
           {
             "order": 4,
-            "hz": 1600,
-            "db": -5.3
+            "hz": 1616.7,
+            "db": -5.5
           },
           {
             "order": 5,
-            "hz": 2000,
-            "db": -1.8
+            "hz": 2020.8,
+            "db": -3
           },
           {
             "order": 6,
-            "hz": 2400,
-            "db": -10.2
+            "hz": 2425,
+            "db": -10.8
           }
         ],
-        "centroidHz": 1955,
-        "rms": 0.16173,
-        "highShare": 0.76,
+        "centroidHz": 1977,
+        "rms": 0.16372,
+        "highShare": 0.779,
         "crackleEvents": 0
       },
       "redlineSpec": {
@@ -134,7 +134,7 @@
           {
             "order": 0.5,
             "hz": 354.2,
-            "db": -23.9
+            "db": -24.6
           },
           {
             "order": 1,
@@ -144,7 +144,7 @@
           {
             "order": 2,
             "hz": 1416.7,
-            "db": -5.8
+            "db": -6
           },
           {
             "order": 3,
@@ -154,57 +154,57 @@
           {
             "order": 4,
             "hz": 2833.3,
-            "db": -16.7
+            "db": -16.5
           },
           {
             "order": 5,
             "hz": 3541.7,
-            "db": -13.5
+            "db": -13.4
           },
           {
             "order": 6,
             "hz": 4250,
-            "db": -46.5
+            "db": -46.8
           }
         ],
-        "centroidHz": 2451,
-        "rms": 0.26122,
-        "highShare": 0.987,
+        "centroidHz": 2461,
+        "rms": 0.26297,
+        "highShare": 0.988,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.597,
-        "tcModDepth": 0.488,
-        "liftPops": 19,
+        "limiterModDepth": 0.617,
+        "tcModDepth": 0.51,
+        "liftPops": 15,
         "liftBovs": 0,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.7966,
-        "rms": 0.12322,
-        "centroidHz": 2360,
+        "peak": 0.7963,
+        "rms": 0.12425,
+        "centroidHz": 2364,
         "highShare": 0.651,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8712,
-        "rms": 0.25784,
-        "centroidHz": 2432,
-        "highShare": 0.924,
+        "peak": 0.8625,
+        "rms": 0.25559,
+        "centroidHz": 2441,
+        "highShare": 0.923,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -6.41,
+        "engineDb": -6.26,
         "centroidRatio": 0.97,
-        "highRatio": 0.7
+        "highRatio": 0.71
       },
       "cost": 0
     },
     {
       "id": "kestrel",
       "name": "Kestrel R",
-      "redline": 7200,
-      "idleRpm": 950,
+      "redline": 9250,
+      "idleRpm": 1100,
       "layout": "4.2 NA flat-six",
       "character": "Flat-six: boxer half-order burble under a hard 1.5x/3x howl, revs to 9250, metallic rasp",
       "idleSpec": {
@@ -213,53 +213,53 @@
         "layout": "4.2 NA flat-six",
         "character": "Flat-six: boxer half-order burble under a hard 1.5x/3x howl, revs to 9250, metallic rasp",
         "cylinders": 6,
-        "rpm": 950,
+        "rpm": 1100,
         "throttle": 0.08,
-        "firingHz": 47.5,
-        "measuredFiringHz": 47.1,
-        "firingErrorPct": -0.83,
-        "dominantHz": 71.3,
-        "dominantOrder": 2,
+        "firingHz": 55,
+        "measuredFiringHz": 55.18,
+        "firingErrorPct": 0.33,
+        "dominantHz": 82.1,
+        "dominantOrder": 1,
         "orders": [
           {
             "order": 0.5,
-            "hz": 23.8,
+            "hz": 27.5,
             "db": -2.4
           },
           {
             "order": 1,
-            "hz": 47.5,
-            "db": -3.1
+            "hz": 55,
+            "db": -1.9
           },
           {
             "order": 2,
-            "hz": 95,
-            "db": -6.6
+            "hz": 110,
+            "db": -5.6
           },
           {
             "order": 3,
-            "hz": 142.5,
-            "db": -4.2
+            "hz": 165,
+            "db": -3.9
           },
           {
             "order": 4,
-            "hz": 190,
-            "db": -6.8
+            "hz": 220,
+            "db": -6.9
           },
           {
             "order": 5,
-            "hz": 237.5,
-            "db": -17.8
+            "hz": 275,
+            "db": -17.4
           },
           {
             "order": 6,
-            "hz": 285,
-            "db": -27.1
+            "hz": 330,
+            "db": -24.1
           }
         ],
-        "centroidHz": 150,
-        "rms": 0.02751,
-        "highShare": 0.005,
+        "centroidHz": 172,
+        "rms": 0.02792,
+        "highShare": 0.009,
         "crackleEvents": 0
       },
       "mid": {
@@ -268,53 +268,53 @@
         "layout": "4.2 NA flat-six",
         "character": "Flat-six: boxer half-order burble under a hard 1.5x/3x howl, revs to 9250, metallic rasp",
         "cylinders": 6,
-        "rpm": 4075,
+        "rpm": 5175,
         "throttle": 1,
-        "firingHz": 203.75,
-        "measuredFiringHz": 203.22,
-        "firingErrorPct": -0.26,
-        "dominantHz": 916.5,
+        "firingHz": 258.75,
+        "measuredFiringHz": 258.4,
+        "firingErrorPct": -0.14,
+        "dominantHz": 1164.1,
         "dominantOrder": 4,
         "orders": [
           {
             "order": 0.5,
-            "hz": 101.9,
-            "db": -14.4
+            "hz": 129.4,
+            "db": -16.6
           },
           {
             "order": 1,
-            "hz": 203.8,
-            "db": -6.7
+            "hz": 258.8,
+            "db": -8.7
           },
           {
             "order": 2,
-            "hz": 407.5,
-            "db": -13.2
+            "hz": 517.5,
+            "db": -15.9
           },
           {
             "order": 3,
-            "hz": 611.3,
-            "db": -4
+            "hz": 776.3,
+            "db": -5.4
           },
           {
             "order": 4,
-            "hz": 815,
-            "db": -9.5
+            "hz": 1035,
+            "db": -8.8
           },
           {
             "order": 5,
-            "hz": 1018.8,
-            "db": -8.1
+            "hz": 1293.8,
+            "db": -9.9
           },
           {
             "order": 6,
-            "hz": 1222.5,
-            "db": -5.1
+            "hz": 1552.5,
+            "db": -8.9
           }
         ],
-        "centroidHz": 1273,
-        "rms": 0.15057,
-        "highShare": 0.506,
+        "centroidHz": 1394,
+        "rms": 0.1609,
+        "highShare": 0.697,
         "crackleEvents": 0
       },
       "redlineSpec": {
@@ -323,88 +323,88 @@
         "layout": "4.2 NA flat-six",
         "character": "Flat-six: boxer half-order burble under a hard 1.5x/3x howl, revs to 9250, metallic rasp",
         "cylinders": 6,
-        "rpm": 7200,
+        "rpm": 9250,
         "throttle": 1,
-        "firingHz": 360,
-        "measuredFiringHz": 359.34,
-        "firingErrorPct": -0.18,
-        "dominantHz": 1079.4,
+        "firingHz": 462.5,
+        "measuredFiringHz": 462.96,
+        "firingErrorPct": 0.1,
+        "dominantHz": 1387.5,
         "dominantOrder": 3,
         "orders": [
           {
             "order": 0.5,
-            "hz": 180,
-            "db": -25.1
+            "hz": 231.3,
+            "db": -28.4
           },
           {
             "order": 1,
-            "hz": 360,
-            "db": -12.4
+            "hz": 462.5,
+            "db": -13.3
           },
           {
             "order": 2,
-            "hz": 720,
-            "db": -7.3
+            "hz": 925,
+            "db": -7
           },
           {
             "order": 3,
-            "hz": 1080,
+            "hz": 1387.5,
             "db": 0
           },
           {
             "order": 4,
-            "hz": 1440,
-            "db": -22.8
+            "hz": 1850,
+            "db": -28.4
           },
           {
             "order": 5,
-            "hz": 1800,
-            "db": -13.5
+            "hz": 2312.5,
+            "db": -15.9
           },
           {
             "order": 6,
-            "hz": 2160,
-            "db": -7.4
+            "hz": 2775,
+            "db": -8.2
           }
         ],
-        "centroidHz": 1665,
-        "rms": 0.25022,
-        "highShare": 0.839,
+        "centroidHz": 1861,
+        "rms": 0.25086,
+        "highShare": 0.796,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.624,
-        "tcModDepth": 0.506,
-        "liftPops": 25,
+        "limiterModDepth": 0.633,
+        "tcModDepth": 0.511,
+        "liftPops": 22,
         "liftBovs": 0,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.7757,
-        "rms": 0.16696,
-        "centroidHz": 1285,
-        "highShare": 0.346,
+        "peak": 0.7915,
+        "rms": 0.16081,
+        "centroidHz": 1399,
+        "highShare": 0.434,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8695,
-        "rms": 0.24633,
-        "centroidHz": 1595,
-        "highShare": 0.686,
+        "peak": 0.8721,
+        "rms": 0.24463,
+        "centroidHz": 1737,
+        "highShare": 0.811,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -3.38,
+        "engineDb": -3.64,
         "centroidRatio": 0.81,
-        "highRatio": 0.5
+        "highRatio": 0.54
       },
       "cost": 0
     },
     {
       "id": "hikari",
       "name": "Hikari RS",
-      "redline": 7100,
-      "idleRpm": 900,
+      "redline": 7000,
+      "idleRpm": 950,
       "layout": "3.0 twin-turbo inline-six",
       "character": "Smooth boosted inline-six: even 1x/3x tone, strong induction bark, turbo spool, whistle, blow-off",
       "idleSpec": {
@@ -413,52 +413,52 @@
         "layout": "3.0 twin-turbo inline-six",
         "character": "Smooth boosted inline-six: even 1x/3x tone, strong induction bark, turbo spool, whistle, blow-off",
         "cylinders": 6,
-        "rpm": 900,
+        "rpm": 950,
         "throttle": 0.08,
-        "firingHz": 45,
-        "measuredFiringHz": 44.41,
-        "firingErrorPct": -1.31,
-        "dominantHz": 44.4,
+        "firingHz": 47.5,
+        "measuredFiringHz": 47.1,
+        "firingErrorPct": -0.83,
+        "dominantHz": 47.1,
         "dominantOrder": 1,
         "orders": [
           {
             "order": 0.5,
-            "hz": 22.5,
-            "db": -9.3
+            "hz": 23.8,
+            "db": -10.2
           },
           {
             "order": 1,
-            "hz": 45,
+            "hz": 47.5,
             "db": 0
           },
           {
             "order": 2,
-            "hz": 90,
-            "db": -11.4
+            "hz": 95,
+            "db": -12.5
           },
           {
             "order": 3,
-            "hz": 135,
-            "db": -6.1
+            "hz": 142.5,
+            "db": -6.2
           },
           {
             "order": 4,
-            "hz": 180,
-            "db": -14.1
+            "hz": 190,
+            "db": -14.3
           },
           {
             "order": 5,
-            "hz": 225,
-            "db": -12.2
+            "hz": 237.5,
+            "db": -13.9
           },
           {
             "order": 6,
-            "hz": 270,
-            "db": -36.2
+            "hz": 285,
+            "db": -35.2
           }
         ],
-        "centroidHz": 92,
-        "rms": 0.02901,
+        "centroidHz": 97,
+        "rms": 0.02928,
         "highShare": 0.001,
         "crackleEvents": 0
       },
@@ -468,53 +468,53 @@
         "layout": "3.0 twin-turbo inline-six",
         "character": "Smooth boosted inline-six: even 1x/3x tone, strong induction bark, turbo spool, whistle, blow-off",
         "cylinders": 6,
-        "rpm": 4000,
+        "rpm": 3975,
         "throttle": 1,
-        "firingHz": 200,
-        "measuredFiringHz": 200.53,
-        "firingErrorPct": 0.26,
-        "dominantHz": 200.5,
+        "firingHz": 198.75,
+        "measuredFiringHz": 199.18,
+        "firingErrorPct": 0.22,
+        "dominantHz": 199.2,
         "dominantOrder": 1,
         "orders": [
           {
             "order": 0.5,
-            "hz": 100,
-            "db": -13.9
+            "hz": 99.4,
+            "db": -14.1
           },
           {
             "order": 1,
-            "hz": 200,
+            "hz": 198.8,
             "db": 0
           },
           {
             "order": 2,
-            "hz": 400,
-            "db": -13
+            "hz": 397.5,
+            "db": -13.8
           },
           {
             "order": 3,
-            "hz": 600,
+            "hz": 596.3,
             "db": -1.5
           },
           {
             "order": 4,
-            "hz": 800,
+            "hz": 795,
             "db": -6.3
           },
           {
             "order": 5,
-            "hz": 1000,
-            "db": -6.8
+            "hz": 993.8,
+            "db": -7.9
           },
           {
             "order": 6,
-            "hz": 1200,
-            "db": -24.6
+            "hz": 1192.5,
+            "db": -24.8
           }
         ],
-        "centroidHz": 1006,
-        "rms": 0.13807,
-        "highShare": 0.307,
+        "centroidHz": 1010,
+        "rms": 0.13864,
+        "highShare": 0.304,
         "crackleEvents": 0
       },
       "redlineSpec": {
@@ -523,88 +523,88 @@
         "layout": "3.0 twin-turbo inline-six",
         "character": "Smooth boosted inline-six: even 1x/3x tone, strong induction bark, turbo spool, whistle, blow-off",
         "cylinders": 6,
-        "rpm": 7100,
+        "rpm": 7000,
         "throttle": 1,
-        "firingHz": 355,
-        "measuredFiringHz": 355.3,
-        "firingErrorPct": 0.08,
-        "dominantHz": 1064.5,
+        "firingHz": 350,
+        "measuredFiringHz": 349.91,
+        "firingErrorPct": -0.02,
+        "dominantHz": 1049.7,
         "dominantOrder": 3,
         "orders": [
           {
             "order": 0.5,
-            "hz": 177.5,
-            "db": -28.8
+            "hz": 175,
+            "db": -30.6
           },
           {
             "order": 1,
-            "hz": 355,
-            "db": -6.7
+            "hz": 350,
+            "db": -6.9
           },
           {
             "order": 2,
-            "hz": 710,
-            "db": -7.5
+            "hz": 700,
+            "db": -6.8
           },
           {
             "order": 3,
-            "hz": 1065,
+            "hz": 1050,
             "db": 0
           },
           {
             "order": 4,
-            "hz": 1420,
-            "db": -12.3
+            "hz": 1400,
+            "db": -12.9
           },
           {
             "order": 5,
-            "hz": 1775,
-            "db": -7.7
+            "hz": 1750,
+            "db": -8.7
           },
           {
             "order": 6,
-            "hz": 2130,
-            "db": -20.8
+            "hz": 2100,
+            "db": -21.4
           }
         ],
-        "centroidHz": 1758,
-        "rms": 0.23233,
-        "highShare": 0.809,
+        "centroidHz": 1748,
+        "rms": 0.23222,
+        "highShare": 0.811,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.596,
-        "tcModDepth": 0.47,
-        "liftPops": 10,
+        "limiterModDepth": 0.579,
+        "tcModDepth": 0.461,
+        "liftPops": 15,
         "liftBovs": 1,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.8317,
-        "rms": 0.18563,
-        "centroidHz": 2597,
-        "highShare": 0.555,
+        "peak": 0.8298,
+        "rms": 0.18826,
+        "centroidHz": 2546,
+        "highShare": 0.554,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8762,
-        "rms": 0.23377,
-        "centroidHz": 1634,
+        "peak": 0.8759,
+        "rms": 0.23194,
+        "centroidHz": 1610,
         "highShare": 0.557,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -2,
-        "centroidRatio": 1.59,
-        "highRatio": 1
+        "engineDb": -1.81,
+        "centroidRatio": 1.58,
+        "highRatio": 0.99
       },
       "cost": 0
     },
     {
       "id": "vanguard",
       "name": "Vanguard V8",
-      "redline": 6400,
-      "idleRpm": 750,
+      "redline": 7500,
+      "idleRpm": 1000,
       "layout": "5.4 NA cross-plane V8",
       "character": "Cross-plane V8: heavy half-order lope, big sub thump, deep filter, loud overrun crackle",
       "idleSpec": {
@@ -613,52 +613,52 @@
         "layout": "5.4 NA cross-plane V8",
         "character": "Cross-plane V8: heavy half-order lope, big sub thump, deep filter, loud overrun crackle",
         "cylinders": 8,
-        "rpm": 750,
+        "rpm": 1000,
         "throttle": 0.08,
-        "firingHz": 50,
-        "measuredFiringHz": 49.8,
-        "firingErrorPct": -0.41,
-        "dominantHz": 12.1,
+        "firingHz": 66.67,
+        "measuredFiringHz": 67.29,
+        "firingErrorPct": 0.94,
+        "dominantHz": 16.1,
         "dominantOrder": 0.5,
         "orders": [
           {
             "order": 0.5,
-            "hz": 25,
-            "db": -2.4
+            "hz": 33.3,
+            "db": -1.6
           },
           {
             "order": 1,
-            "hz": 50,
-            "db": -2.1
+            "hz": 66.7,
+            "db": -3
           },
           {
             "order": 2,
-            "hz": 100,
-            "db": -23.9
+            "hz": 133.3,
+            "db": -29.1
           },
           {
             "order": 3,
-            "hz": 150,
-            "db": -12.2
+            "hz": 200,
+            "db": -10.5
           },
           {
             "order": 4,
-            "hz": 200,
-            "db": -21.6
+            "hz": 266.7,
+            "db": -23.4
           },
           {
             "order": 5,
-            "hz": 250,
-            "db": -17.3
+            "hz": 333.3,
+            "db": -13.8
           },
           {
             "order": 6,
-            "hz": 300,
-            "db": -23.2
+            "hz": 400,
+            "db": -27.6
           }
         ],
-        "centroidHz": 69,
-        "rms": 0.0296,
+        "centroidHz": 84,
+        "rms": 0.03086,
         "highShare": 0,
         "crackleEvents": 0
       },
@@ -668,53 +668,53 @@
         "layout": "5.4 NA cross-plane V8",
         "character": "Cross-plane V8: heavy half-order lope, big sub thump, deep filter, loud overrun crackle",
         "cylinders": 8,
-        "rpm": 3575,
+        "rpm": 4250,
         "throttle": 1,
-        "firingHz": 238.33,
-        "measuredFiringHz": 238.21,
-        "firingErrorPct": -0.05,
-        "dominantHz": 59.2,
-        "dominantOrder": 0.5,
+        "firingHz": 283.33,
+        "measuredFiringHz": 283.97,
+        "firingErrorPct": 0.22,
+        "dominantHz": 425.3,
+        "dominantOrder": 2,
         "orders": [
           {
             "order": 0.5,
-            "hz": 119.2,
-            "db": -1.8
+            "hz": 141.7,
+            "db": -1.7
           },
           {
             "order": 1,
-            "hz": 238.3,
-            "db": -1.1
+            "hz": 283.3,
+            "db": -2.2
           },
           {
             "order": 2,
-            "hz": 476.7,
-            "db": -15
+            "hz": 566.7,
+            "db": -15.4
           },
           {
             "order": 3,
-            "hz": 715,
-            "db": -1
+            "hz": 850,
+            "db": -3.3
           },
           {
             "order": 4,
-            "hz": 953.3,
-            "db": -9.5
-          },
-          {
-            "order": 5,
-            "hz": 1191.7,
+            "hz": 1133.3,
             "db": -9.1
           },
           {
+            "order": 5,
+            "hz": 1416.7,
+            "db": -8
+          },
+          {
             "order": 6,
-            "hz": 1430,
-            "db": -25.1
+            "hz": 1700,
+            "db": -32.3
           }
         ],
-        "centroidHz": 619,
-        "rms": 0.14097,
-        "highShare": 0.202,
+        "centroidHz": 645,
+        "rms": 0.14595,
+        "highShare": 0.228,
         "crackleEvents": 0
       },
       "redlineSpec": {
@@ -723,88 +723,88 @@
         "layout": "5.4 NA cross-plane V8",
         "character": "Cross-plane V8: heavy half-order lope, big sub thump, deep filter, loud overrun crackle",
         "cylinders": 8,
-        "rpm": 6400,
+        "rpm": 7500,
         "throttle": 1,
-        "firingHz": 426.67,
-        "measuredFiringHz": 426.63,
-        "firingErrorPct": -0.01,
-        "dominantHz": 640.6,
-        "dominantOrder": 2,
+        "firingHz": 500,
+        "measuredFiringHz": 500.65,
+        "firingErrorPct": 0.13,
+        "dominantHz": 500.6,
+        "dominantOrder": 1,
         "orders": [
           {
             "order": 0.5,
-            "hz": 213.3,
-            "db": -8.6
+            "hz": 250,
+            "db": -6.4
           },
           {
             "order": 1,
-            "hz": 426.7,
-            "db": -1
+            "hz": 500,
+            "db": 0
           },
           {
             "order": 2,
-            "hz": 853.3,
-            "db": -17.3
+            "hz": 1000,
+            "db": -18.3
           },
           {
             "order": 3,
-            "hz": 1280,
-            "db": -3.3
+            "hz": 1500,
+            "db": -2.5
           },
           {
             "order": 4,
-            "hz": 1706.7,
-            "db": -5.7
+            "hz": 2000,
+            "db": -6.1
           },
           {
             "order": 5,
-            "hz": 2133.3,
-            "db": -8
+            "hz": 2500,
+            "db": -10.7
           },
           {
             "order": 6,
-            "hz": 2560,
-            "db": -21.6
+            "hz": 3000,
+            "db": -24.1
           }
         ],
-        "centroidHz": 965,
-        "rms": 0.23859,
-        "highShare": 0.335,
+        "centroidHz": 1003,
+        "rms": 0.2379,
+        "highShare": 0.325,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.657,
-        "tcModDepth": 0.521,
-        "liftPops": 20,
+        "limiterModDepth": 0.668,
+        "tcModDepth": 0.544,
+        "liftPops": 21,
         "liftBovs": 0,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.7959,
-        "rms": 0.21582,
-        "centroidHz": 612,
-        "highShare": 0.09,
+        "peak": 0.7891,
+        "rms": 0.2129,
+        "centroidHz": 638,
+        "highShare": 0.073,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8608,
-        "rms": 0.24287,
-        "centroidHz": 875,
-        "highShare": 0.325,
+        "peak": 0.8626,
+        "rms": 0.24033,
+        "centroidHz": 933,
+        "highShare": 0.322,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -1.03,
-        "centroidRatio": 0.7,
-        "highRatio": 0.28
+        "engineDb": -1.05,
+        "centroidRatio": 0.68,
+        "highRatio": 0.23
       },
       "cost": 0
     },
     {
       "id": "zephyr",
       "name": "Zephyr S",
-      "redline": 7500,
-      "idleRpm": 950,
+      "redline": 8500,
+      "idleRpm": 1150,
       "layout": "5.2 NA 90° V10",
       "character": "Even-firing V10: hard 1x/2x/3x scream, strong induction note, bright centroid, sharp crackle",
       "idleSpec": {
@@ -813,53 +813,53 @@
         "layout": "5.2 NA 90° V10",
         "character": "Even-firing V10: hard 1x/2x/3x scream, strong induction note, bright centroid, sharp crackle",
         "cylinders": 10,
-        "rpm": 950,
+        "rpm": 1150,
         "throttle": 0.08,
-        "firingHz": 79.17,
-        "measuredFiringHz": 79.4,
-        "firingErrorPct": 0.3,
-        "dominantHz": 79.4,
+        "firingHz": 95.83,
+        "measuredFiringHz": 95.55,
+        "firingErrorPct": -0.29,
+        "dominantHz": 95.6,
         "dominantOrder": 1,
         "orders": [
           {
             "order": 0.5,
-            "hz": 39.6,
-            "db": -14.8
+            "hz": 47.9,
+            "db": -15.5
           },
           {
             "order": 1,
-            "hz": 79.2,
+            "hz": 95.8,
             "db": 0
           },
           {
             "order": 2,
-            "hz": 158.3,
-            "db": -21.6
+            "hz": 191.7,
+            "db": -24.8
           },
           {
             "order": 3,
-            "hz": 237.5,
-            "db": -7.3
+            "hz": 287.5,
+            "db": -7.5
           },
           {
             "order": 4,
-            "hz": 316.7,
-            "db": -11.5
+            "hz": 383.3,
+            "db": -12
           },
           {
             "order": 5,
-            "hz": 395.8,
-            "db": -14.4
+            "hz": 479.2,
+            "db": -14.6
           },
           {
             "order": 6,
-            "hz": 475,
-            "db": -32.9
+            "hz": 575,
+            "db": -33.6
           }
         ],
-        "centroidHz": 201,
-        "rms": 0.02869,
-        "highShare": 0.01,
+        "centroidHz": 221,
+        "rms": 0.02962,
+        "highShare": 0.016,
         "crackleEvents": 0
       },
       "mid": {
@@ -868,53 +868,53 @@
         "layout": "5.2 NA 90° V10",
         "character": "Even-firing V10: hard 1x/2x/3x scream, strong induction note, bright centroid, sharp crackle",
         "cylinders": 10,
-        "rpm": 4225,
+        "rpm": 4825,
         "throttle": 1,
-        "firingHz": 352.08,
-        "measuredFiringHz": 352.61,
-        "firingErrorPct": 0.15,
-        "dominantHz": 1584,
-        "dominantOrder": 4,
+        "firingHz": 402.08,
+        "measuredFiringHz": 402.4,
+        "firingErrorPct": 0.08,
+        "dominantHz": 1205.9,
+        "dominantOrder": 3,
         "orders": [
           {
             "order": 0.5,
-            "hz": 176,
-            "db": -16.9
+            "hz": 201,
+            "db": -18.3
           },
           {
             "order": 1,
-            "hz": 352.1,
-            "db": -3.9
+            "hz": 402.1,
+            "db": -2.7
           },
           {
             "order": 2,
-            "hz": 704.2,
-            "db": -3.2
+            "hz": 804.2,
+            "db": -3.4
           },
           {
             "order": 3,
-            "hz": 1056.3,
-            "db": -1.7
+            "hz": 1206.3,
+            "db": 0
           },
           {
             "order": 4,
-            "hz": 1408.3,
-            "db": -9.2
+            "hz": 1608.3,
+            "db": -6.4
           },
           {
             "order": 5,
-            "hz": 1760.4,
-            "db": -4
+            "hz": 2010.4,
+            "db": -3.7
           },
           {
             "order": 6,
-            "hz": 2112.5,
-            "db": -18.7
+            "hz": 2412.5,
+            "db": -20.4
           }
         ],
-        "centroidHz": 1760,
-        "rms": 0.16005,
-        "highShare": 0.754,
+        "centroidHz": 1871,
+        "rms": 0.16573,
+        "highShare": 0.78,
         "crackleEvents": 0
       },
       "redlineSpec": {
@@ -923,88 +923,88 @@
         "layout": "5.2 NA 90° V10",
         "character": "Even-firing V10: hard 1x/2x/3x scream, strong induction note, bright centroid, sharp crackle",
         "cylinders": 10,
-        "rpm": 7500,
+        "rpm": 8500,
         "throttle": 1,
-        "firingHz": 625,
-        "measuredFiringHz": 624.46,
-        "firingErrorPct": -0.09,
-        "dominantHz": 1874.7,
+        "firingHz": 708.33,
+        "measuredFiringHz": 707.9,
+        "firingErrorPct": -0.06,
+        "dominantHz": 2125.1,
         "dominantOrder": 3,
         "orders": [
           {
             "order": 0.5,
-            "hz": 312.5,
-            "db": -23.8
+            "hz": 354.2,
+            "db": -26.7
           },
           {
             "order": 1,
-            "hz": 625,
-            "db": -17
+            "hz": 708.3,
+            "db": -16
           },
           {
             "order": 2,
-            "hz": 1250,
-            "db": -4.6
+            "hz": 1416.7,
+            "db": -3.6
           },
           {
             "order": 3,
-            "hz": 1875,
+            "hz": 2125,
             "db": 0
           },
           {
             "order": 4,
-            "hz": 2500,
-            "db": -22.5
+            "hz": 2833.3,
+            "db": -19.3
           },
           {
             "order": 5,
-            "hz": 3125,
-            "db": -12.6
+            "hz": 3541.7,
+            "db": -11.3
           },
           {
             "order": 6,
-            "hz": 3750,
-            "db": -30.1
+            "hz": 4250,
+            "db": -23.3
           }
         ],
-        "centroidHz": 2248,
-        "rms": 0.2546,
-        "highShare": 0.895,
+        "centroidHz": 2321,
+        "rms": 0.25498,
+        "highShare": 0.981,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.626,
-        "tcModDepth": 0.439,
+        "limiterModDepth": 0.63,
+        "tcModDepth": 0.481,
         "liftPops": 16,
         "liftBovs": 0,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.8266,
-        "rms": 0.14599,
-        "centroidHz": 2267,
-        "highShare": 0.636,
+        "peak": 0.8073,
+        "rms": 0.13871,
+        "centroidHz": 2486,
+        "highShare": 0.646,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8745,
-        "rms": 0.25308,
-        "centroidHz": 2229,
-        "highShare": 0.906,
+        "peak": 0.8599,
+        "rms": 0.26116,
+        "centroidHz": 2264,
+        "highShare": 0.891,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -4.78,
-        "centroidRatio": 1.02,
-        "highRatio": 0.7
+        "engineDb": -5.5,
+        "centroidRatio": 1.1,
+        "highRatio": 0.73
       },
       "cost": 0
     },
     {
       "id": "sovereign",
       "name": "Sovereign GT",
-      "redline": 7200,
-      "idleRpm": 900,
+      "redline": 7000,
+      "idleRpm": 950,
       "layout": "4.0 twin-turbo cross-plane V8",
       "character": "Cross-plane twin-turbo V8: V8 lope and sub under a boosted mid-range, spool, whistle, blow-off",
       "idleSpec": {
@@ -1013,53 +1013,53 @@
         "layout": "4.0 twin-turbo cross-plane V8",
         "character": "Cross-plane twin-turbo V8: V8 lope and sub under a boosted mid-range, spool, whistle, blow-off",
         "cylinders": 8,
-        "rpm": 900,
+        "rpm": 950,
         "throttle": 0.08,
-        "firingHz": 60,
-        "measuredFiringHz": 60.56,
-        "firingErrorPct": 0.94,
-        "dominantHz": 14.8,
+        "firingHz": 63.33,
+        "measuredFiringHz": 63.25,
+        "firingErrorPct": -0.13,
+        "dominantHz": 16.1,
         "dominantOrder": 0.5,
         "orders": [
           {
             "order": 0.5,
-            "hz": 30,
-            "db": -2.3
+            "hz": 31.7,
+            "db": -3.1
           },
           {
             "order": 1,
-            "hz": 60,
-            "db": -3.2
+            "hz": 63.3,
+            "db": -1.7
           },
           {
             "order": 2,
-            "hz": 120,
-            "db": -24.7
+            "hz": 126.7,
+            "db": -23.5
           },
           {
             "order": 3,
-            "hz": 180,
-            "db": -10.1
+            "hz": 190,
+            "db": -9
           },
           {
             "order": 4,
-            "hz": 240,
-            "db": -18
+            "hz": 253.3,
+            "db": -17.1
           },
           {
             "order": 5,
-            "hz": 300,
-            "db": -13.8
+            "hz": 316.7,
+            "db": -12.9
           },
           {
             "order": 6,
-            "hz": 360,
-            "db": -23.3
+            "hz": 380,
+            "db": -20.7
           }
         ],
-        "centroidHz": 89,
-        "rms": 0.03026,
-        "highShare": 0,
+        "centroidHz": 96,
+        "rms": 0.03067,
+        "highShare": 0.001,
         "crackleEvents": 0
       },
       "mid": {
@@ -1068,53 +1068,53 @@
         "layout": "4.0 twin-turbo cross-plane V8",
         "character": "Cross-plane twin-turbo V8: V8 lope and sub under a boosted mid-range, spool, whistle, blow-off",
         "cylinders": 8,
-        "rpm": 4050,
+        "rpm": 3975,
         "throttle": 1,
-        "firingHz": 270,
-        "measuredFiringHz": 270.51,
-        "firingErrorPct": 0.19,
-        "dominantHz": 810.2,
+        "firingHz": 265,
+        "measuredFiringHz": 265.13,
+        "firingErrorPct": 0.05,
+        "dominantHz": 795.4,
         "dominantOrder": 3,
         "orders": [
           {
             "order": 0.5,
-            "hz": 135,
-            "db": -4.4
+            "hz": 132.5,
+            "db": -5
           },
           {
             "order": 1,
-            "hz": 270,
-            "db": -3.8
+            "hz": 265,
+            "db": -2.9
           },
           {
             "order": 2,
-            "hz": 540,
-            "db": -25.2
+            "hz": 530,
+            "db": -22.2
           },
           {
             "order": 3,
-            "hz": 810,
+            "hz": 795,
             "db": 0
           },
           {
             "order": 4,
-            "hz": 1080,
-            "db": -7.3
+            "hz": 1060,
+            "db": -6.6
           },
           {
             "order": 5,
-            "hz": 1350,
-            "db": -6.8
+            "hz": 1325,
+            "db": -8
           },
           {
             "order": 6,
-            "hz": 1620,
-            "db": -22.4
+            "hz": 1590,
+            "db": -27.6
           }
         ],
-        "centroidHz": 852,
-        "rms": 0.15001,
-        "highShare": 0.331,
+        "centroidHz": 839,
+        "rms": 0.1513,
+        "highShare": 0.306,
         "crackleEvents": 0
       },
       "redlineSpec": {
@@ -1123,79 +1123,79 @@
         "layout": "4.0 twin-turbo cross-plane V8",
         "character": "Cross-plane twin-turbo V8: V8 lope and sub under a boosted mid-range, spool, whistle, blow-off",
         "cylinders": 8,
-        "rpm": 7200,
+        "rpm": 7000,
         "throttle": 1,
-        "firingHz": 480,
-        "measuredFiringHz": 480.46,
-        "firingErrorPct": 0.1,
-        "dominantHz": 720,
-        "dominantOrder": 2,
+        "firingHz": 466.67,
+        "measuredFiringHz": 467,
+        "firingErrorPct": 0.07,
+        "dominantHz": 699.8,
+        "dominantOrder": 1,
         "orders": [
           {
             "order": 0.5,
-            "hz": 240,
-            "db": -12.7
+            "hz": 233.3,
+            "db": -12.9
           },
           {
             "order": 1,
-            "hz": 480,
-            "db": -6.3
+            "hz": 466.7,
+            "db": -6.2
           },
           {
             "order": 2,
-            "hz": 960,
-            "db": -18.4
+            "hz": 933.3,
+            "db": -18.9
           },
           {
             "order": 3,
-            "hz": 1440,
-            "db": -4.3
+            "hz": 1400,
+            "db": -4.7
           },
           {
             "order": 4,
-            "hz": 1920,
-            "db": -8.7
+            "hz": 1866.7,
+            "db": -8.3
           },
           {
             "order": 5,
-            "hz": 2400,
-            "db": -9.5
+            "hz": 2333.3,
+            "db": -9
           },
           {
             "order": 6,
-            "hz": 2880,
-            "db": -16.2
+            "hz": 2800,
+            "db": -16.9
           }
         ],
-        "centroidHz": 1354,
-        "rms": 0.24472,
-        "highShare": 0.459,
+        "centroidHz": 1337,
+        "rms": 0.24387,
+        "highShare": 0.46,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.599,
-        "tcModDepth": 0.518,
+        "limiterModDepth": 0.601,
+        "tcModDepth": 0.493,
         "liftPops": 14,
         "liftBovs": 1,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.8222,
-        "rms": 0.19716,
-        "centroidHz": 1603,
-        "highShare": 0.325,
+        "peak": 0.8376,
+        "rms": 0.19393,
+        "centroidHz": 1612,
+        "highShare": 0.332,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8647,
-        "rms": 0.24433,
-        "centroidHz": 1251,
-        "highShare": 0.45,
+        "peak": 0.869,
+        "rms": 0.24461,
+        "centroidHz": 1252,
+        "highShare": 0.46,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -1.86,
-        "centroidRatio": 1.28,
+        "engineDb": -2.02,
+        "centroidRatio": 1.29,
         "highRatio": 0.72
       },
       "cost": 0
@@ -1203,7 +1203,7 @@
     {
       "id": "amg",
       "name": "Mercedes-AMG GT3",
-      "redline": 7500,
+      "redline": 7800,
       "idleRpm": 950,
       "layout": "6.2 NA cross-plane V8",
       "character": "Big cross-plane NA V8: deep urgent rumble, strong half-order lope and sub, crackling overrun",
@@ -1224,7 +1224,7 @@
           {
             "order": 0.5,
             "hz": 31.7,
-            "db": -3.1
+            "db": -3.2
           },
           {
             "order": 1,
@@ -1234,7 +1234,7 @@
           {
             "order": 2,
             "hz": 126.7,
-            "db": -30.1
+            "db": -29.5
           },
           {
             "order": 3,
@@ -1249,16 +1249,16 @@
           {
             "order": 5,
             "hz": 316.7,
-            "db": -13.8
+            "db": -13.6
           },
           {
             "order": 6,
             "hz": 380,
-            "db": -25.4
+            "db": -24.5
           }
         ],
         "centroidHz": 91,
-        "rms": 0.03108,
+        "rms": 0.03105,
         "highShare": 0,
         "crackleEvents": 0
       },
@@ -1268,53 +1268,53 @@
         "layout": "6.2 NA cross-plane V8",
         "character": "Big cross-plane NA V8: deep urgent rumble, strong half-order lope and sub, crackling overrun",
         "cylinders": 8,
-        "rpm": 4225,
+        "rpm": 4375,
         "throttle": 1,
-        "firingHz": 281.67,
-        "measuredFiringHz": 281.28,
-        "firingErrorPct": -0.14,
-        "dominantHz": 422.6,
-        "dominantOrder": 2,
+        "firingHz": 291.67,
+        "measuredFiringHz": 292.04,
+        "firingErrorPct": 0.13,
+        "dominantHz": 437.4,
+        "dominantOrder": 1,
         "orders": [
           {
             "order": 0.5,
-            "hz": 140.8,
-            "db": -2.9
+            "hz": 145.8,
+            "db": -3.2
           },
           {
             "order": 1,
-            "hz": 281.7,
-            "db": -2.2
+            "hz": 291.7,
+            "db": -2.4
           },
           {
             "order": 2,
-            "hz": 563.3,
-            "db": -15.2
+            "hz": 583.3,
+            "db": -15.5
           },
           {
             "order": 3,
-            "hz": 845,
-            "db": -0.2
+            "hz": 875,
+            "db": -0.9
           },
           {
             "order": 4,
-            "hz": 1126.7,
-            "db": -6.1
+            "hz": 1166.7,
+            "db": -6.5
           },
           {
             "order": 5,
-            "hz": 1408.3,
+            "hz": 1458.3,
             "db": -6.5
           },
           {
             "order": 6,
-            "hz": 1690,
-            "db": -20.3
+            "hz": 1750,
+            "db": -23.5
           }
         ],
-        "centroidHz": 814,
-        "rms": 0.15114,
-        "highShare": 0.317,
+        "centroidHz": 822,
+        "rms": 0.15121,
+        "highShare": 0.321,
         "crackleEvents": 0
       },
       "redlineSpec": {
@@ -1323,80 +1323,80 @@
         "layout": "6.2 NA cross-plane V8",
         "character": "Big cross-plane NA V8: deep urgent rumble, strong half-order lope and sub, crackling overrun",
         "cylinders": 8,
-        "rpm": 7500,
+        "rpm": 7800,
         "throttle": 1,
-        "firingHz": 500,
-        "measuredFiringHz": 500.65,
-        "firingErrorPct": 0.13,
-        "dominantHz": 749.6,
-        "dominantOrder": 1,
+        "firingHz": 520,
+        "measuredFiringHz": 519.49,
+        "firingErrorPct": -0.1,
+        "dominantHz": 780.6,
+        "dominantOrder": 2,
         "orders": [
           {
             "order": 0.5,
-            "hz": 250,
-            "db": -11.6
+            "hz": 260,
+            "db": -10.3
           },
           {
             "order": 1,
-            "hz": 500,
-            "db": -4.1
+            "hz": 520,
+            "db": -2.1
           },
           {
             "order": 2,
-            "hz": 1000,
-            "db": -14.5
+            "hz": 1040,
+            "db": -13.8
           },
           {
             "order": 3,
-            "hz": 1500,
-            "db": -5.4
+            "hz": 1560,
+            "db": -3.2
           },
           {
             "order": 4,
-            "hz": 2000,
-            "db": -7.2
+            "hz": 2080,
+            "db": -7.6
           },
           {
             "order": 5,
-            "hz": 2500,
-            "db": -10.9
+            "hz": 2600,
+            "db": -9.4
           },
           {
             "order": 6,
-            "hz": 3000,
-            "db": -18.9
+            "hz": 3120,
+            "db": -18.7
           }
         ],
-        "centroidHz": 1206,
-        "rms": 0.24525,
-        "highShare": 0.367,
+        "centroidHz": 1223,
+        "rms": 0.24194,
+        "highShare": 0.371,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.667,
-        "tcModDepth": 0.491,
-        "liftPops": 16,
+        "limiterModDepth": 0.671,
+        "tcModDepth": 0.498,
+        "liftPops": 18,
         "liftBovs": 0,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.7883,
-        "rms": 0.21967,
-        "centroidHz": 728,
-        "highShare": 0.078,
+        "peak": 0.8001,
+        "rms": 0.21697,
+        "centroidHz": 739,
+        "highShare": 0.074,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.86,
-        "rms": 0.25156,
-        "centroidHz": 1077,
-        "highShare": 0.348,
+        "peak": 0.8687,
+        "rms": 0.25151,
+        "centroidHz": 1102,
+        "highShare": 0.347,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -1.18,
-        "centroidRatio": 0.68,
-        "highRatio": 0.22
+        "engineDb": -1.28,
+        "centroidRatio": 0.67,
+        "highRatio": 0.21
       },
       "cost": 0
     },
@@ -1424,7 +1424,7 @@
           {
             "order": 0.5,
             "hz": 33.3,
-            "db": -10.4
+            "db": -10.5
           },
           {
             "order": 1,
@@ -1434,31 +1434,31 @@
           {
             "order": 2,
             "hz": 133.3,
-            "db": -17.7
+            "db": -17.6
           },
           {
             "order": 3,
             "hz": 200,
-            "db": -5.1
+            "db": -5.2
           },
           {
             "order": 4,
             "hz": 266.7,
-            "db": -10.3
+            "db": -10.4
           },
           {
             "order": 5,
             "hz": 333.3,
-            "db": -12.1
+            "db": -12.3
           },
           {
             "order": 6,
             "hz": 400,
-            "db": -40.3
+            "db": -39.7
           }
         ],
         "centroidHz": 167,
-        "rms": 0.02973,
+        "rms": 0.02975,
         "highShare": 0.006,
         "crackleEvents": 0
       },
@@ -1479,42 +1479,42 @@
           {
             "order": 0.5,
             "hz": 141.7,
-            "db": -23.6
+            "db": -23.5
           },
           {
             "order": 1,
             "hz": 283.3,
-            "db": -3.8
+            "db": -3.6
           },
           {
             "order": 2,
             "hz": 566.7,
-            "db": -4
+            "db": -4.1
           },
           {
             "order": 3,
             "hz": 850,
-            "db": -1.2
+            "db": -0.9
           },
           {
             "order": 4,
             "hz": 1133.3,
-            "db": -8.1
+            "db": -7.7
           },
           {
             "order": 5,
             "hz": 1416.7,
-            "db": -5.8
+            "db": -5.4
           },
           {
             "order": 6,
             "hz": 1700,
-            "db": -21
+            "db": -20.3
           }
         ],
-        "centroidHz": 1403,
-        "rms": 0.17052,
-        "highShare": 0.581,
+        "centroidHz": 1405,
+        "rms": 0.17159,
+        "highShare": 0.58,
         "crackleEvents": 0
       },
       "redlineSpec": {
@@ -1534,17 +1534,17 @@
           {
             "order": 0.5,
             "hz": 250,
-            "db": -33.7
+            "db": -35.1
           },
           {
             "order": 1,
             "hz": 500,
-            "db": -12.5
+            "db": -12.6
           },
           {
             "order": 2,
             "hz": 1000,
-            "db": -1.2
+            "db": -1.3
           },
           {
             "order": 3,
@@ -1554,57 +1554,57 @@
           {
             "order": 4,
             "hz": 2000,
-            "db": -26.6
+            "db": -26.1
           },
           {
             "order": 5,
             "hz": 2500,
-            "db": -10.3
+            "db": -10.2
           },
           {
             "order": 6,
             "hz": 3000,
-            "db": -11.8
+            "db": -11.7
           }
         ],
-        "centroidHz": 1879,
-        "rms": 0.25731,
-        "highShare": 0.718,
+        "centroidHz": 1886,
+        "rms": 0.2579,
+        "highShare": 0.722,
         "crackleEvents": 0
       },
       "events": {
-        "limiterModDepth": 0.589,
-        "tcModDepth": 0.465,
-        "liftPops": 14,
+        "limiterModDepth": 0.597,
+        "tcModDepth": 0.51,
+        "liftPops": 17,
         "liftBovs": 1,
         "upshiftPops": 1
       },
       "cockpit": {
-        "peak": 0.8404,
-        "rms": 0.18697,
-        "centroidHz": 2519,
-        "highShare": 0.62,
+        "peak": 0.8469,
+        "rms": 0.18148,
+        "centroidHz": 2528,
+        "highShare": 0.615,
         "clipping": 0
       },
       "exterior": {
-        "peak": 0.8765,
-        "rms": 0.26224,
-        "centroidHz": 1901,
-        "highShare": 0.793,
+        "peak": 0.8766,
+        "rms": 0.26054,
+        "centroidHz": 1876,
+        "highShare": 0.785,
         "clipping": 0
       },
       "mixRatio": {
-        "engineDb": -2.94,
-        "centroidRatio": 1.33,
+        "engineDb": -3.14,
+        "centroidRatio": 1.35,
         "highRatio": 0.78
       },
       "cost": 0
     }
   ],
   "cost": {
-    "avgMs": 0.091,
+    "avgMs": 0.073,
     "p95Ms": 0.2,
-    "perUpdateEngineMs": 0.084,
+    "perUpdateEngineMs": 0.067,
     "others": 5
   }
 }

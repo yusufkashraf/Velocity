@@ -1517,7 +1517,7 @@ export class EndlessRoad {
       const htrunks: InstanceItem[] = [];
       const hcrowns: InstanceItem[] = [];
       const hgreens = [new THREE.Color(0.85, 1, 0.8), new THREE.Color(0.72, 0.92, 0.72), new THREE.Color(0.95, 0.98, 0.74), new THREE.Color(0.7, 0.88, 0.86)];
-      for (let n = 0; n < 9; n++) {
+      for (let n = 0; n < 5; n++) {
         const i = i0 + Math.floor(rng() * (i1 - i0));
         const s = this.samples[i];
         const side = n % 2 === 0 ? 1 : -1;
@@ -1533,7 +1533,7 @@ export class EndlessRoad {
       this.addInstanced(chunk, this.treeTrunkGeo, this.trunkMat, htrunks, true);
       this.addInstanced(chunk, this.treeCrownGeo, this.crownMat, hcrowns, true);
       const tufts: InstanceItem[] = [];
-      for (let n = 0; n < 46; n++) {
+      for (let n = 0; n < 26; n++) {
         const i = i0 + Math.floor(rng() * (i1 - i0));
         const s = this.samples[i];
         const side = rng() < 0.5 ? 1 : -1;
