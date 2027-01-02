@@ -546,6 +546,63 @@ kbd {
   visibility: hidden;
 }
 
+/* ---------- Cockpit camera: panels shrunk and pinned to the screen edges ----------
+   The lap / race / endless panel sits in the top-left corner at 62 % scale (roof band only),
+   and the speed cluster moves under the minimap in the top-right corner (windscreen corner)
+   so the dash, switches, telltales and centre data screen are never covered. */
+.hud-cockpit .lap-panel {
+  top: 8px;
+  left: 8px;
+  transform: scale(0.72);
+  transform-origin: top left;
+}
+.hud-cockpit .car-name {
+  top: 10px;
+}
+.hud-cockpit .hud-conditions {
+  top: 26px;
+}
+.hud-cockpit .cluster {
+  top: 266px;
+  right: 12px;
+  bottom: auto;
+  width: 250px;
+  padding: 10px 12px 10px;
+  border-radius: 12px;
+}
+.hud-cockpit .cluster::before {
+  width: 3px;
+}
+.hud-cockpit .rpm-track {
+  height: 6px;
+  margin-bottom: 6px;
+}
+.hud-cockpit .cluster-main {
+  gap: 8px;
+}
+.hud-cockpit .speed {
+  gap: 6px;
+}
+.hud-cockpit .speed-value {
+  font-size: 46px;
+}
+.hud-cockpit .speed-unit {
+  font-size: 10px;
+  padding-bottom: 3px;
+}
+.hud-cockpit .gear {
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+}
+.hud-cockpit .gear-label {
+  font-size: 8px;
+  margin-bottom: 1px;
+}
+.hud-cockpit .gear-value {
+  font-size: 22px;
+}
+
 .pill.cam {
   color: rgba(255, 255, 255, 0.62);
 }

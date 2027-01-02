@@ -23,6 +23,8 @@ const onlyArg = args.find((a) => a.startsWith('--only=')) ?? (args.includes('--o
 const only = onlyArg ? onlyArg.split('=')[1].split(',').filter(Boolean) : null;
 const viewsArg = args.find((a) => a.startsWith('--views=')) ?? '';
 const views = viewsArg ? viewsArg.split('=')[1].split(',').filter(Boolean) : ['garage', 'ortho', 'chase', 'cockpit'];
+// With --cockpit-only the circuit and endless blocks render only the cockpit view shot.
+const cockpitOnly = args.includes('--cockpit-only');
 const want = (name) => !only || only.some((o) => name === o || name.startsWith(o));
 
 if (!args.includes('--no-build')) {
@@ -195,6 +197,7 @@ if ((want('garage') || want('chase') || only?.some((o) => CAR_IDS.includes(o))) 
 // Each shot logs the HUD telemetry next to the values painted on the dashboard.
 if (views.includes('cockpit') && (want('garage') || want('cockpit') || only?.some((o) => CAR_IDS.includes(o)))) {
   const pick = only && only.some((o) => CAR_IDS.includes(o)) ? CAR_IDS.filter((c) => only.includes(c)) : CAR_IDS;
+  let extraDone = false;
   for (const id of pick) {
     console.log('cockpit', id);
     await page.evaluate((id) => {
@@ -337,6 +340,71 @@ if (views.includes('cockpit') && (want('garage') || want('cockpit') || only?.som
       const cam = window.__velocity.drive.chase.camera;
       cam.up.set(0, 1, 0);
     });
+    // Once per run, on the first car picked: warning telltales (TC OFF, ABS OFF, PIT LIMIT,
+    // ENGINE, HANDBRAKE) and one night and one rain cockpit shot.
+    if (!extraDone) {
+      extraDone = true;
+      const tell = await page.evaluate(() => {
+        const g = window.__velocity;
+        const d = g.drive;
+        const car = d.car;
+        car.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        car.speed = 0;
+        car.speedAbs = 0;
+        car.steerAngle = 0;
+        car.brakePedal = 0.4;
+        car.handbrakeOn = true;
+        car.setup.tc = false;
+        car.setup.abs = false;
+        car.tcActive = false;
+        car.absActive = false;
+        car.drivetrain.rpm = d.cfg.engine.idleRpm + 1200;
+        car.drivetrain.gear = 0;
+        car.drivetrain.limiter = true;
+        car.drivetrain.throttle = 0;
+        d.condition.engine = 0.55;
+        d.cameraMode = 2;
+        for (let i = 0; i < 10; i++) g.render(0.5, 1 / 60);
+        const t = g.getTelemetry();
+        const c = d.model.cockpitState();
+        return {
+          hud: { gear: t.gear, tc: t.tc, abs: t.abs },
+          dash: { gear: c.gear, tcOn: c.tcOn, absOn: c.absOn, limiter: c.limiter, hb: c.hb, eng: c.eng },
+        };
+      });
+      console.log('  telltales hud ', JSON.stringify(tell.hud));
+      console.log('  telltales dash', JSON.stringify(tell.dash));
+      await page.waitForTimeout(120);
+      await shot('cockpit_telltales');
+      for (const [name, weather, time] of [['night', 'clear', 22.5], ['rain', 'heavyRain', 10.5]]) {
+        const st = await page.evaluate(({ id, weather, time }) => {
+          const g = window.__velocity;
+          g.selectCar(id);
+          g.profileScene({ circuit: 'coast', preset: 'high', cars: 1, frames: 1, warmup: 1, weather, time, camera: 2 });
+          const d = g.drive;
+          const car = d.car;
+          car.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+          car.speed = 0;
+          car.speedAbs = 0;
+          car.steerAngle = 0;
+          car.brakePedal = 0;
+          car.handbrakeOn = false;
+          car.tcActive = false;
+          car.absActive = false;
+          car.drivetrain.rpm = Math.round(d.cfg.engine.redlineRpm * 0.45);
+          car.drivetrain.gear = 1;
+          car.drivetrain.limiter = false;
+          car.drivetrain.throttle = 0.3;
+          d.cameraMode = 2;
+          for (let i = 0; i < 10; i++) g.render(0.5, 1 / 60);
+          const c = d.model.cockpitState();
+          return { gear: c.gear, rpm: Math.round(c.rpm), speed: Math.round(c.speed) };
+        }, { id, weather, time });
+        console.log('  ' + name + ' dash', JSON.stringify(st));
+        await page.waitForTimeout(120);
+        await shot(`cockpit_${name}`);
+      }
+    }
   }
 }
 
@@ -368,10 +436,11 @@ if (want('circuit') || only?.some((o) => CIRCUITS.includes(o))) {
       [3, 'hood'],
       [4, 'orbit'],
     ];
-    for (const [mode, name] of modes) {
+    for (const [mode, name] of cockpitOnly ? [[2, 'cockpit']] : modes) {
       await renderFrame(mode, mode === 2 ? 8 : 14);
       await shot(`${circuit}_${name}`);
     }
+    if (cockpitOnly) continue;
     // Free camera look at parked civilians (close-up of a saloon/bus if present) and the
     // coastal highway traffic from the land side.
     await page.evaluate(() => {
@@ -448,7 +517,7 @@ if (want('endless') || only?.some((o) => ENDLESS.includes(o))) {
       return g.mode === 'drive' && !g.busy && !!g.drive.road;
     }, null, { timeout: 60000 });
     await page.waitForTimeout(600);
-    for (const [m, name] of [[0, 'chase'], [2, 'cockpit'], [3, 'hood']]) {
+    for (const [m, name] of cockpitOnly ? [[2, 'cockpit']] : [[0, 'chase'], [2, 'cockpit'], [3, 'hood']]) {
       await renderFrame(m, m === 2 ? 8 : 14);
       await shot(`endless_${mode}_${name}`);
     }

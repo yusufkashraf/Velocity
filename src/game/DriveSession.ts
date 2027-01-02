@@ -2108,7 +2108,7 @@ export class DriveSession {
             this.mirrorTrisAfter = info.render.triangles - t0;
           },
         };
-        this.mirrors.render(this.renderer, mirrorMode, this.carPos, this.carQuat, this.cfg.body.cockpit.eye, this.cfg.cogHeight, this.cfg.width, hiddenState);
+        this.mirrors.render(this.renderer, mirrorMode, this.carPos, this.carQuat, this.cfg.body.cockpit.eye, this.cfg.cogHeight, this.cfg.width, hiddenState, this.cfg.body.cabin.roofRear);
         if (this.mirrors.renderedThisFrame) {
           perf.mirrorCalls = this.mirrorCallsAfter;
           perf.mirrorTris = this.mirrorTrisAfter;
@@ -2116,7 +2116,7 @@ export class DriveSession {
         perf.mirrorMs = performance.now() - tMark;
         tMark = performance.now();
       } else {
-        this.mirrors.render(this.renderer, 'off', this.carPos, this.carQuat, [0, 0, 0], 0, this.cfg.width, { before() {}, after() {} });
+        this.mirrors.render(this.renderer, 'off', this.carPos, this.carQuat, [0, 0, 0], 0, this.cfg.width, { before() {}, after() {} }, this.cfg.body.cabin.roofRear);
       }
       tR = this.lapProf('render.mirrors', tR);
       const c1 = info.render.calls;

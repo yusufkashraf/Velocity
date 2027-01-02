@@ -158,6 +158,8 @@ export class Hud {
   private lastLast = '';
   private lastBest = '';
   private lastCam = '';
+  private hudEl = document.getElementById('hud');
+  private lastCockpit = false;
   private lastCar = '';
   private lastCircuit = '';
   private lastSectors = ['', '', ''];
@@ -232,6 +234,13 @@ export class Hud {
     if (t.camera !== this.lastCam) {
       this.indCam.textContent = t.camera.toUpperCase();
       this.lastCam = t.camera;
+    }
+    // Cockpit camera: shrink the lap panel and the speed cluster and pin them to the screen
+    // edges so the dash, switch panel, telltales and centre data screen stay visible.
+    const cockpitCam = t.camera === 'Cockpit';
+    if (cockpitCam !== this.lastCockpit) {
+      this.hudEl?.classList.toggle('hud-cockpit', cockpitCam);
+      this.lastCockpit = cockpitCam;
     }
     if (labels.circuit !== this.lastCircuit) {
       this.circuitName.textContent = labels.circuit.toUpperCase();

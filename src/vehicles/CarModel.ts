@@ -1810,14 +1810,16 @@ export class CarModel {
         addTube(darkTrim, [eyeX, rvY + 0.045, rvZ - 0.015], [eyeX, rvY + 0.085, rvZ - 0.02], 0.011, 6);
       }
 
-      // Interior parts do not cast or receive sun shadows: the roof would otherwise cause
-      // shadow-map acne stripes on the dashes and mirror.
+      // Interior parts receive the exterior shell's sun shadow (roof, pillars, wing) so the
+      // cabin is shaded and the footwells go dark, but they do not cast shadows themselves:
+      // interior self-shadowing was the source of the shadow-map acne stripes on the dash,
+      // headliner and mirror.
       for (let i = ckFirst; i < this.bodyGroup.children.length; i++) {
         this.bodyGroup.children[i].traverse((o) => {
           const m = o as THREE.Mesh;
-          if (m.isMesh) {
+          if (m.isMesh && !m.userData.noSunShadow) {
             m.castShadow = false;
-            m.receiveShadow = false;
+            m.receiveShadow = true;
           }
         });
       }
@@ -2223,6 +2225,10 @@ export class CarModel {
     const flash = s.limiter;
 
     // ---- digital race display ----
+    // The dash top pad sits in front of the display plane, so from the driver eye only the top
+    // ~150 of the 256 canvas rows are visible (rows below that are behind the pad / wheel rim).
+    // All readouts (gear, speed, unit, rpm value, scale and rpm bar) are laid out inside rows
+    // 0..142 so the whole cluster reads from the eye point.
     if (this.digitalCtx && this.digitalTex) {
       const x = this.digitalCtx;
       x.fillStyle = '#04070b';
@@ -2231,43 +2237,43 @@ export class CarModel {
       x.fillRect(0, 0, 512, 5);
       // gear panel (left)
       x.fillStyle = '#0b1219';
-      x.fillRect(10, 14, 136, 142);
+      x.fillRect(8, 10, 118, 130);
       x.strokeStyle = accent;
       x.lineWidth = 4;
-      x.strokeRect(10, 14, 136, 142);
+      x.strokeRect(8, 10, 118, 130);
       x.textAlign = 'center';
       x.textBaseline = 'middle';
       x.fillStyle = '#93a3b2';
-      x.font = `600 24px ${FONT}`;
-      x.fillText('GEAR', 78, 38);
+      x.font = `600 22px ${FONT}`;
+      x.fillText('GEAR', 67, 28);
       x.fillStyle = flash ? '#ff5340' : accent;
-      x.font = `italic 800 106px ${FONT}`;
-      x.fillText(gearStr, 78, 102);
-      // speed (right)
+      x.font = `italic 800 98px ${FONT}`;
+      x.fillText(gearStr, 67, 88);
+      // speed (right); textBaseline is 'middle', so the 92 px digits sit at y 44 (rows 11..77)
       x.textAlign = 'right';
       x.fillStyle = '#f2f6fa';
-      x.font = `800 108px ${FONT}`;
-      x.fillText(String(Math.round(s.speed)), 500, 86);
-      x.font = `600 28px ${FONT}`;
+      x.font = `800 92px ${FONT}`;
+      x.fillText(String(Math.round(s.speed)), 500, 44);
+      x.font = `600 26px ${FONT}`;
       x.fillStyle = '#93a3b2';
-      x.fillText('KM/H', 498, 140);
-      // rpm bar
+      x.fillText('KM/H', 500, 96);
+      // rpm readout and scale (rpm row, rows 87..105), then the bar underneath (rows 112..134)
       x.textAlign = 'left';
       x.fillStyle = '#cdd8e2';
       x.font = `600 26px ${FONT}`;
-      x.fillText(`RPM ${Math.round(s.rpm)}`, 14, 174);
+      x.fillText(`RPM ${Math.round(s.rpm)}`, 136, 96);
       x.textAlign = 'right';
       x.fillStyle = '#7f8d9b';
-      x.fillText(`${scaleMax / 1000}k`, 498, 174);
+      x.fillText(`${scaleMax / 1000}k`, 430, 96);
       x.fillStyle = '#111a23';
-      x.fillRect(14, 188, 484, 26);
+      x.fillRect(136, 112, 364, 22);
       const frac = clamp(s.rpm / scaleMax, 0, 1);
       const over = s.rpm >= redline;
       x.fillStyle = flash ? '#ff5340' : over ? '#ff4a3a' : '#e9eff5';
-      x.fillRect(14, 188, 484 * frac, 26);
-      const rx = 14 + 484 * (redline / scaleMax);
+      x.fillRect(136, 112, 364 * frac, 22);
+      const rx = 136 + 364 * (redline / scaleMax);
       x.fillStyle = '#ff4030';
-      x.fillRect(rx - 2, 182, 4, 38);
+      x.fillRect(rx - 2, 106, 4, 34);
       this.digitalTex.needsUpdate = true;
     }
 
@@ -2328,7 +2334,14 @@ export class CarModel {
         x.textAlign = 'center';
         x.textBaseline = 'middle';
         const t = cells[i].text;
-        x.font = `700 ${t.length <= 3 ? 84 : t.length <= 5 ? 66 : t.length <= 7 ? 52 : 40}px ${FONT}`;
+        let fs = t.length <= 3 ? 84 : t.length <= 5 ? 66 : t.length <= 7 ? 52 : 40;
+        // Long labels (e.g. "ENGINE 55%", "HANDBRAKE") must stay inside their 196 px cell.
+        x.font = `700 ${fs}px ${FONT}`;
+        const tw = x.measureText(t).width;
+        if (tw > cw - 14) {
+          fs = Math.max(24, Math.floor((fs * (cw - 14)) / tw));
+          x.font = `700 ${fs}px ${FONT}`;
+        }
         x.fillText(t, cx0 + cw / 2, 90);
       }
       this.tellTex.needsUpdate = true;
