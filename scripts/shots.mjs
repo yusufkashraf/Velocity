@@ -27,6 +27,12 @@ const views = viewsArg ? viewsArg.split('=')[1].split(',').filter(Boolean) : ['g
 const cockpitOnly = args.includes('--cockpit-only');
 // --fast skips the autopilot drive loop for cockpit renders (idle + binnacle only).
 const fast = args.includes('--fast');
+// Extra/faster selection flags for re-rendering subsets on slow software GL.
+const noExtra = args.includes('--no-extra');
+const noBinnacle = args.includes('--no-binnacle');
+const noCiv = args.includes('--no-civ');
+const modesArg = args.find((a) => a.startsWith('--modes='));
+const onlyModes = modesArg ? modesArg.split('=')[1].split(',').filter(Boolean) : null;
 const want = (name) => !only || only.some((o) => name === o || name.startsWith(o));
 
 if (!args.includes('--no-build')) {
@@ -315,6 +321,7 @@ if (views.includes('cockpit') && (want('garage') || want('cockpit') || only?.som
     await shot(`cockpit_${id}_drive`);
     }
     // close-up of the instrument binnacle with the HUD hidden
+    if (!noBinnacle) {
     await page.evaluate(() => {
       const g = window.__velocity;
       const hud = document.getElementById('hud');
@@ -344,9 +351,10 @@ if (views.includes('cockpit') && (want('garage') || want('cockpit') || only?.som
       const cam = window.__velocity.drive.chase.camera;
       cam.up.set(0, 1, 0);
     });
+    }
     // Once per run, on the first car picked: warning telltales (TC OFF, ABS OFF, PIT LIMIT,
     // ENGINE, HANDBRAKE) and one night and one rain cockpit shot. Skipped with --fast.
-    if (!extraDone && !fast) {
+    if (!extraDone && !fast && !noExtra) {
       extraDone = true;
       const tell = await page.evaluate(() => {
         const g = window.__velocity;
@@ -492,11 +500,12 @@ if (want('circuit') || only?.some((o) => CIRCUITS.includes(o))) {
       [3, 'hood'],
       [4, 'orbit'],
     ];
-    for (const [mode, name] of cockpitOnly ? [[2, 'cockpit']] : modes) {
+    const modePick = cockpitOnly ? [[2, 'cockpit']] : onlyModes ? modes.filter(([, n]) => onlyModes.includes(n)) : modes;
+    for (const [mode, name] of modePick) {
       await renderFrame(mode, mode === 2 ? 8 : 14);
       await shot(`${circuit}_${name}`);
     }
-    if (cockpitOnly) continue;
+    if (cockpitOnly || noCiv) continue;
     // Free camera look at parked civilians (close-up of a saloon/bus if present) and the
     // coastal highway traffic from the land side.
     await page.evaluate(() => {
@@ -587,7 +596,8 @@ if (want('endless') || only?.some((o) => ENDLESS.includes(o))) {
       }
     });
     await page.waitForTimeout(200);
-    for (const [m, name] of cockpitOnly ? [[2, 'cockpit']] : [[0, 'chase'], [2, 'cockpit'], [3, 'hood']]) {
+    const endModes = cockpitOnly ? [[2, 'cockpit']] : onlyModes ? [[0, 'chase'], [2, 'cockpit'], [3, 'hood']].filter(([, n]) => onlyModes.includes(n)) : [[0, 'chase'], [2, 'cockpit'], [3, 'hood']];
+    for (const [m, name] of endModes) {
       await renderFrame(m, m === 2 ? 8 : 14);
       await shot(`endless_${mode}_${name}`);
     }

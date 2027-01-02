@@ -48,6 +48,137 @@ import {
   makePineGeometries,
 } from './vegetation';
 
+/**
+ * Alpine summit geometry: a multi-peak ridge mass with sharp aretes, a saddle and a pointed
+ * main summit (built as the upper envelope of several cone fields plus gaussian ridge spurs).
+ * Unit height ~1, footprint x in [-1.5, 1.5], z in [-1.2, 1.2]; vertex colours carry the
+ * same rock strata and snow cap as the valley rock work.
+ */
+function makeAlpinePeakGeometry(seed = 11): THREE.BufferGeometry {
+  const nx = 49;
+  const nz = 41;
+  const x0 = -1.65;
+  const x1 = 1.65;
+  const z0 = -1.35;
+  const z1 = 1.35;
+  const s = seed * 0.731;
+  const peaks: Array<[number, number, number, number]> = [
+    [0.02, 0.0, 1.0, 1.02],
+    [-0.58, 0.24, 0.74, 0.66],
+    [0.54, -0.2, 0.66, 0.6],
+    [0.98, 0.34, 0.4, 0.48],
+    [-1.0, -0.34, 0.44, 0.52],
+    [0.18, 0.62, 0.5, 0.5],
+  ];
+  const spurs: Array<[number, number, number, number]> = [
+    [0.02, 0.0, 0.4, 1.0],
+    [0.02, 0.0, 1.7, 0.82],
+    [0.02, 0.0, 2.85, 0.9],
+    [0.02, 0.0, 4.0, 0.74],
+    [0.02, 0.0, 5.25, 0.86],
+  ];
+  const height = (x: number, z: number): number => {
+    let h = 0;
+    for (const [px, pz, ph, pr] of peaks) {
+      const d = Math.hypot(x - px, z - pz);
+      if (d < pr) {
+        const v = ph * Math.pow(1 - d / pr, 1.22);
+        if (v > h) h = v;
+      }
+    }
+    for (const [px, pz, ang, len] of spurs) {
+      const ca = Math.cos(ang + s * 0.17);
+      const sa = Math.sin(ang + s * 0.17);
+      const rx = x - px;
+      const rz = z - pz;
+      const t = (rx * ca + rz * sa) / len;
+      if (t <= 0 || t >= 1) continue;
+      const perp = Math.abs(rx * sa - rz * ca);
+      const wdt = 0.2 * (1 - t) + 0.025;
+      const fall = Math.max(0, 1 - perp / wdt);
+      const v = Math.pow(1 - t, 1.15) * fall * fall * 0.78;
+      if (v > h) h = v;
+    }
+    if (h <= 0.002) return 0;
+    // Rock irregularity: broad buttresses and finer crags
+    const n1 = vnoise(x * 2.6 + s, z * 2.6 + 3.1) - 0.5;
+    const n2 = vnoise(x * 7.5 + 1.3, z * 7.5 + s * 2.0) - 0.5;
+    return Math.max(0, h * (0.86 + 0.26 * n1 + 0.1 * n2) + n2 * 0.045 * Math.min(1, h * 3));
+  };
+  const NX = nx;
+  const NZ = nz;
+  const xs: number[] = [];
+  const zs: number[] = [];
+  const hs: number[] = [];
+  for (let j = 0; j < NZ; j++) {
+    const z = z0 + ((z1 - z0) * j) / (NZ - 1);
+    for (let i = 0; i < NX; i++) {
+      const x = x0 + ((x1 - x0) * i) / (NX - 1);
+      xs.push(x);
+      zs.push(z);
+      hs.push(height(x, z));
+    }
+  }
+  const pos = new Float32Array(NX * NZ * 3);
+  const uv = new Float32Array(NX * NZ * 2);
+  const col = new Float32Array(NX * NZ * 3);
+  const stone = new THREE.Color(0x6d7c8d);
+  const stoneDark = new THREE.Color(0x27313d);
+  const snow = new THREE.Color(0xeef4fb);
+  const tmp = new THREE.Color();
+  const dxCell = (x1 - x0) / (NX - 1);
+  const dzCell = (z1 - z0) / (NZ - 1);
+  for (let j = 0; j < NZ; j++) {
+    for (let i = 0; i < NX; i++) {
+      const k = j * NX + i;
+      const x = xs[k];
+      const z = zs[k];
+      const y = hs[k];
+      pos[k * 3] = x;
+      pos[k * 3 + 1] = y;
+      pos[k * 3 + 2] = z;
+      uv[k * 2] = x * 0.55 + z * 0.22;
+      uv[k * 2 + 1] = y * 1.75;
+      // Slope for the snow line (snow settles on the gentler crests, bare rock on the faces)
+      const hx = (hs[j * NX + Math.min(NX - 1, i + 1)] - hs[j * NX + Math.max(0, i - 1)]) / (2 * dxCell);
+      const hz = (hs[Math.min(NZ - 1, j + 1) * NX + i] - hs[Math.max(0, j - 1) * NX + i]) / (2 * dzCell);
+      const slope = Math.hypot(hx, hz);
+      const n = vnoise(x * 3.1 + 2.0 + s, z * 3.1 + 7.0);
+      const band = 0.5 + 0.5 * Math.sin(y * 17 + n * 7.5 + x * 1.8);
+      tmp.copy(stoneDark).lerp(stone, band * band);
+      const snowK = clamp01((y / 1.02 - 0.44 + (n - 0.5) * 0.34) * 3.8) * clamp01(1.35 - slope * 0.55);
+      tmp.lerp(snow, snowK);
+      col[k * 3] = tmp.r;
+      col[k * 3 + 1] = tmp.g;
+      col[k * 3 + 2] = tmp.b;
+    }
+  }
+  const idx = new Uint32Array((NX - 1) * (NZ - 1) * 6);
+  let t = 0;
+  for (let j = 0; j < NZ - 1; j++) {
+    for (let i = 0; i < NX - 1; i++) {
+      const a = j * NX + i;
+      const b = a + 1;
+      const c = a + NX;
+      const d = c + 1;
+      idx[t++] = a;
+      idx[t++] = c;
+      idx[t++] = b;
+      idx[t++] = b;
+      idx[t++] = c;
+      idx[t++] = d;
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 export { type CenterSample };
 
 /** A point near the track used for scenery placement. */
@@ -2126,28 +2257,7 @@ export class Track {
     const cx = (this.bounds.minX + this.bounds.maxX) / 2;
     const cz = (this.bounds.minZ + this.bounds.maxZ) / 2;
     const span = Math.max(this.bounds.maxX - this.bounds.minX, this.bounds.maxZ - this.bounds.minZ);
-    const peakGeo = makeRockGeometry(11, 2);
-    {
-      const pos = peakGeo.getAttribute('position') as THREE.BufferAttribute;
-      const cols = new Float32Array(pos.count * 3);
-      const stone = new THREE.Color(0x6d7c8d);
-      const stoneDark = new THREE.Color(0x27313d);
-      const snow = new THREE.Color(0xeef4fb);
-      const tmp = new THREE.Color();
-      for (let i = 0; i < pos.count; i++) {
-        const y = pos.getY(i);
-        const n = vnoise(pos.getX(i) * 3.1 + 2.0, pos.getZ(i) * 3.1 + 7.0);
-        // Strong alternating rock strata (dark ledges and pale faces) with snow catching the top
-        const band = 0.5 + 0.5 * Math.sin(y * 19 + n * 7.5 + pos.getX(i) * 1.6);
-        tmp.copy(stoneDark).lerp(stone, band * band);
-        const snowK = clamp01((y - 0.42 + (n - 0.5) * 0.3) * 3.4);
-        tmp.lerp(snow, snowK);
-        cols[i * 3] = tmp.r;
-        cols[i * 3 + 1] = tmp.g;
-        cols[i * 3 + 2] = tmp.b;
-      }
-      peakGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    }
+    const peakGeo = makeAlpinePeakGeometry(11);
     const peakMat = new THREE.MeshStandardMaterial({ map: rockTex, bumpMap: rockTex, bumpScale: 1.5, color: 0xb2bcc8, vertexColors: true, roughness: 0.95, flatShading: true });
     this.disposables.push(peakGeo, peakMat);
     const peaks: Array<{ x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }> = [];
@@ -2156,8 +2266,8 @@ export class Track {
       const a = (i / peakCount) * Math.PI * 2 + 0.3 + rng() * 0.2;
       const r = span * (1.15 + rng() * 0.65);
       const h = 150 + rng() * 230;
-      const w = h * (0.75 + rng() * 0.35);
-      peaks.push({ x: cx + Math.cos(a) * r, y: -30 - rng() * 20, z: cz + Math.sin(a) * r, yaw: rng() * 6, sx: w, sy: h, sz: w * (0.8 + rng() * 0.3) });
+      const w = h * (0.42 + rng() * 0.2);
+      peaks.push({ x: cx + Math.cos(a) * r, y: -24 - rng() * 18, z: cz + Math.sin(a) * r, yaw: rng() * 6, sx: w, sy: h, sz: w * (0.8 + rng() * 0.3) });
     }
     this.addInstanced(peakGeo, peakMat, peaks, false);
     this.scatterTufts(rng, 260, 22, 0x8a9878);

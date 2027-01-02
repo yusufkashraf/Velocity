@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "verify": "node scripts/verify.mjs",
     "shots": "node scripts/shots.mjs",
     "audio": "node scripts/audio.mjs"
   },

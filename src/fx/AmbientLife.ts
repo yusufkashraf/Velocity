@@ -97,9 +97,9 @@ export class AmbientLife {
   private trafficMesh: THREE.InstancedMesh | null = null;
   /** Traffic wheels drawn with their own un-tinted vertex-colour material (never body paint). */
   private trafficWheels: THREE.InstancedMesh | null = null;
-  /** Parked civilian vehicles: one merged mesh for the full set, one small one for Low */
-  private civMesh: THREE.Mesh | null = null;
-  private civLowMesh: THREE.Mesh | null = null;
+  /** Parked civilian vehicles: merged meshes split into track sectors so culling drops off-screen cars. */
+  private civMeshes: THREE.Mesh[] = [];
+  private civLowMeshes: THREE.Mesh[] = [];
   private civFullN = 0;
   private civLowN = 0;
   private civSlots: Array<{ kind: CivilianKind; x: number; y: number; z: number; yaw: number; col: number }> = [];
@@ -294,8 +294,10 @@ export class AmbientLife {
     const N = t.sampleCount;
     const plan: Array<[CivilianKind, number]> = [['hatch', 5], ['saloon', 3], ['van', 2], ['truck', 1], ['bus', 1]];
     const lowPlan: Record<string, number> = { hatch: 4, saloon: 1, van: 1 };
-    type Slot = { kind: CivilianKind; x: number; y: number; z: number; yaw: number; col: number; low: boolean };
+    type Slot = { kind: CivilianKind; x: number; y: number; z: number; yaw: number; col: number; low: boolean; sector: number };
     const slots: Slot[] = [];
+    const SEC = 8;
+    const sectorOf = (i: number): number => Math.min(SEC - 1, Math.floor((i / N) * SEC));
     let k = 0;
     const coast = t.theme === 'coast';
     const urban = t.theme === 'urban';
@@ -329,7 +331,7 @@ export class AmbientLife {
           const ulow = kept < (lowPlan[kind] ?? 0);
           kept++;
           k++;
-          slots.push({ kind, x: ux, y: uy + 0.02, z: uz, yaw: uyaw, col: CIVILIAN_COLOURS[k % CIVILIAN_COLOURS.length], low: ulow });
+          slots.push({ kind, x: ux, y: uy + 0.02, z: uz, yaw: uyaw, col: CIVILIAN_COLOURS[k % CIVILIAN_COLOURS.length], low: ulow, sector: sectorOf(ui) });
           continue;
         }
         const side = coast ? -1 : k % 2 === 0 ? 1 : -1;
@@ -346,30 +348,36 @@ export class AmbientLife {
         const yaw = Math.atan2(s2.x - s.x, s2.z - s.z) + (coast ? 0 : (side > 0 ? 0 : Math.PI));
         const low = kept < (lowPlan[kind] ?? 0);
         kept++;
-        slots.push({ kind, x, y: y0 + 0.005, z, yaw, col: CIVILIAN_COLOURS[k % CIVILIAN_COLOURS.length], low });
+        slots.push({ kind, x, y: y0 + 0.005, z, yaw, col: CIVILIAN_COLOURS[k % CIVILIAN_COLOURS.length], low, sector: sectorOf(idx) });
       }
     }
     this.civSlots = slots;
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.58, metalness: 0.25, side: THREE.DoubleSide });
     this.disposables.push(mat);
-    const full = this.buildCivMesh(slots, mat);
-    if (full) {
-      full.name = 'parkedCivilians';
-      this.group.add(full);
-      this.civMesh = full;
-      this.civFullN = slots.length;
+    for (let sec = 0; sec < SEC; sec++) {
+      const part = slots.filter((s) => s.sector === sec);
+      if (!part.length) continue;
+      const m = this.buildCivMesh(part, mat);
+      if (!m) continue;
+      m.name = 'parkedCivilians' + sec;
+      this.group.add(m);
+      this.civMeshes.push(m);
     }
+    this.civFullN = slots.length;
     const lowSlots = slots.filter((s) => s.low);
     if (lowSlots.length && lowSlots.length < slots.length) {
-      const low = this.buildCivMesh(lowSlots, mat);
-      if (low) {
-        low.visible = false;
-        this.group.add(low);
-        this.civLowMesh = low;
-        this.civLowN = lowSlots.length;
+      for (let sec = 0; sec < SEC; sec++) {
+        const part = lowSlots.filter((s) => s.sector === sec);
+        if (!part.length) continue;
+        const m = this.buildCivMesh(part, mat);
+        if (!m) continue;
+        m.name = 'parkedCiviliansLow' + sec;
+        m.visible = false;
+        this.group.add(m);
+        this.civLowMeshes.push(m);
       }
-    } else if (full) {
-      this.civLowMesh = full;
+      this.civLowN = lowSlots.length;
+    } else {
       this.civLowN = slots.length;
     }
   }
@@ -397,14 +405,13 @@ export class AmbientLife {
     const mesh = new THREE.Mesh(merged, mat);
     mesh.castShadow = false;
     mesh.receiveShadow = false;
-    mesh.frustumCulled = false;
+    mesh.frustumCulled = true;
     this.disposables.push(merged);
     return mesh;
   }
 
   private clearCivilians(): void {
-    for (const mesh of [this.civMesh, this.civLowMesh]) {
-      if (!mesh) continue;
+    for (const mesh of [...this.civMeshes, ...this.civLowMeshes]) {
       this.group.remove(mesh);
       if (mesh.geometry) {
         this.disposables = this.disposables.filter((d) => d !== mesh.geometry);
@@ -412,8 +419,8 @@ export class AmbientLife {
       }
       this.disposables = this.disposables.filter((d) => d !== mesh);
     }
-    this.civMesh = null;
-    this.civLowMesh = null;
+    this.civMeshes = [];
+    this.civLowMeshes = [];
     this.civFullN = 0;
     this.civLowN = 0;
   }
@@ -483,12 +490,10 @@ export class AmbientLife {
     for (const m of [this.birdMesh, this.hullMesh, this.sailMesh, this.foamMesh, this.trafficMesh, this.trafficWheels, this.pedMesh]) {
       if (m) m.visible = full;
     }
-    // Parked civilians: one merged draw either way; Low uses the smaller merged mesh
-    if (this.civMesh && this.civLowMesh) {
-      const useLow = !this.presetOn && this.civLowMesh !== this.civMesh;
-      this.civMesh.visible = on && !useLow;
-      this.civLowMesh.visible = on && useLow;
-    }
+    // Parked civilians: sector-split merged draws; Low uses the smaller subset
+    const useLow = !this.presetOn && this.civLowMeshes.length > 0;
+    for (const m of this.civMeshes) m.visible = on && !useLow;
+    for (const m of this.civLowMeshes) m.visible = on && useLow;
   }
 
   /** Visible while the ambient group is on (mirror pass hides / restores it). */
@@ -704,7 +709,7 @@ export class AmbientLife {
     this.trafficMesh = null;
     this.trafficWheels = null;
     this.pedMesh = null;
-    this.civMesh = null;
-    this.civLowMesh = null;
+    this.civMeshes = [];
+    this.civLowMeshes = [];
   }
 }

@@ -832,6 +832,7 @@ export class DriveSession {
   /** Switch to a circuit race: dispose any endless road, rebuild the track, timer and sky, then place the car on the grid. */
   setCircuit(circuitId: string): void {
     this.clearRace();
+    this.fallRescues = 0;
     this.condition.reset();
     this.resetDamageVisuals();
     const id = getCircuitDef(circuitId).id;
@@ -882,6 +883,7 @@ export class DriveSession {
   /** Switch to an endless mode: dispose the circuit, start the road stream and a new run. */
   setEndless(modeId: EndlessModeId | string): void {
     this.clearRace();
+    this.fallRescues = 0;
     this.condition.reset();
     this.resetDamageVisuals();
     // No lap timer on the endless road: no ghost, no delta; the telemetry overlay still works
@@ -2023,7 +2025,7 @@ export class DriveSession {
         ly = eye[1] - cog;
         lz = eye[2];
         lookZ = lz - 10;
-        targetFov = 66;
+        targetFov = 74;
         if (this.chase.feel.dynamicFov) targetFov += Math.min(1, this.car.speedAbs / 80) * 5;
       } else {
         // Hood camera: just above the bonnet, in front of the windscreen and mirrors
@@ -2185,7 +2187,7 @@ export class DriveSession {
         const bc = this.cfg.body;
         const vw = bc.visualWidth ?? this.cfg.width;
         const mY = bc.cabin.windshieldBase[1] + 0.075;
-        const mZ = bc.cockpit.eye[2] - 0.935 + 0.095;
+        const mZ = bc.cockpit.eye[2] - 1.30 + 0.095;
         const mt = Math.max(0, Math.min(1, (mY - bc.taperStart) / Math.max(0.01, bc.taperTop - bc.taperStart)));
         const mX = (vw * 0.5 - 0.02) * (1 - bc.taperAmount * mt * mt) + 0.105 - 0.006;
         const doorAnchors = [

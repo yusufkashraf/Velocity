@@ -347,7 +347,8 @@ export class TracksideDetail {
     mesh.castShadow = castShadow;
     mesh.receiveShadow = false;
     mesh.name = name;
-    mesh.frustumCulled = false;
+    mesh.computeBoundingSphere();
+    mesh.frustumCulled = true;
     parent.add(mesh);
     this.disposables.push(geo, mat);
     return mesh;
@@ -430,16 +431,19 @@ export class TracksideDetail {
   // ------------------------------------------------------------------------------------------
 
   private buildTyres(): void {
-    const items: InstItem[] = [];
     const step = Math.max(1, Math.round(1.25 / this.t.spacing));
     const pad = Math.round(2 / this.t.spacing);
     const q = new THREE.Quaternion();
+    // One instanced mesh per corner so only the walls in view are drawn
+    const perCorner: InstItem[][] = [];
+    let total = 0;
     for (const c of this.corners) {
       if (Math.abs(c.k) < CORNER_TYRE_K) continue;
       const side = c.k > 0 ? -1 : 1;
       const lat = side * (this.t.barrierOffset - 0.42);
+      const items: InstItem[] = [];
       let stations = 0;
-      for (let n = -pad; n < c.len + pad && items.length < TYRE_MAX; n += step) {
+      for (let n = -pad; n < c.len + pad && total + items.length < TYRE_MAX; n += step) {
         const s = this.sampleAt(c.from + n);
         const x = s.x + s.rx * lat;
         const z = s.z + s.rz * lat;
@@ -447,13 +451,19 @@ export class TracksideDetail {
         for (let h = 0; h < 4; h++) items.push({ x, y: y + 0.13 + h * 0.25, z, q });
         stations++;
       }
-      if (stations > 0) this.counts.tyreWalls++;
+      if (stations > 0) {
+        this.counts.tyreWalls++;
+        if (items.length) {
+          perCorner.push(items);
+          total += items.length;
+        }
+      }
     }
-    if (items.length === 0) return;
+    if (perCorner.length === 0) return;
     const geo = new THREE.CylinderGeometry(0.36, 0.36, 0.25, 12);
     const mat = new THREE.MeshStandardMaterial({ color: 0x161718, roughness: 0.95 });
-    this.addInst(geo, mat, items, 'tyreWalls', true);
-    this.counts.tyreInstances = items.length;
+    perCorner.forEach((items, k) => this.addInst(geo, mat, items, k === 0 ? 'tyreWalls' : 'tyreWalls' + k, true));
+    this.counts.tyreInstances = total;
   }
 
   // ------------------------------------------------------------------------------------------
@@ -633,9 +643,10 @@ export class TracksideDetail {
     const ROW_D = 0.95;
     const ROW_RISE = 0.42;
     const FRONT_X = 0.9;
-    const seatItems: InstItem[] = [];
-    const peopleBody: InstItem[] = [];
-    const peopleHead: InstItem[] = [];
+    // Seat and crowd arrays per stand so each stand culls on its own
+    const standSeats: InstItem[][] = [];
+    const standBodies: InstItem[][] = [];
+    const standHeads: InstItem[][] = [];
     const shirtCols = [0x2d3e57, 0x6b7280, 0xd9d4c8, 0x7c2f2f, 0x3f5d3a, 0xa08a3e, 0x4a5d73, 0x6a4a5c, 0x24313d, 0xbdb7a8, 0x5c6b4a, 0x8a5a3a, 0x39506b, 0x8f969c];
     const skinCols = [0xe7b99a, 0xc98a63, 0x8d5a3b, 0xf0cdb4, 0x6b452c, 0xd9a380];
     let seed = 0x51a7d;
@@ -644,6 +655,9 @@ export class TracksideDetail {
       return seed / 4294967296;
     };
     for (const st of stands) {
+      const seatItems: InstItem[] = [];
+      const peopleBody: InstItem[] = [];
+      const peopleHead: InstItem[] = [];
       const s = this.sampleAt(st.at);
       const lat = st.side * (this.t.barrierOffset + (coast ? 1.15 : 1.4));
       const cx = s.x + s.rx * lat;
@@ -722,6 +736,9 @@ export class TracksideDetail {
         put(steelParts, box, -0.5, roofY - 0.45, z, 0.14, 0.95, 0.14);
       }
       this.counts.grandstands++;
+      standSeats.push(seatItems);
+      standBodies.push(peopleBody);
+      standHeads.push(peopleHead);
     }
     box.dispose();
     const concMat = new THREE.MeshStandardMaterial({ map: this.tex('concStand', () => makeConcretePanelTexture(37)), roughness: 0.92, metalness: 0 });
@@ -744,13 +761,15 @@ export class TracksideDetail {
     void localQ;
     // Seat instances need the facing rotation: reuse seatItems quaternion (stand basis); the seat
     // geometry faces local +z which points along the stand, so rotate it to face the track.
-    for (const it of seatItems) {
-      const ex = _x.set(1, 0, 0).applyQuaternion(it.q);
-      it.q = facingQuat(-ex.x, -ex.z);
-    }
     const seatMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.05 });
-    this.addInst(tmpGeo, seatMat, seatItems, 'grandstandSeats', false);
-    this.counts.grandstandSeats = seatItems.length;
+    standSeats.forEach((items, k) => {
+      for (const it of items) {
+        const ex = _x.set(1, 0, 0).applyQuaternion(it.q);
+        it.q = facingQuat(-ex.x, -ex.z);
+      }
+      this.addInst(tmpGeo, seatMat, items, k === 0 ? 'grandstandSeats' : 'grandstandSeats' + k, false);
+      this.counts.grandstandSeats += items.length;
+    });
 
     // Seated people: torso + arms + legs in one geometry (instance-coloured shirt), head separate
     const bodyParts: THREE.BufferGeometry[] = [];
@@ -769,9 +788,11 @@ export class TracksideDetail {
     head.scale(0.95, 1.12, 1.0);
     const crowdBodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
     const crowdHeadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
-    this.addInst(bodyGeo, crowdBodyMat, peopleBody, 'crowdBodies', false, this.detailGroup);
-    this.addInst(head, crowdHeadMat, peopleHead, 'crowdHeads', false, this.detailGroup);
-    this.counts.crowdPeople = peopleBody.length;
+    standBodies.forEach((items, k) => {
+      this.addInst(bodyGeo, crowdBodyMat, items, k === 0 ? 'crowdBodies' : 'crowdBodies' + k, false, this.detailGroup);
+      this.counts.crowdPeople += items.length;
+    });
+    standHeads.forEach((items, k) => this.addInst(head, crowdHeadMat, items, k === 0 ? 'crowdHeads' : 'crowdHeads' + k, false, this.detailGroup));
   }
 
   // ------------------------------------------------------------------------------------------

@@ -747,8 +747,8 @@ export class CarModel {
       ext.rotateX(aoa);
       ext.translate(0, y, z);
       // ExtrudeGeometry is non-indexed; add a sequential index so it merges with the box parts.
-      const g = ext.toNonIndexed();
-      ext.dispose();
+      const g = ext.index ? ext.toNonIndexed() : ext;
+      if (g !== ext) ext.dispose();
       const seq = new Uint32Array(g.getAttribute('position').count);
       for (let i = 0; i < seq.length; i++) seq[i] = i;
       g.setIndex(new THREE.BufferAttribute(seq, 1));
@@ -777,8 +777,8 @@ export class CarModel {
         const ex = new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: false, steps: 1, curveSegments: 1 });
         ex.rotateY(Math.PI / 2);
         ex.translate(x0 - thick * 0.5, 0, 0);
-        const ng = ex.toNonIndexed();
-        ex.dispose();
+        const ng = ex.index ? ex.toNonIndexed() : ex;
+        if (ng !== ex) ex.dispose();
         const seq = new Uint32Array(ng.getAttribute('position').count);
         for (let i = 0; i < seq.length; i++) seq[i] = i;
         ng.setIndex(new THREE.BufferAttribute(seq, 1));
@@ -1206,9 +1206,9 @@ export class CarModel {
 
     // ---------- Mirrors (proper housing, stalk, reflective glass; detachable) ----------
     {
-      // Door mirrors sit ~0.84 m ahead of the driver's eye so they are inside the cockpit view
-      // (the previous z placed the housings just past the left/right screen edges).
-      const mz = body.cockpit.eye[2] - 0.935;
+      // Door mirrors sit 1.30 m ahead of the driver's eye (front fender / cowl line) so both
+      // housings are inside the 74 deg cockpit view even from the left-hand driver's eye.
+      const mz = body.cockpit.eye[2] - 1.30;
       const my = ws[1] + 0.075;
       for (const sx of [-1, 1] as const) {
         const id: PartId = sx < 0 ? 'mirrorL' : 'mirrorR';

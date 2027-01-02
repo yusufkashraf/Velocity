@@ -219,25 +219,6 @@ function makeShopTexture(): { map: THREE.CanvasTexture; emissive: THREE.CanvasTe
   return { map, emissive };
 }
 
-function makeWordSign(text: string, bg: string, fg: string, accent?: string): THREE.CanvasTexture {
-  return canvasTex(256, 64, (ctx, w, h) => {
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
-    if (accent) {
-      ctx.fillStyle = accent;
-      ctx.fillRect(0, h - 7, w, 7);
-    }
-    ctx.strokeStyle = fg;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(4, 4, w - 8, h - 8);
-    ctx.fillStyle = fg;
-    ctx.font = 'bold 34px Arial, Helvetica, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, w / 2, h / 2 + 1);
-  });
-}
-
 /** Box whose side UVs are scaled so one facade tile = 6.4 m wide x 3.2 m tall. */
 function facadeBox(w: number, h: number, d: number, x: number, y: number, z: number, yaw: number): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(w, h, d);
@@ -304,13 +285,15 @@ export class UrbanScenery {
     const concreteMat = new THREE.MeshStandardMaterial({ map: sidewalkTex, color: 0x8c8f95, roughness: 0.92 });
     const metalMat = new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.55, metalness: 0.55 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x4b4f57, roughness: 0.95 });
-    const awningMats = [0xb33a2f, 0x2f6f4f, 0x2d568c, 0xc28a2a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }));
+    // All four awning colours share one vertex-coloured material (one merged draw)
+    const awningCols = [0xb33a2f, 0x2f6f4f, 0x2d568c, 0xc28a2a].map((c) => new THREE.Color(c));
+    const awningMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
     const glassMat = new THREE.MeshStandardMaterial({ color: 0x8fb2c4, roughness: 0.12, metalness: 0.4, transparent: true, opacity: 0.55 });
     this.lampBulb = new THREE.MeshBasicMaterial({ color: 0x8c876f });
     this.lampPool = new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: true });
     this.disposables.push(
       sidewalkTex, sidewalkMat, kerbMat, bayTex, bayMat, paintMat, darkMat, concreteMat, metalMat, roofMat,
-      glassMat, ...awningMats, this.lampBulb, this.lampPool,
+      glassMat, awningMat, this.lampBulb, this.lampPool,
     );
 
     // ------------------------------------------------------------------ continuous strips
@@ -406,11 +389,11 @@ export class UrbanScenery {
     this.disposables.push(shopTex.map, shopTex.emissive, this.shopMat);
 
     const facadeParts: THREE.BufferGeometry[][] = this.facades.map(() => []);
-    const concreteParts: THREE.BufferGeometry[] = [];
-    const roofParts: THREE.BufferGeometry[] = [];
-    const metalParts: THREE.BufferGeometry[] = [];
+    const concreteParts: THREE.BufferGeometry[][] = Array.from({ length: 4 }, () => []);
+    const roofParts: THREE.BufferGeometry[][] = Array.from({ length: 4 }, () => []);
+    const metalParts: THREE.BufferGeometry[][] = Array.from({ length: 4 }, () => []);
     const shopParts: THREE.BufferGeometry[] = [];
-    const awningParts: THREE.BufferGeometry[][] = awningMats.map(() => []);
+    const awningParts: THREE.BufferGeometry[] = [];
     const signTexts = [
       ['CAFE', '#15171c', '#f4e7c8', '#d8ff3c'],
       ['NOODLES', '#7a1c1c', '#ffe9c2', '#ffd24a'],
@@ -421,14 +404,31 @@ export class UrbanScenery {
       ['RAMEN', '#5e1717', '#fff0d0', '#ffcf5c'],
       ['HOTEL', '#26313c', '#ffffff', '#d8ff3c'],
     ];
-    const signMatsByText = new Map<string, THREE.MeshBasicMaterial>();
-    for (const [txt, bg, fg, ac] of signTexts) {
-      const mat = new THREE.MeshBasicMaterial({ map: makeWordSign(txt, bg, fg, ac), side: THREE.DoubleSide });
-      signMatsByText.set(txt, mat);
-      this.signMats.push(mat);
-      this.disposables.push(mat, mat.map as THREE.Texture);
-    }
-    const signParts: THREE.BufferGeometry[][] = signTexts.map(() => []);
+    // All eight shop signs share one 2x4 texture atlas and one material (one merged draw)
+    const signAtlasTex = canvasTex(512, 256, (ctx) => {
+      signTexts.forEach(([txt, bg, fg, ac], i) => {
+        const ox = (i % 2) * 256;
+        const oy = Math.floor(i / 2) * 64;
+        ctx.fillStyle = bg;
+        ctx.fillRect(ox, oy, 256, 64);
+        if (ac) {
+          ctx.fillStyle = ac;
+          ctx.fillRect(ox, oy + 57, 256, 7);
+        }
+        ctx.strokeStyle = fg;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(ox + 4, oy + 4, 248, 56);
+        ctx.fillStyle = fg;
+        ctx.font = 'bold 34px Arial, Helvetica, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(txt, ox + 128, oy + 33);
+      });
+    });
+    const signAtlasMat = new THREE.MeshBasicMaterial({ map: signAtlasTex, side: THREE.DoubleSide });
+    this.signMats.push(signAtlasMat);
+    this.disposables.push(signAtlasMat, signAtlasTex);
+    const signParts: THREE.BufferGeometry[] = [];
 
     // A building sits 11 m+ from its own street, so the old check (all round samples inside
     // `need`) rejected every candidate and no near buildings were ever placed. Skip the samples
@@ -449,6 +449,23 @@ export class UrbanScenery {
 
     const placed: Array<{ x: number; z: number; r: number }> = [];
     const sLen = t.length;
+    // Track is split into six arc sectors for culling of merged and instanced static sets
+    const SEC = 4;
+    const secOf = (d: number): number => Math.min(SEC - 1, Math.floor((d / sLen) * SEC));
+    const addMergedSectors = (parts: THREE.BufferGeometry[][], mat: THREE.Material, name: string, shadow = false): void => {
+      for (let k = 0; k < SEC; k++) addMerged(parts[k], mat, name + k, shadow);
+    };
+    const paintVert = (g: THREE.BufferGeometry, c: THREE.Color): THREE.BufferGeometry => {
+      const n = g.getAttribute('position').count;
+      const arr = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        arr[i * 3] = c.r;
+        arr[i * 3 + 1] = c.g;
+        arr[i * 3 + 2] = c.b;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+      return g;
+    };
     let s = 8 + rng() * 8;
     let bi = 0;
     while (s < sLen - 10) {
@@ -457,6 +474,7 @@ export class UrbanScenery {
         if (rng() < 0.16) continue;
         const idx = Math.round((s / sp) % N) % N;
         const sm = t.samples[idx];
+        const sec = secOf(s);
         const w = 12 + rng() * 10; // along the street
         const d = 13 + rng() * 9; // depth
         const lat = side * (bo + 11.2 + d / 2);
@@ -479,7 +497,7 @@ export class UrbanScenery {
         // main mass (starts above the shop floor)
         facadeParts[style].push(facadeBox(w, h, d, x, ground + baseH + h / 2, z, yaw));
         // ground floor core, slightly recessed behind the shopfront
-        concreteParts.push(boxAt(w - 0.5, baseH, d - 0.5, x, ground + baseH / 2, z, yaw));
+        concreteParts[sec].push(boxAt(w - 0.5, baseH, d - 0.5, x, ground + baseH / 2, z, yaw));
         // shop glass on the street face
         const sx = sm.x + sm.rx * (side * (bo + 11.2 + 0.22));
         const sz = sm.z + sm.rz * (side * (bo + 11.2 + 0.22));
@@ -497,24 +515,31 @@ export class UrbanScenery {
         ag.rotateX(side > 0 ? 0.16 : -0.16);
         ag.rotateY(yaw);
         ag.translate(ax, ground + 3.5, az);
-        awningParts[Math.floor(rng() * awningMats.length)].push(ag);
+        awningParts.push(paintVert(ag, awningCols[Math.floor(rng() * awningCols.length)]));
         // shop sign board with readable type
         const sIdx = Math.floor(rng() * signTexts.length);
         const signW = Math.min(6.4, w - 2.2);
         const sg2 = new THREE.PlaneGeometry(signW, 0.72);
+        // Map the plane UVs onto its tile of the 2x4 sign atlas
+        {
+          const uv = sg2.getAttribute('uv') as THREE.BufferAttribute;
+          const col = sIdx % 2;
+          const row = Math.floor(sIdx / 2);
+          for (let k = 0; k < uv.count; k++) uv.setXY(k, (col + uv.getX(k)) / 2, 1 - (row + 1) / 4 + uv.getY(k) / 4);
+        }
         const sgx = sm.x + sm.rx * (side * (bo + 11.2 + 0.18));
         const sgz = sm.z + sm.rz * (side * (bo + 11.2 + 0.18));
         sg2.rotateY(yaw + (faceZ > 0 ? 0 : Math.PI));
         sg2.translate(sgx, ground + 4.05, sgz);
-        signParts[sIdx].push(sg2);
+        signParts.push(sg2);
         // ledges / floor bands on every floor so the storeys read from the chase camera
         for (let f = 1; f < floors; f++) {
-          concreteParts.push(boxAt(w + 0.34, 0.16, d + 0.34, x, ground + baseH + f * 3.2, z, yaw));
+          concreteParts[sec].push(boxAt(w + 0.34, 0.16, d + 0.34, x, ground + baseH + f * 3.2, z, yaw));
         }
         // cornice / roof slab
         const top = ground + baseH + h;
-        concreteParts.push(boxAt(w + 0.5, 0.32, d + 0.5, x, top + 0.16, z, yaw));
-        roofParts.push(boxAt(w - 0.6, 0.14, d - 0.6, x, top + 0.36, z, yaw));
+        concreteParts[sec].push(boxAt(w + 0.5, 0.32, d + 0.5, x, top + 0.16, z, yaw));
+        roofParts[sec].push(boxAt(w - 0.6, 0.14, d - 0.6, x, top + 0.36, z, yaw));
         // roof plant: AC boxes, water tank and an antenna on some roofs
         const plantN = 1 + Math.floor(rng() * 3);
         for (let k = 0; k < plantN; k++) {
@@ -524,16 +549,16 @@ export class UrbanScenery {
           const sn = Math.sin(yaw);
           const px = x + lx * c + lz * sn;
           const pz = z - lx * sn + lz * c;
-          roofParts.push(boxAt(1.2 + rng() * 1.4, 0.7 + rng() * 0.8, 1.0 + rng() * 1.2, px, top + 0.9, pz, yaw));
+          roofParts[sec].push(boxAt(1.2 + rng() * 1.4, 0.7 + rng() * 0.8, 1.0 + rng() * 1.2, px, top + 0.9, pz, yaw));
         }
         if (rng() < 0.45) {
           const tank = new THREE.CylinderGeometry(0.9, 0.9, 1.9, 8);
           tank.translate(x + (rng() - 0.5) * 2, top + 1.3, z + (rng() - 0.5) * 2);
-          metalParts.push(tank);
+          metalParts[sec].push(tank);
         }
         if (tower) {
-          metalParts.push(boxAt(0.14, 7 + rng() * 5, 0.14, x, top + 5.5, z, 0));
-          concreteParts.push(boxAt(w * 0.5, 1.8, d * 0.5, x, top + 1.25, z, yaw));
+          metalParts[sec].push(boxAt(0.14, 7 + rng() * 5, 0.14, x, top + 5.5, z, 0));
+          concreteParts[sec].push(boxAt(w * 0.5, 1.8, d * 0.5, x, top + 1.25, z, yaw));
           this.counts.towers++;
         }
         this.counts.buildings++;
@@ -554,14 +579,8 @@ export class UrbanScenery {
       }
     }
     addMerged(shopParts, this.shopMat, 'urbanShopfronts');
-    addMerged(awningParts[0], awningMats[0], 'urbanAwnings0');
-    addMerged(awningParts[1], awningMats[1], 'urbanAwnings1');
-    addMerged(awningParts[2], awningMats[2], 'urbanAwnings2');
-    addMerged(awningParts[3], awningMats[3], 'urbanAwnings3');
-    addMerged(concreteParts, concreteMat, 'urbanConcrete', true);
-    addMerged(roofParts, roofMat, 'urbanRoofPlant', true);
-    addMerged(metalParts, metalMat, 'urbanMetal', true);
-    for (let i = 0; i < signParts.length; i++) addMerged(signParts[i], signMatsByText.get(signTexts[i][0])!, 'urbanShopSign' + i);
+    addMerged(awningParts, awningMat, 'urbanAwnings');
+    addMerged(signParts, signAtlasMat, 'urbanShopSigns');
 
     // ------------------------------------------------------------------ instanced helpers
     const addInst = (geo: THREE.BufferGeometry, mat: THREE.Material, items: Item[], name: string, cast = false): THREE.InstancedMesh | null => {
@@ -581,14 +600,33 @@ export class UrbanScenery {
       mesh.castShadow = cast;
       mesh.receiveShadow = false;
       mesh.name = name;
-      mesh.frustumCulled = false;
+      mesh.computeBoundingSphere();
+      mesh.frustumCulled = true;
       this.group.add(mesh);
       this.disposables.push(mesh, geo);
       return mesh;
     };
+    // Bake an instanced set into one static geometry so sets that share a material can be merged
+    const bakeInst = (geo: THREE.BufferGeometry, items: Item[]): THREE.BufferGeometry | null => {
+      if (!items.length) return null;
+      const dummy = new THREE.Object3D();
+      const parts: THREE.BufferGeometry[] = [];
+      for (const it of items) {
+        dummy.position.set(it.x, it.y, it.z);
+        dummy.rotation.set(0, it.yaw, 0);
+        dummy.scale.set(it.sx, it.sy, it.sz);
+        dummy.updateMatrix();
+        const g = geo.clone();
+        g.applyMatrix4(dummy.matrix);
+        parts.push(g);
+      }
+      const merged = mergeGeometries(parts, false);
+      for (const g of parts) g.dispose();
+      return merged;
+    };
 
     // ------------------------------------------------------------------ parking bays paint
-    const bayLineGeoParts: THREE.BufferGeometry[] = [];
+    const bayLineGeoParts: THREE.BufferGeometry[][] = Array.from({ length: SEC }, () => []);
     const bayStep = 5.6;
     for (let d = 0; d < sLen; d += bayStep) {
       const i = Math.round((d / sp) % N) % N;
@@ -598,18 +636,18 @@ export class UrbanScenery {
         const lat = side * (bayIn + 0.3);
         const x = sm.x + sm.rx * lat;
         const z = sm.z + sm.rz * lat;
-        bayLineGeoParts.push(boxAt(0.12, 0.012, bayOut - bayIn - 0.2, x, sm.y + 0.02, z, yaw));
+        bayLineGeoParts[secOf(d)].push(boxAt(0.12, 0.012, bayOut - bayIn - 0.2, x, sm.y + 0.02, z, yaw));
       }
     }
-    addMerged(bayLineGeoParts, paintMat, 'urbanBayLines');
+    addMergedSectors(bayLineGeoParts, paintMat, 'urbanRoadPaint');
     this.counts.bays = Math.floor(sLen / bayStep) * 2;
 
     // ------------------------------------------------------------------ road paint: crosswalks, stop lines, manholes, drains
-    const paintParts: THREE.BufferGeometry[] = [];
-    const darkRoadParts: THREE.BufferGeometry[] = [];
+    const darkRoadParts: THREE.BufferGeometry[][] = Array.from({ length: SEC }, () => []);
     const crossFracs = [0.06, 0.22, 0.41, 0.61, 0.79, 0.93];
     for (const fr of crossFracs) {
       const i = Math.round(fr * N) % N;
+      const sec = secOf(fr * sLen);
       const sm = t.samples[i];
       const yaw = Math.atan2(-sm.tz, sm.tx);
       const stripes = 9;
@@ -618,13 +656,13 @@ export class UrbanScenery {
         const lat = -t.halfWidth + 0.6 + (k + 0.5) * ((roadW - 0.4) / stripes);
         const x = sm.x + sm.rx * lat;
         const z = sm.z + sm.rz * lat;
-        paintParts.push(boxAt(0.42, 0.014, 3.2, x, sm.y + lat * sm.bank + 0.03, z, yaw));
+        bayLineGeoParts[sec].push(boxAt(0.42, 0.014, 3.2, x, sm.y + lat * sm.bank + 0.03, z, yaw));
       }
       // stop line on the approach side
       const slLat = t.halfWidth * 0.5;
       const slx = sm.x + sm.rx * slLat + sm.tx * 2.6;
       const slz = sm.z + sm.rz * slLat + sm.tz * 2.6;
-      paintParts.push(boxAt(t.halfWidth - 0.2, 0.014, 0.42, slx, sm.y + 0.03, slz, yaw));
+      bayLineGeoParts[sec].push(boxAt(t.halfWidth - 0.2, 0.014, 0.42, slx, sm.y + 0.03, slz, yaw));
     }
     // centre broken lane line + kerb-side gutter drains and manholes
     for (let d = 0; d < sLen; d += 26) {
@@ -635,7 +673,7 @@ export class UrbanScenery {
         const lat = side * (t.halfWidth + 0.62);
         const x = sm.x + sm.rx * lat;
         const z = sm.z + sm.rz * lat;
-        darkRoadParts.push(boxAt(0.34, 0.016, 0.9, x, sm.y + lat * sm.bank + 0.028, z, yaw));
+        darkRoadParts[secOf(d)].push(boxAt(0.34, 0.016, 0.9, x, sm.y + lat * sm.bank + 0.028, z, yaw));
       }
     }
     for (let d = 14; d < sLen; d += 44) {
@@ -644,10 +682,9 @@ export class UrbanScenery {
       const lat = (rng() < 0.5 ? -1 : 1) * (1.2 + rng() * (t.halfWidth - 2.4));
       const g = new THREE.CylinderGeometry(0.42, 0.42, 0.016, 12);
       g.translate(sm.x + sm.rx * lat, sm.y + lat * sm.bank + 0.028, sm.z + sm.rz * lat);
-      darkRoadParts.push(g);
+      darkRoadParts[secOf(d)].push(g);
     }
-    addMerged(paintParts, paintMat, 'urbanRoadPaint');
-    addMerged(darkRoadParts, darkMat, 'urbanDrainsManholes');
+
 
     // ------------------------------------------------------------------ lamp posts with pools of light
     const lampGeo = (() => {
@@ -661,9 +698,10 @@ export class UrbanScenery {
       return m!;
     })();
     const bulbGeo = new THREE.BoxGeometry(0.8, 0.12, 0.3);
-    const poles: Item[] = [];
-    const bulbs: Item[] = [];
-    const pools: Item[] = [];
+    const secItems = (): Item[][] => Array.from({ length: SEC }, () => []);
+    const poles: Item[][] = secItems();
+    const bulbs: Item[][] = secItems();
+    const pools: Item[][] = secItems();
     const poolGeo = new THREE.CircleGeometry(5.2, 16);
     poolGeo.rotateX(-Math.PI / 2);
     for (let d = 14; d < sLen; d += 30) {
@@ -675,18 +713,25 @@ export class UrbanScenery {
         const z = sm.z + sm.rz * lat;
         const y = sm.y + lat * sm.bank + 0.16;
         const yaw = Math.atan2(-sm.rz, sm.rx) + (side > 0 ? Math.PI : 0);
-        poles.push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
+        const sec = secOf(d);
+        poles[sec].push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
         const bx = x - sm.rx * side * 1.55;
         const bz = z - sm.rz * side * 1.55;
-        bulbs.push({ x: bx, y: y + 7.3, z: bz, yaw, sx: 1, sy: 1, sz: 1 });
-        pools.push({ x: bx, y: y + 0.03, z: bz, yaw, sx: 1, sy: 1, sz: 1 });
+        bulbs[sec].push({ x: bx, y: y + 7.3, z: bz, yaw, sx: 1, sy: 1, sz: 1 });
+        pools[sec].push({ x: bx, y: y + 0.03, z: bz, yaw, sx: 1, sy: 1, sz: 1 });
         this.counts.lamps++;
       }
     }
-    addInst(lampGeo, metalMat, poles, 'urbanLampPosts', true);
-    addInst(bulbGeo, this.lampBulb, bulbs, 'urbanLampBulbs');
-    const poolMesh = addInst(poolGeo, this.lampPool, pools, 'urbanLampPools');
-    if (poolMesh) poolMesh.visible = false;
+    for (let k = 0; k < SEC; k++) {
+      const g = bakeInst(lampGeo, poles[k]);
+      if (g) metalParts[k].push(g);
+      addInst(bulbGeo, this.lampBulb, bulbs[k], 'urbanLampBulbs' + k);
+      const poolMesh = addInst(poolGeo, this.lampPool, pools[k], 'urbanLampPools' + k);
+      if (poolMesh) poolMesh.visible = false;
+    }
+    lampGeo.dispose();
+    bulbGeo.dispose();
+    poolGeo.dispose();
 
     // ------------------------------------------------------------------ pedestrian barrier rails along the kerb
     const postGeo = new THREE.BoxGeometry(0.07, 1.0, 0.07);
@@ -701,8 +746,8 @@ export class UrbanScenery {
       b.dispose();
       return m!;
     })();
-    const railPosts: Item[] = [];
-    const railBars: Item[] = [];
+    const railPosts: Item[][] = secItems();
+    const railBars: Item[][] = secItems();
     for (let d = 6; d < sLen - 6; d += 3.2) {
       // gaps at crosswalks
       let near = false;
@@ -716,12 +761,19 @@ export class UrbanScenery {
         const z = sm.z + sm.rz * lat;
         const y = sm.y + lat * sm.bank + 0.16;
         const yaw = Math.atan2(-sm.tz, sm.tx);
-        railBars.push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
-        if (Math.round(d / 3.2) % 2 === 0) railPosts.push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
+        const sec = secOf(d);
+        railBars[sec].push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
+        if (Math.round(d / 3.2) % 2 === 0) railPosts[sec].push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
       }
     }
-    addInst(postGeo, metalMat, railPosts, 'urbanRailPosts');
-    addInst(railGeo, metalMat, railBars, 'urbanRailBars');
+    for (let k = 0; k < SEC; k++) {
+      const p = bakeInst(postGeo, railPosts[k]);
+      const r = bakeInst(railGeo, railBars[k]);
+      if (p) metalParts[k].push(p);
+      if (r) metalParts[k].push(r);
+    }
+    postGeo.dispose();
+    railGeo.dispose();
 
     // ------------------------------------------------------------------ street trees in planters on the pavement
     const trunkGeo = new THREE.CylinderGeometry(0.09, 0.14, 2.4, 6);
@@ -735,10 +787,10 @@ export class UrbanScenery {
     const shrubGeo = new THREE.IcosahedronGeometry(0.62, 1);
     shrubGeo.translate(0, 0.8, 0);
     this.disposables.push(barkMat, leafMat);
-    const trunks: Item[] = [];
-    const crowns: Item[] = [];
-    const planters: Item[] = [];
-    const shrubs: Item[] = [];
+    const trunks: Item[][] = secItems();
+    const crowns: Item[][] = secItems();
+    const planters: Item[][] = secItems();
+    const shrubs: Item[][] = secItems();
     for (let d = 24; d < sLen - 10; d += 21) {
       const side = Math.round(d / 21) % 2 === 0 ? 1 : -1;
       const i = Math.round((d / sp) % N) % N;
@@ -748,10 +800,11 @@ export class UrbanScenery {
       const z = sm.z + sm.rz * lat;
       const y = sm.y + lat * sm.bank + 0.16;
       const sc = 0.85 + rng() * 0.35;
-      trunks.push({ x, y: y + 0.35, z, yaw: rng() * 6, sx: sc, sy: sc, sz: sc });
-      crowns.push({ x, y: y + 0.35, z, yaw: rng() * 6, sx: sc, sy: sc * (0.9 + rng() * 0.3), sz: sc });
-      planters.push({ x, y, z, yaw: Math.atan2(-sm.tz, sm.tx), sx: 1, sy: 1, sz: 1 });
-      shrubs.push({ x, y, z, yaw: rng() * 6, sx: 0.9, sy: 0.7, sz: 0.9 });
+      const sec = secOf(d);
+      trunks[sec].push({ x, y: y + 0.35, z, yaw: rng() * 6, sx: sc, sy: sc, sz: sc });
+      crowns[sec].push({ x, y: y + 0.35, z, yaw: rng() * 6, sx: sc, sy: sc * (0.9 + rng() * 0.3), sz: sc });
+      planters[sec].push({ x, y, z, yaw: Math.atan2(-sm.tz, sm.tx), sx: 1, sy: 1, sz: 1 });
+      shrubs[sec].push({ x, y, z, yaw: rng() * 6, sx: 0.9, sy: 0.7, sz: 0.9 });
       this.counts.trees++;
     }
     // extra shrubs in planters along the building edge
@@ -763,13 +816,24 @@ export class UrbanScenery {
       const x = sm.x + sm.rx * lat;
       const z = sm.z + sm.rz * lat;
       const y = sm.y + lat * sm.bank + 0.16;
-      planters.push({ x, y, z, yaw: Math.atan2(-sm.tz, sm.tx), sx: 0.9, sy: 0.9, sz: 0.9 });
-      shrubs.push({ x, y, z, yaw: rng() * 6, sx: 1.1, sy: 0.9, sz: 1.1 });
+      const sec = secOf(d);
+      planters[sec].push({ x, y, z, yaw: Math.atan2(-sm.tz, sm.tx), sx: 0.9, sy: 0.9, sz: 0.9 });
+      shrubs[sec].push({ x, y, z, yaw: rng() * 6, sx: 1.1, sy: 0.9, sz: 1.1 });
     }
-    addInst(trunkGeo, barkMat, trunks, 'urbanTreeTrunks', true);
-    addInst(crownGeo, leafMat, crowns, 'urbanTreeCrowns', true);
-    addInst(planterGeo, concreteMat, planters, 'urbanPlanters', true);
-    addInst(shrubGeo, leafMat, shrubs, 'urbanPlanterShrubs');
+    for (let k = 0; k < SEC; k++) {
+      const tG = bakeInst(trunkGeo, trunks[k]);
+      if (tG) addMerged([tG], barkMat, 'urbanTreeTrunks' + k, true);
+      const lf = bakeInst(crownGeo, crowns[k]);
+      const sh = bakeInst(shrubGeo, shrubs[k]);
+      const leafParts = [lf, sh].filter(Boolean) as THREE.BufferGeometry[];
+      if (leafParts.length) addMerged(leafParts, leafMat, 'urbanFoliage' + k, true);
+      const pl = bakeInst(planterGeo, planters[k]);
+      if (pl) concreteParts[k].push(pl);
+    }
+    trunkGeo.dispose();
+    crownGeo.dispose();
+    shrubGeo.dispose();
+    planterGeo.dispose();
 
     // ------------------------------------------------------------------ traffic lights
     const tlPoleGeo = new THREE.CylinderGeometry(0.08, 0.1, 5.0, 6);
@@ -778,8 +842,8 @@ export class UrbanScenery {
     tlArmGeo.translate(1.6, 4.8, 0);
     const tlHeadGeo = new THREE.BoxGeometry(0.36, 1.05, 0.3);
     const tlLensGeo = new THREE.CircleGeometry(0.12, 10);
-    const tlPoles: Item[] = [];
-    const tlArms: Item[] = [];
+    const tlPoles: Item[][] = secItems();
+    const tlArms: Item[][] = secItems();
     const tlHeads: Item[] = [];
     const tlLens: Array<{ x: number; y: number; z: number; yaw: number; kind: 'red' | 'amber' | 'green' }> = [];
     const tlPositions = [0.105, 0.36, 0.53, 0.69, 0.86];
@@ -792,8 +856,8 @@ export class UrbanScenery {
       const z = sm.z + sm.rz * lat;
       const y = sm.y + lat * sm.bank + 0.16;
       const yaw = Math.atan2(-sm.rz, sm.rx) + (side > 0 ? Math.PI : 0);
-      tlPoles.push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
-      tlArms.push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
+      tlPoles[secOf(fr * sLen)].push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
+      tlArms[secOf(fr * sLen)].push({ x, y, z, yaw, sx: 1, sy: 1, sz: 1 });
       const hx = x - sm.rx * side * 2.9;
       const hz = z - sm.rz * side * 2.9;
       tlHeads.push({ x: hx, y: y + 4.35, z: hz, yaw: yaw + Math.PI / 2, sx: 1, sy: 1, sz: 1 });
@@ -803,9 +867,21 @@ export class UrbanScenery {
       });
       void on;
     });
-    addInst(tlPoleGeo, metalMat, tlPoles, 'urbanTrafficPoles');
-    addInst(tlArmGeo, metalMat, tlArms, 'urbanTrafficArms');
-    addInst(tlHeadGeo, darkMat, tlHeads, 'urbanTrafficHeads');
+    for (let k = 0; k < SEC; k++) {
+      const tp = bakeInst(tlPoleGeo, tlPoles[k]);
+      const ta = bakeInst(tlArmGeo, tlArms[k]);
+      if (tp) metalParts[k].push(tp);
+      if (ta) metalParts[k].push(ta);
+    }
+    tlPoleGeo.dispose();
+    tlArmGeo.dispose();
+    const th = bakeInst(tlHeadGeo, tlHeads);
+    if (th) darkRoadParts[secOf(0.105 * sLen)].push(th);
+    tlHeadGeo.dispose();
+    addMergedSectors(concreteParts, concreteMat, 'urbanConcrete', true);
+    addMergedSectors(roofParts, roofMat, 'urbanRoofPlant', true);
+    addMergedSectors(metalParts, metalMat, 'urbanMetal', true);
+    addMergedSectors(darkRoadParts, darkMat, 'urbanDrainsManholes');
     tlLensGeo.dispose();
     // small emissive globes (one material per colour, three instanced draws)
     const lensMats: Record<string, THREE.MeshBasicMaterial> = {
